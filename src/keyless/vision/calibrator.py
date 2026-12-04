@@ -644,6 +644,7 @@ def _fit_gaze_model(
             sample_weights=sample_weights,
             cam1_by_id=config.cam1_by_id,
             cam2_by_id=config.cam2_by_id,
+            stereo_baseline_cm=float(getattr(config, "stereo_baseline_cm", 0.0) or 0.0),
         )
     return StereoGazeModel.fit(
         X=X,

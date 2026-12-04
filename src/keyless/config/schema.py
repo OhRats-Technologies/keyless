@@ -75,6 +75,9 @@ class AppConfig:
     gaze_model: str = "rbf"
     gaze_online_ekf: bool = False
     gaze_online_chase: bool = False
+    # Physical camera-to-camera distance for stereo rigs (cm, 0 = unknown). Fixes the metric
+    # depth scale in the joint stereo calibration.
+    stereo_baseline_cm: float = 0.0
     gaze_cursor_control: bool = False
     gaze_vlm_enabled: bool = True
     gaze_vlm_provider: str = "auto"

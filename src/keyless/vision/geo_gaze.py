@@ -19,6 +19,10 @@ z into the screen, centimetres). Every monitor is a rectangle with its own pose 
 different sizes, portrait rotation, hinge angles and tilts are first-class. Head translation is
 handled by geometry rather than regression extrapolation.
 
+With two cameras the blocks are fitted jointly: camera 2's pose is derived from camera 1's via
+the rigid inter-camera transform measured from simultaneous MediaPipe head poses, and geo-2
+blocks carry a metric depth scale for MediaPipe's FOV-biased head translation.
+
 Online, ``GeoGazeTracker`` tracks a small drift state with an extended Kalman filter:
 per camera ``[rot_x, rot_y, shift_x, shift_y]`` (camera bumps, slow angular bias) and per
 non-reference monitor ``[yaw, pitch, tx, ty, tz]`` (unknown placement). Labels come from clicks
@@ -45,6 +49,9 @@ LOS_GAIN = 0.65  # Must match landmarks._extract_los_euler_and_translation.
 EYE_MID_HEAD_CM = np.array([0.0, 2.6, 1.6], dtype=np.float64)
 DEFAULT_CM_PER_PX = 0.0265
 GEO_VERSION = "geo-1"
+# geo-2 blocks append a metric depth scale (MediaPipe FOV correction) from the joint stereo fit.
+GEO_VERSION_STEREO = "geo-2"
+SUPPORTED_GEO_VERSIONS = (GEO_VERSION, GEO_VERSION_STEREO)
 N_ANGLE_TERMS = 8
 N_BLOCK_PARAMS = 3 + 3 + 2 + 2 * N_ANGLE_TERMS
 
@@ -142,13 +149,33 @@ def _unpack(p: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarr
     return rv, c, g, a_th, a_ph
 
 
+def depth_scale(p: np.ndarray) -> float:
+    """Metric scale for MediaPipe head translation (geo-2 blocks); 1.0 for geo-1 blocks.
+
+    MediaPipe's facial transformation matrix assumes a fixed ~63 deg vertical FOV, so on
+    narrower webcams its translation (and therefore the ray origin) is too short by a constant
+    factor. The joint stereo fit recovers it from the known camera baseline.
+    """
+    return float(p[N_BLOCK_PARAMS]) if len(p) > N_BLOCK_PARAMS else 1.0
+
+
+def scale_obs(obs: HeadObs, s: float) -> HeadObs:
+    if s == 1.0:
+        return obs
+    return HeadObs(obs.yaw, obs.pitch, obs.roll, obs.t_cm * s, obs.dx, obs.dy, obs.valid)
+
+
 def camera_rays(
     p: np.ndarray,
     obs: HeadObs,
     feats: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Gaze ray ``(origin, direction)`` in the camera frame for block parameters ``p``."""
+    """Gaze ray ``(origin, direction)`` in the camera frame for block parameters ``p``.
+
+    Precomputed ``feats`` must come from the depth-scaled observations.
+    """
     _, _, g, a_th, a_ph = _unpack(p)
+    obs = scale_obs(obs, depth_scale(p))
     if feats is None:
         feats = obs_terms(obs)
     theta = feats @ a_th
@@ -619,6 +646,202 @@ def _active_blocks(X: np.ndarray) -> list[int]:
     return blocks
 
 
+# --------------------------------------------------------------------------------------------
+# Joint stereo fit: camera 2's pose is tied to camera 1 by the rigid inter-camera transform
+# --------------------------------------------------------------------------------------------
+#
+# Both cameras observe the same head at the same moment, so for every frame
+#   R1 Rh1 = R2 Rh2                       (same head orientation in M0)
+#   R1 e1(s1) + c1 = R2 e2(s2) + c2       (same eye position in M0)
+# with ``e_k(s) = s t_k + Rh_k e_mid``. MediaPipe head rotations agree across cameras to <1 deg,
+# which pins R12 = R1^T R2 directly. MediaPipe translation assumes a fixed ~63 deg FOV, so each
+# camera has its own depth scale ``s_k`` (a wide and a narrow webcam can differ by 2x); the
+# physical baseline fixes them metrically. Fitting the two cameras independently instead leaves a
+# gauge freedom that converges to physically impossible poses (cameras pointing at the ceiling,
+# eye origins tens of cm apart).
+
+# Typical seated viewing distance used as a weak absolute prior on the metric scale (cm).
+_VIEW_DIST_PRIOR_CM = (65.0, 25.0)
+
+
+def stereo_relative_pose(o1: HeadObs, o2: HeadObs) -> tuple[np.ndarray, np.ndarray]:
+    """Return ``(R12, t12)``: cam2->cam1 rotation and cam2 origin in cam1 (unscaled MediaPipe cm)."""
+    rh1 = euler_zyx(o1.yaw, o1.pitch, o1.roll)
+    rh2 = euler_zyx(o2.yaw, o2.pitch, o2.roll)
+    rv = Rotation.from_matrix(np.einsum("nij,nkj->nik", rh1, rh2)).as_rotvec()
+    r12 = Rotation.from_rotvec(np.median(rv, axis=0)).as_matrix()
+    e1 = o1.t_cm + np.einsum("nij,j->ni", rh1, EYE_MID_HEAD_CM)
+    e2 = o2.t_cm + np.einsum("nij,j->ni", rh2, EYE_MID_HEAD_CM)
+    return r12, np.median(e1 - e2 @ r12.T, axis=0)
+
+
+@dataclass(frozen=True)
+class _StereoPair:
+    """Frame-aligned observations from both cameras plus their metric eye-offset terms."""
+
+    o1: HeadObs
+    o2: HeadObs
+    m1: np.ndarray  # Rh1 e_mid, per frame (cm, metric)
+    m2: np.ndarray
+
+    @classmethod
+    def build(cls, o1: HeadObs, o2: HeadObs) -> _StereoPair:
+        m1 = np.einsum("nij,j->ni", euler_zyx(o1.yaw, o1.pitch, o1.roll), EYE_MID_HEAD_CM)
+        m2 = np.einsum("nij,j->ni", euler_zyx(o2.yaw, o2.pitch, o2.roll), EYE_MID_HEAD_CM)
+        return cls(o1, o2, m1, m2)
+
+    def subset(self, mask: np.ndarray) -> _StereoPair:
+        return _StereoPair(_subset(self.o1, mask), _subset(self.o2, mask), self.m1[mask], self.m2[mask])
+
+    def eye1(self, s1: float) -> np.ndarray:
+        return s1 * self.o1.t_cm + self.m1
+
+    def t12(self, s1: float, s2: float, r12: np.ndarray) -> np.ndarray:
+        """Metric cam2 origin in cam1 for depth scales ``(s1, s2)``."""
+        return np.median(self.eye1(s1) - (s2 * self.o2.t_cm + self.m2) @ r12.T, axis=0)
+
+
+# q = [rv1(3), c1(3), log_s1, log_s2, d_rv12(3), g1(2), g2(2), a_th1, a_ph1, a_th2, a_ph2]
+_JOINT_ANGLES = 15
+
+
+def _joint_blocks(q: np.ndarray, pair: _StereoPair, r12_0: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Expand joint parameters into two geo-2 block parameter vectors."""
+    s1, s2 = math.exp(float(q[6])), math.exp(float(q[7]))
+    r12 = r12_0 @ _rotvec_to_mat(q[8:11])
+    r1 = _rotvec_to_mat(q[0:3])
+    c1 = q[3:6]
+    c2 = c1 + r1 @ pair.t12(s1, s2, r12)
+    a = q[_JOINT_ANGLES:].reshape(4, N_ANGLE_TERMS)
+    p1 = np.concatenate([q[0:3], c1, q[11:13], a[0], a[1], [s1]])
+    p2 = np.concatenate([Rotation.from_matrix(r1 @ r12).as_rotvec(), c2, q[13:15], a[2], a[3], [s2]])
+    return p1, p2
+
+
+def _plane_hits(p: np.ndarray, obs: HeadObs) -> tuple[np.ndarray, np.ndarray]:
+    o, d = rays_to_m0(p, obs)
+    dz = np.where(d[:, 2] > 1e-3, d[:, 2], 1e-3)
+    return o[:, :2] + (-o[:, 2] / dz)[:, None] * d[:, :2], o
+
+
+def _joint_residuals(
+    q: np.ndarray,
+    pair: _StereoPair,
+    targets_ab: np.ndarray,
+    w: np.ndarray,
+    n_eff: float,
+    r12_0: np.ndarray,
+    r_h_mean1: np.ndarray,
+    ref_w_cm: float,
+    ref_h_cm: float,
+    baseline_cm: float,
+) -> np.ndarray:
+    p1, p2 = _joint_blocks(q, pair, r12_0)
+    h1, org1 = _plane_hits(p1, pair.o1)
+    h2, org2 = _plane_hits(p2, pair.o2)
+    data = np.concatenate([((h1 - targets_ab) * w[:, None]).ravel(), ((h2 - targets_ab) * w[:, None]).ravel()])
+    s1, s2 = math.exp(float(q[6])), math.exp(float(q[7]))
+    rot1, rot2 = _rotvec_to_mat(p1[0:3]), _rotvec_to_mat(p2[0:3])
+    c1, c2 = p1[3:6], p2[3:6]
+    k = math.sqrt(n_eff)
+    # Same physical priors as the independent fit (see ``_residuals``), applied once to the rig.
+    r_err = Rotation.from_matrix(np.diag([-1.0, -1.0, 1.0]) @ (rot1 @ r_h_mean1)).as_rotvec()
+    eye_c1 = np.median(pair.eye1(s1), axis=0)
+    head = rot1 @ eye_c1 + c1
+    dist = float(np.linalg.norm(eye_c1))
+    prior = [
+        r_err / np.array([math.radians(15.0), math.radians(15.0), math.radians(8.0)]) * k * 0.6,
+        np.array([rot1[0, 1], rot2[0, 1]]) / math.radians(12.0) * k * 0.5,
+        (head[:2] - np.array([0.5 * ref_w_cm, 0.4 * ref_h_cm])) / 18.0 * k * 0.5,
+        [(head[2] + 0.92 * dist) / 14.0 * k * 0.6],
+        [(dist - _VIEW_DIST_PRIOR_CM[0]) / _VIEW_DIST_PRIOR_CM[1] * k * 0.3],
+        np.array([c1[2] + 4.0, c2[2] + 4.0]) / 12.0 * k * 0.5,
+        # MediaPipe's inter-camera rotation is accurate to ~1 deg; allow only small refinement.
+        q[8:11] / math.radians(1.5) * k * 0.5,
+        (q[11:15] - 1.0) / 0.20 * k * 0.5,
+        # Both cameras must put the eyes at the same point in M0.
+        np.median(org1 - org2, axis=0) / 2.0 * k * 0.5,
+        # Per-camera scales differ only through FOV; without a baseline their ratio is unobservable.
+        [(q[7] - q[6]) / (0.5 if baseline_cm > 0 else 0.05) * k * 0.3],
+    ]
+    for a in q[_JOINT_ANGLES:].reshape(4, N_ANGLE_TERMS):
+        prior += [a[3:6] / 3.0 * k * 0.2, a[6:8] / 0.06 * k * 0.6]
+    if baseline_cm > 0:
+        r12 = r12_0 @ _rotvec_to_mat(q[8:11])
+        prior.append([(float(np.linalg.norm(pair.t12(s1, s2, r12))) - baseline_cm) / 2.0 * k])
+    return np.concatenate([data] + [np.asarray(v, dtype=np.float64).ravel() for v in prior])
+
+
+def _initial_scales(pair: _StereoPair, r12: np.ndarray, baseline_cm: float) -> list[tuple[float, float]]:
+    """Candidate ``(s1, s2)`` matching the baseline for a few FOV ratios; ``[(1, 1)]`` if unknown."""
+    if baseline_cm <= 0:
+        return [(1.0, 1.0)]
+    out = []
+    grid = np.exp(np.linspace(math.log(0.15), math.log(6.0), 160))
+    for ratio in (0.6, 1.0, 1.6):
+        err = [abs(float(np.linalg.norm(pair.t12(s, ratio * s, r12))) - baseline_cm) for s in grid]
+        s1 = float(grid[int(np.argmin(err))])
+        out.append((s1, ratio * s1))
+    return out
+
+
+def _fit_stereo_joint(
+    o1: HeadObs,
+    o2: HeadObs,
+    targets_m0: np.ndarray,
+    ref: MonitorGeom,
+    weights: np.ndarray,
+    baseline_cm: float = 0.0,
+) -> tuple[BlockFit, BlockFit]:
+    """Fit both camera blocks with a shared rig pose; ``o1``/``o2`` must be frame-aligned."""
+    pair = _StereoPair.build(o1, o2)
+    r12_0, _ = stereo_relative_pose(o1, o2)
+    w_cm, h_cm = ref.width_cm, ref.height_cm
+    r_h_mean1 = euler_zyx(*(np.array([float(np.median(v))]) for v in (o1.yaw, o1.pitch, o1.roll)))[0]
+    r0_base = np.diag([-1.0, -1.0, 1.0]) @ r_h_mean1.T
+
+    scored = []
+    for s1, s2 in _initial_scales(pair, r12_0, baseline_cm):
+        eye_c1 = np.median(pair.eye1(s1), axis=0)
+        t12 = pair.t12(s1, s2, r12_0)
+        z_init = -max(40.0, min(110.0, float(np.linalg.norm(eye_c1)) * 0.92))
+        o1s, o2s = scale_obs(o1, s1), scale_obs(o2, s2)
+        for yaw_off_deg in (-12.0, 0.0, 12.0):
+            r1 = Rotation.from_rotvec([0.0, math.radians(yaw_off_deg), 0.0]).as_matrix() @ r0_base
+            for hx in (-0.15 * w_cm, 0.0, 0.15 * w_cm):
+                viewer = np.array([0.5 * w_cm + hx, 0.4 * h_cm, z_init])
+                c1 = viewer - r1 @ eye_c1
+                p1, cost1 = _solve_angle_map(r1, c1, o1s, targets_m0)
+                p2, cost2 = _solve_angle_map(r1 @ r12_0, c1 + r1 @ t12, o2s, targets_m0)
+                q0 = np.concatenate(
+                    [p1[0:3], c1, [math.log(s1), math.log(s2)], np.zeros(3), np.ones(4), p1[8:], p2[8:]]
+                )
+                scored.append((cost1 + cost2, q0))
+    scored.sort(key=lambda it: it[0])
+
+    n_all = len(o1.yaw)
+    if n_all > 900:
+        mask = np.zeros(n_all, dtype=bool)
+        mask[np.linspace(0, n_all - 1, 900, dtype=np.intp)] = True
+        fp, ft, fw = pair.subset(mask), targets_m0[mask, :2], weights[mask]
+    else:
+        fp, ft, fw = pair, targets_m0[:, :2], weights
+    args = (fp, ft, fw, float(np.sum(fw)), r12_0, r_h_mean1, w_cm, h_cm, baseline_cm)
+    best_q, best_cost = scored[0][1], np.inf
+    for _, q0 in scored[:3]:
+        sol = least_squares(_joint_residuals, q0, args=args, loss="soft_l1", f_scale=2.0, max_nfev=200, x_scale="jac")
+        if sol.cost < best_cost:
+            best_q, best_cost = sol.x, sol.cost
+
+    out = []
+    for b, (p, ob) in enumerate(zip(_joint_blocks(best_q, pair, r12_0), (o1, o2))):
+        hit, _ = _plane_hits(p, ob)
+        err_cm = np.linalg.norm(hit - targets_m0[:, :2], axis=1)
+        sigma_px = float(1.4826 * np.median(err_cm)) / (ref.width_cm / ref.width)
+        out.append(BlockFit(block=b, params=p, sigma_px=max(sigma_px, 5.0)))
+    return out[0], out[1]
+
+
 class GeoGazeModel:
     """Fitted per-camera ray models plus the monitor arrangement."""
 
@@ -673,7 +896,15 @@ class GeoGazeModel:
         sample_weights: np.ndarray | None = None,
         cam1_by_id: str = "",
         cam2_by_id: str = "",
+        stereo_baseline_cm: float = 0.0,
+        joint_stereo: bool = True,
     ) -> GeoGazeModel:
+        """Fit per-camera ray models on reference-monitor samples.
+
+        With two cameras and ``joint_stereo`` the blocks share one rigid rig pose (see
+        ``_fit_stereo_joint``); ``stereo_baseline_cm`` (camera-to-camera distance, 0 = unknown)
+        fixes the metric depth scale of MediaPipe's head translation.
+        """
         X = np.asarray(X, dtype=np.float64)
         targets_xy = np.asarray(targets_xy, dtype=np.float64)
         if X.ndim != 2 or X.shape[0] < 20:
@@ -686,16 +917,28 @@ class GeoGazeModel:
         weights = np.ones(len(X)) if sample_weights is None else np.asarray(sample_weights, dtype=np.float64)
         blocks = []
         viewers = []
-        for b in _active_blocks(X):
-            obs_all = decode_block(X, b)
-            keep = on_ref & obs_all.valid
-            obs = _subset(obs_all, keep)
-            targets_m0 = ref.px_to_m0(targets_xy[keep, 0], targets_xy[keep, 1])
-            bf = _fit_block(obs, targets_m0, ref, weights[keep])
-            bf.block = b
-            blocks.append(bf)
-            o, _ = rays_to_m0(bf.params, obs)
-            viewers.append(np.median(o, axis=0))
+        active = _active_blocks(X)
+        if joint_stereo and len(active) == 2:
+            o1_all, o2_all = decode_block(X, 0), decode_block(X, 1)
+            keep = on_ref & o1_all.valid & o2_all.valid
+            if int(np.sum(keep)) >= 20:
+                o1, o2 = _subset(o1_all, keep), _subset(o2_all, keep)
+                targets_m0 = ref.px_to_m0(targets_xy[keep, 0], targets_xy[keep, 1])
+                blocks = list(_fit_stereo_joint(o1, o2, targets_m0, ref, weights[keep], stereo_baseline_cm))
+                for bf, obs in zip(blocks, (o1, o2)):
+                    o, _ = rays_to_m0(bf.params, obs)
+                    viewers.append(np.median(o, axis=0))
+        if not blocks:
+            for b in active:
+                obs_all = decode_block(X, b)
+                keep = on_ref & obs_all.valid
+                obs = _subset(obs_all, keep)
+                targets_m0 = ref.px_to_m0(targets_xy[keep, 0], targets_xy[keep, 1])
+                bf = _fit_block(obs, targets_m0, ref, weights[keep])
+                bf.block = b
+                blocks.append(bf)
+                o, _ = rays_to_m0(bf.params, obs)
+                viewers.append(np.median(o, axis=0))
         viewer = np.mean(viewers, axis=0)
         monitors = place_monitors(specs, ref.connector, viewer)
         model = cls(
@@ -787,7 +1030,7 @@ class GeoGazeModel:
 
     def save(self, path: Path) -> None:
         payload = {
-            "version": GEO_VERSION,
+            "version": GEO_VERSION_STEREO if any(len(b.params) > N_BLOCK_PARAMS for b in self.blocks) else GEO_VERSION,
             "ref_connector": self.ref_connector,
             "viewer_m0": self.viewer_m0.tolist(),
             "cam1_by_id": self.cam1_by_id,
@@ -806,7 +1049,7 @@ class GeoGazeModel:
     @classmethod
     def load(cls, path: Path) -> GeoGazeModel:
         d = json.loads(Path(path).read_text())
-        if d.get("version") != GEO_VERSION:
+        if d.get("version") not in SUPPORTED_GEO_VERSIONS:
             raise ValueError(f"Unsupported geometric calibration version: {d.get('version')}")
         return cls(
             blocks=[BlockFit(int(b["block"]), np.asarray(b["params"]), float(b["sigma_px"])) for b in d["blocks"]],
