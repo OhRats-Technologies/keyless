@@ -76,7 +76,7 @@ export class Onboarding {
     this.root.innerHTML = `
       <div class="ob-glow"></div>
       <div class="ob-top">
-        <div class="ob-pips">${(doc.steps || []).map((step) => `<i data-step="${esc(step.id)}"></i>`).join('')}</div>
+        <div class="ob-pips" aria-hidden="true">${(doc.steps || []).map((step) => `<i data-step="${esc(step.id)}"></i>`).join('')}</div>
         <button class="ob-close" type="button" aria-label="Close">Not now</button>
       </div>
       <div class="ob-stage"></div>`;
