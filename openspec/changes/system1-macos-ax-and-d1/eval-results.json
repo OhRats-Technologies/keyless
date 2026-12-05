@@ -1,0 +1,29 @@
+{
+  "live_macos_ax": {
+    "available": true,
+    "active_app": "Google Chrome",
+    "window_title": "DeepSeek Swarm Migration - Google Gemini - Google Chrome - Antonio",
+    "scan_ms": 22.1,
+    "nodes_found": 39,
+    "tested_labeled": 12,
+    "ax_tier_hits": 12,
+    "ax_tier_hit_rate": 1.0
+  },
+  "d1_voice_gate": {
+    "cases": 40,
+    "threshold": 0.85,
+    "tpr": 0.96,
+    "far": 0.0,
+    "router_chatter_rejected": "15/15",
+    "p50_ms": 88.1,
+    "p95_ms": 91.0,
+    "gate_far_lt_1pct": true,
+    "gate_p50_lt_150ms": true
+  },
+  "d1_native_crop_box": {
+    "present_hits": "4/5",
+    "present_hit_rate": 0.8,
+    "absent_abstained": "3/3",
+    "p50_ms": 218.5
+  }
+}

@@ -124,9 +124,9 @@ class AppConfig:
     always_on_voice: bool = True
     enable_pop_click: bool = False
     require_command_prefix: bool = True
-    firefox_bridge_enabled: bool = True
+    firefox_bridge_enabled: bool = False
     firefox_bridge_port: int = 8765
-    playwright_browser_enabled: bool = True
+    playwright_browser_enabled: bool = False
     playwright_auto_seed_firefox: bool = True
     # Phase 4: Local Underdog-Woof TTS & t3code-style update checks
     tts_enabled: bool = False

@@ -471,7 +471,14 @@ class MacOSDesktopAccessibilityBridge:
         return False
 
     def focus_window(self, app_query: str) -> bool:
-        target = app_query.strip().lower()
+        aliases = {
+            "chrome": "google chrome",
+            "vscode": "visual studio code",
+            "vs code": "visual studio code",
+            "code": "visual studio code",
+        }
+        raw = app_query.strip()
+        target = aliases.get(raw.lower(), raw.lower())
         if not target:
             return False
         try:
@@ -487,8 +494,19 @@ class MacOSDesktopAccessibilityBridge:
                 if target in name or target in bid:
                     return bool(app.activateWithOptions_(NSApplicationActivateIgnoringOtherApps))
         except Exception:
+            pass
+        try:
+            import subprocess
+
+            res = subprocess.run(
+                ["/usr/bin/open", "-a", target],
+                capture_output=True,
+                timeout=3.0,
+                check=False,
+            )
+            return res.returncode == 0
+        except Exception:
             return False
-        return False
 
     def close(self) -> None:
         self._clear_cache()

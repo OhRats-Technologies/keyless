@@ -236,9 +236,9 @@ SETTING_SPECS: tuple[SettingSpec, ...] = (
     _int("gaze_crop_w", 680, "Gaze crop width", "Crop width sent to the visual model.", "Advanced", minimum=64, maximum=4096, apply="restart"),
     _int("gaze_crop_h", 480, "Gaze crop height", "Crop height sent to the visual model.", "Advanced", minimum=64, maximum=4096, apply="restart"),
     _float("gaze_keyword_threshold", 82.0, "Gaze keyword threshold", "Score needed to ground a keyword.", "Advanced", minimum=0.0, maximum=100.0, apply="restart"),
-    _bool("firefox_bridge_enabled", True, "Firefox bridge", "Local Firefox automation bridge.", "Advanced", apply="restart"),
+    _bool("firefox_bridge_enabled", False, "Firefox bridge", "Local Firefox automation bridge.", "Advanced", apply="restart"),
     _int("firefox_bridge_port", 8765, "Firefox bridge port", "Loopback port.", "Advanced", minimum=1, maximum=65535, apply="restart"),
-    _bool("playwright_browser_enabled", True, "Browser agent", "Visible browser agent for spoken tasks.", "Advanced", apply="restart"),
+    _bool("playwright_browser_enabled", False, "Browser agent", "Visible browser agent for spoken tasks.", "Advanced", apply="restart"),
     _bool("playwright_auto_seed_firefox", True, "Seed browser profile", "Copy your Firefox profile on first run.", "Advanced"),
 )
 
