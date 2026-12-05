@@ -179,3 +179,4 @@ The #1 priority is **shipping working monocular eye tracking** end-to-end:
 - Light, high-contrast, forced-colors, reduced-motion and narrow (<760px) CSS are in `humane.css`. Scrollbars are hidden; Home, Activity and Settings fit one 1280x800 viewport without scrolling. Narrow windows stack panels and scroll.
 - Tests: 415 passed, 1 skipped (excluding the known packaging/release/instance-lock files).
 - Eyes deck and advanced Settings now use the same design language: Eyes is an OLED screen beside a bone control chassis; advanced settings are a bone chassis with switch controls and keycap navigation (CSS in `humane.css`).
+- Home fills the window (no width cap, no empty band, no scroll). macOS: menu-bar item uses the Keyless mark as a template image (filled lens = eyes on, outline = off; `platform/macos/assets/`), with the SF Symbol as fallback; push-to-talk key names show Control/Option/Command on a Mac. Not run on a Mac from this Linux session.

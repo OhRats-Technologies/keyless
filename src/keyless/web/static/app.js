@@ -345,7 +345,7 @@ function renderHome(root) {
       </section>
       <section class="oled" aria-label="What Keyless sees">
         <div class="silk">What Keyless sees</div>
-        <svg id="home-screen" viewBox="0 0 380 230" width="100%" role="img" aria-label="A small map of your screen. A green ring marks where you are looking." style="display:block;max-height:26vh">
+        <svg id="home-screen" viewBox="0 0 380 230" width="100%" role="img" aria-label="A small map of your screen. A green ring marks where you are looking." style="display:block">
           <rect x="8" y="8" width="364" height="214" rx="10" fill="#0e1312" stroke="#2c3a36"/>
           <rect x="8" y="8" width="364" height="26" rx="10" fill="#1b2623"/>
           <rect x="24" y="56" width="300" height="8" rx="4" fill="#26322f"/><rect x="24" y="74" width="250" height="8" rx="4" fill="#26322f"/><rect x="24" y="92" width="280" height="8" rx="4" fill="#26322f"/>
@@ -1214,12 +1214,24 @@ function setSwitch(key, label) {
   return `<label class="sw"><input type="checkbox" role="switch" aria-label="${esc(label)}" data-setting-key="${esc(key)}" data-setting-type="bool" ${on ? 'checked' : ''}><span class="trk"></span><span class="st"></span></label>`;
 }
 
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+// Key names in the words the user's own keyboard prints (macOS: Control/Option/Command).
+function keyLabel(code) {
+  let t = String(code).replace(/^KEY_/, '').replace(/_/g, ' ').toLowerCase();
+  const side = t.startsWith('left') ? 'Left ' : t.startsWith('right') ? 'Right ' : '';
+  const base = t.replace(/^(left|right)/, '');
+  const names = IS_MAC
+    ? { ctrl: 'Control', alt: 'Option', meta: 'Command', shift: 'Shift' }
+    : { ctrl: 'Ctrl', alt: 'Alt', meta: 'Super', shift: 'Shift' };
+  return names[base] ? side + names[base] : t.replace(/^./, (c) => c.toUpperCase());
+}
+
 function renderSimpleSettings(root) {
   const always = Boolean(state.config.always_on_voice);
   const ptt = (state.schema || []).find((s) => s.key === 'ptt_hotkey');
   const pttVal = state.config.ptt_hotkey !== undefined ? state.config.ptt_hotkey : (ptt && ptt.default);
   const pttControl = ptt && ptt.options && ptt.options.length
-    ? `<select data-setting-key="ptt_hotkey" data-setting-type="str" aria-label="Key to hold">${ptt.options.map((o) => `<option value="${esc(o)}" ${o === pttVal ? 'selected' : ''}>${esc(String(o).replace(/^KEY_/, '').replace(/_/g, ' ').toLowerCase())}</option>`).join('')}</select>`
+    ? `<select data-setting-key="ptt_hotkey" data-setting-type="str" aria-label="Key to hold">${ptt.options.map((o) => `<option value="${esc(o)}" ${o === pttVal ? 'selected' : ''}>${esc(keyLabel(o))}</option>`).join('')}</select>`
     : '';
   root.innerHTML = `
     <h1 class="h-serif" >Settings</h1>

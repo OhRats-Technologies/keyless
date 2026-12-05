@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import signal
+from pathlib import Path
 from collections.abc import Callable
 
 import objc  # type: ignore[import-not-found]
@@ -26,6 +27,7 @@ from PyObjCTools import AppHelper  # type: ignore[import-not-found]
 
 logger = logging.getLogger(__name__)
 
+_ASSETS = Path(__file__).with_name("assets")
 _ON = 1  # NSControlStateValueOn
 _OFF = 0
 
@@ -138,14 +140,28 @@ class macOSTray:
         if self._gaze_item is not None:
             self._gaze_item.setState_(_ON if on else _OFF)
         if self._item is not None:
-            symbol = "eye" if on else "eye.slash"
-            image = NSImage.imageWithSystemSymbolName_accessibilityDescription_(symbol, "Keyless")
+            image = self._brand_image(on)
+            if image is None:
+                symbol = "eye" if on else "eye.slash"
+                image = NSImage.imageWithSystemSymbolName_accessibilityDescription_(symbol, "Keyless")
             if image is not None:
                 image.setTemplate_(True)  # follows light/dark menu bar
                 self._item.button().setImage_(image)
                 self._item.button().setTitle_("")
             else:
                 self._item.button().setTitle_("Keyless")
+
+    @staticmethod
+    def _brand_image(on: bool):  # type: ignore[no-untyped-def]
+        """The Keyless keycap-and-lens mark: filled lens = eyes on, outline = off."""
+        path = _ASSETS / ("menubar_on.png" if on else "menubar_off.png")
+        if not path.is_file():
+            return None
+        image = NSImage.alloc().initWithContentsOfFile_(str(path))
+        if image is not None:
+            image.setSize_((18, 18))
+            image.setAccessibilityDescription_("Keyless")
+        return image
 
     def _menu_item(self, title: str, action: str, key: str):  # type: ignore[no-untyped-def]
         item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(title, action, key)
