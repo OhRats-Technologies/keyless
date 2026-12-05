@@ -56,8 +56,6 @@ class GazeROISnapshot:
     crop_y: int
     crop_w: int
     crop_h: int
-    gaze_x: float
-    gaze_y: float
     stereo_feat: np.ndarray | None
     raw_bgr: np.ndarray
     som_png_bytes: bytes
@@ -298,24 +296,16 @@ class GazeUIDetector:
         crop_origin: tuple[int, int] | None = None,
         cached_full_bgr: np.ndarray | None = None,
         max_som_boxes: int = 42,
-        use_active_window: bool = False,
     ) -> GazeROISnapshot:
-        """Capture either a Gaze-Foveated ROI or the full Active Window and annotate words & icons."""
-        if use_active_window and crop_origin is None:
-            win_rect = self.capturer.get_active_window_rect(screen_w, screen_h)
-            if win_rect is not None:
-                cx, cy, cw, ch = win_rect
-            else:
-                cx, cy, cw, ch = 0, 0, screen_w, screen_h
+        """Capture the gaze-foveated ROI (or an explicit crop) and annotate words & icons."""
+        cw = max(1, min(int(crop_w), int(screen_w)))
+        ch = max(1, min(int(crop_h), int(screen_h)))
+        if crop_origin is not None:
+            cx = int(round(max(0, min(screen_w - cw, crop_origin[0]))))
+            cy = int(round(max(0, min(screen_h - ch, crop_origin[1]))))
         else:
-            cw = max(1, min(int(crop_w), int(screen_w)))
-            ch = max(1, min(int(crop_h), int(screen_h)))
-            if crop_origin is not None:
-                cx = int(round(max(0, min(screen_w - cw, crop_origin[0]))))
-                cy = int(round(max(0, min(screen_h - ch, crop_origin[1]))))
-            else:
-                cx = int(round(max(0, min(screen_w - cw, gaze_x - cw // 2))))
-                cy = int(round(max(0, min(screen_h - ch, gaze_y - ch // 2))))
+            cx = int(round(max(0, min(screen_w - cw, gaze_x - cw // 2))))
+            cy = int(round(max(0, min(screen_h - ch, gaze_y - ch // 2))))
 
         full_bgr: np.ndarray | None = cached_full_bgr
         if self._capture_fn is not None:
@@ -456,8 +446,6 @@ class GazeUIDetector:
             crop_y=cy,
             crop_w=cw,
             crop_h=ch,
-            gaze_x=gaze_x,
-            gaze_y=gaze_y,
             stereo_feat=stereo_feat,
             raw_bgr=bgr,
             som_png_bytes=png_bytes,

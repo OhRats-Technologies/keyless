@@ -14,14 +14,10 @@ import typer
 from rich.console import Console
 from rich.table import Table
 
-from keyless.config import (
-    DEFAULT_CONFIG_PATH,
-    AppConfig,
-    discover_v4l_by_id,
-    get_display_layout,
-)
+from keyless.config import DEFAULT_CONFIG_PATH, AppConfig
 from keyless.daemon import run_combined_daemon
-from keyless.platform.router import resolve_camera_config
+from keyless.platform.linux.cameras import discover_v4l_by_id
+from keyless.platform.router import get_display_layout, resolve_camera_config
 from keyless.vision.landmarks import CameraObservation
 from keyless.vision.stereo_capture import StereoCapture
 
@@ -1354,7 +1350,7 @@ def update_cmd(
     channel = "prerelease" if prerelease else getattr(cfg, "update_channel", "stable")
     updater = Updater(channel=channel)  # type: ignore[arg-type]
     state = updater.check_for_updates(channel=channel)  # type: ignore[arg-type]
-    if state.status == "error":
+    if state.status == "failed":
         console.print(f"[red]{state.message}[/red]")
         raise typer.Exit(code=1)
     if state.status != "available" or not state.available_version:
