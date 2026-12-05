@@ -127,3 +127,126 @@ def test_hover_context_anchors_subsequent_three_dots_command() -> None:
     r2 = router.dispatch("Hover over the three dots.")
     assert r2.route == "gaze_vlm_click"
     assert ptr.last_abs == (262.0, 508.0), f"Expected sidebar 3-dots (262, 508), got {ptr.last_abs}"
+
+
+def test_self_correction_and_dangling_preposition_guard() -> None:
+    from keyless.routing.commands import FocusApp, Scroll, Unmatched
+    from keyless.routing.parsing import parse_command
+
+    # False-start self-corrections
+    assert parse_command("Click on open YouTube.") == FocusApp("YouTube")
+    assert parse_command("Click - open YouTube") == FocusApp("YouTube")
+    assert parse_command("Hover over scroll down") == parse_command("scroll down")
+    assert parse_command("Click on settings, I mean open YouTube") == FocusApp("YouTube")
+    assert isinstance(parse_command("Scroll up, no, scroll down"), Scroll)
+
+    # Real UI label "Click on Open sidebar" still resolves to a sidebar click
+    res_sb = parse_command("Click on Open sidebar")
+    assert getattr(res_sb, "target_query", "") == "open sidebar"
+
+    # Dangling prepositions ("Click on uh") must NOT search for a button named "on"
+    assert isinstance(parse_command("Click on uh"), Unmatched)
+    assert isinstance(parse_command("Click on"), Unmatched)
+
+
+def test_cua_pointer_scroll_uses_live_mouse_position_not_stale_pos() -> None:
+    from keyless.platform.cua.pointer import CuaDriverPointerBackend
+
+    class _FakeNative(DryRunPointerBackend):
+        def __init__(self) -> None:
+            super().__init__(1440, 900)
+            self.live_xy: tuple[float, float] = (700.0, 500.0)
+
+        def current_position(self) -> tuple[float, float] | None:
+            return self.live_xy
+
+    class _FakeDriver:
+        running = True
+
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, dict]] = []
+
+        def start(self) -> None:
+            pass
+
+        def stop(self) -> None:
+            pass
+
+        def call(self, tool: str, args: dict, timeout_s: float = 30.0) -> dict:
+            self.calls.append((tool, args))
+            if tool == "get_screen_size":
+                return {"structured": {"scale_factor": 2.0}}
+            return {"isError": False}
+
+    native = _FakeNative()
+    driver = _FakeDriver()
+    cua = CuaDriverPointerBackend(native, driver=driver)  # type: ignore[arg-type]
+
+    # Earlier voice click moved to the Subscriptions tab at (1228, 53)
+    cua.move_absolute(1228.0, 53.0)
+    # User then physically moved their mouse to the YouTube feed at (720, 480)
+    native.live_xy = (720.0, 480.0)
+    cua.scroll(dy=-4)
+
+    scroll_calls = [args for tool, args in driver.calls if tool == "scroll"]
+    assert len(scroll_calls) == 1
+    assert scroll_calls[0]["x"] == 1440.0 and scroll_calls[0]["y"] == 960.0
+
+
+def test_ax_press_click_does_not_steal_hardware_mouse() -> None:
+    @dataclass
+    class _Node:
+        node_id: str
+        role: str
+        name: str
+        cx: int
+        cy: int
+        w: int
+        h: int
+
+    class _InvokeAx:
+        available = True
+
+        def __init__(self) -> None:
+            self.invoked: list[str] = []
+
+        def get_active_window_info(self) -> tuple[str, str]:
+            return ("Google Chrome", "YouTube")
+
+        def invoke(self, node_id: str, action: str = "click") -> bool:
+            self.invoked.append(node_id)
+            return True
+
+    ax = _InvokeAx()
+
+    class _Targeter:
+        dom_bridge = None
+        desktop_atspi = ax
+        screen_w = 1440
+        screen_h = 900
+
+        def active_app_name(self) -> str:
+            return "Google Chrome"
+
+        def discard_pending(self) -> None:
+            return None
+
+        def is_browser_focused(self) -> bool:
+            return True
+
+        def monitor_rect(self, x: float, y: float) -> tuple[int, int, int, int]:
+            return (0, 0, 1440, 900)
+
+        def resolve(self, req: TargetRequest, anchor: tuple[float, float], *, has_live_gaze: bool = True):
+            c = Candidate("ax-1", (1180, 32, 96, 41), "radio button", "Subscriptions", "ax", 1.0)
+            return resolve_targets(req, anchor, Evidence(candidates=(c,)))
+
+    ptr = DryRunPointerBackend(1440, 900)
+    ptr.last_abs = (700.0, 500.0)
+    router = VoiceCommandRouter(ptr, targeting=_Targeter())  # type: ignore[arg-type]
+
+    res = router.dispatch("Click on Subscriptions.")
+    assert res.route == "gaze_vlm_click"
+    assert ax.invoked == ["ax-1"]
+    # Hardware pointer was NOT warped away from (700, 500)
+    assert ptr.last_abs == (700.0, 500.0)

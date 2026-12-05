@@ -128,4 +128,55 @@ def strip_command_wrappers(text: str) -> str:
     return cleaned
 
 
-__all__ = ["strip_command_wrappers", "strip_hesitations"]
+_PIVOT_RE = re.compile(
+    rf"(?:[,;—–-]+\s*|\s+)(?:{_alt_pattern(_FILLER_VOCAB.self_correction_pivots)})(?:[,;:\s]+)(.+)$",
+    re.IGNORECASE,
+)
+_DASH_RESTART_RE = re.compile(r"^.+?\s+[-–—]+\s+(.+)$")
+_FALSE_START_PREFIX_RE = re.compile(
+    rf"^(?:{_alt_pattern(_FILLER_VOCAB.false_start_prefixes)})(?:\s+[-–—]+)?\s+(.+)$",
+    re.IGNORECASE,
+)
+
+
+def _starts_like_command(text: str) -> bool:
+    low = text.strip().lower()
+    return any(low.startswith(s) for s in _FILLER_VOCAB.restart_command_starters)
+
+
+def resolve_self_correction(text: str) -> str:
+    """Recover the intended command when a speaker self-corrects mid-utterance.
+
+    Handles explicit pivots ("scroll up, no, scroll down", "click settings,
+    I mean open YouTube"), dash restarts ("click - open YouTube"), and aborted
+    verb prefixes ("click on open YouTube" -> "open YouTube").
+    """
+    cleaned = text.strip()
+    if not cleaned:
+        return ""
+
+    # 1. Explicit self-correction pivot ("..., no, <command>", "..., I mean <command>")
+    m_piv = _PIVOT_RE.search(cleaned)
+    if m_piv:
+        tail = strip_command_wrappers(m_piv.group(1))
+        if tail and _starts_like_command(tail):
+            return tail
+
+    # 2. Explicit dash break ("click - open YouTube")
+    m_dash = _DASH_RESTART_RE.match(cleaned)
+    if m_dash:
+        tail = strip_command_wrappers(m_dash.group(1))
+        if tail and _starts_like_command(tail):
+            return tail
+
+    # 3. Aborted click/hover/press verb immediately followed by a new command ("click on open YouTube")
+    m_fs = _FALSE_START_PREFIX_RE.match(cleaned)
+    if m_fs:
+        tail = strip_command_wrappers(m_fs.group(1))
+        if tail and _starts_like_command(tail):
+            return tail
+
+    return cleaned
+
+
+__all__ = ["resolve_self_correction", "strip_command_wrappers", "strip_hesitations"]

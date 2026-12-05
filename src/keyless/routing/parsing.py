@@ -11,7 +11,7 @@ import re
 from typing import cast
 
 from keyless.config.vocabulary import DEFAULT_VOCABULARY
-from keyless.routing.filler import strip_command_wrappers, strip_hesitations
+from keyless.routing.filler import resolve_self_correction, strip_command_wrappers, strip_hesitations
 from keyless.routing.commands import (
     GAZE_CLICK_WORDS,
     KEY_BINDINGS,
@@ -203,7 +203,7 @@ def parse_voice_click_command(transcript: str) -> ClickIntent | None:
     for prefix, act in prefixes:
         if low.startswith(prefix):
             rem = low[len(prefix) :].strip()
-            rem = re.sub(r"^(?:(?:on|at|the|a|an)\s+)+", "", rem).strip()
+            rem = re.sub(r"^(?:(?:on|at|the|a|an)(?:\s+|$))+", "", rem).strip()
             if rem:
                 return ClickIntent(act, rem)
 
@@ -396,7 +396,7 @@ def parse_command(
     if not raw:
         return Empty()
 
-    clean_raw = strip_command_wrappers(raw)
+    clean_raw = resolve_self_correction(strip_command_wrappers(raw))
     if not clean_raw:
         return Empty()
     norm = normalize_command(clean_raw)

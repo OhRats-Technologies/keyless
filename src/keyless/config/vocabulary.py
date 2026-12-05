@@ -16,11 +16,14 @@ from types import MappingProxyType
 
 @dataclass(frozen=True)
 class FillerVocabulary:
-    """Hesitations and conversational wrappers stripped before command parsing."""
+    """Hesitations, wrappers, and self-correction cues stripped before command parsing."""
 
     hesitations: tuple[str, ...]
     leading_wrappers: tuple[str, ...]
     trailing_politeness: tuple[str, ...]
+    self_correction_pivots: tuple[str, ...]
+    false_start_prefixes: tuple[str, ...]
+    restart_command_starters: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -127,6 +130,13 @@ DEFAULT_VOCABULARY = VocabularyRegistry(
             "go ahead and", "try to",
         ),
         trailing_politeness=("please", "thanks", "thank you", "for me", "right now"),
+        self_correction_pivots=("i mean", "never mind", "nevermind", "sorry", "no", "wait", "actually"),
+        false_start_prefixes=("click on", "click at", "click the", "click", "hover over", "hover on", "hover", "press", "tap", "select"),
+        restart_command_starters=(
+            "open ", "launch ", "go to ", "switch to ", "close ", "scroll ",
+            "search ", "type ", "dictate ", "new tab", "next tab", "previous tab",
+            "refresh", "reload", "undo", "redo", "copy", "paste", "go back", "go forward",
+        ),
     ),
     targeting=TargetingVocabulary(
         stop_words=frozenset(

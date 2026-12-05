@@ -159,10 +159,15 @@ class GazeActionExecutor:
             return self._execute_dom(target, intent, text)
         invoked = self._invoke_accessibility(target, intent)
         tx, ty = target.center
-        self._move_pointer(tx, ty)
-        if self.targeting is not None:
-            self._anchor(tx, ty)
-        if not (invoked and intent.action == "click"):
+        if invoked and intent.action == "click":
+            # AXPress already activated the control in the background; notify
+            # the agent overlay hook without stealing the hardware mouse.
+            if self.on_before_click is not None:
+                self.on_before_click(tx, ty)
+        else:
+            self._move_pointer(tx, ty)
+            if self.targeting is not None:
+                self._anchor(tx, ty)
             self._pointer_action(intent)
         return tx, ty, f"{target.tier.label} ('{text}')"
 

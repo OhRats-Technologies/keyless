@@ -74,6 +74,7 @@ class CuaDriverPointerBackend:
         self._native = native_pointer
         self._driver = driver
         self._pos: tuple[float, float] | None = None
+        self._gaze_driven: bool = False
         self._start_lock = threading.Lock()
         self._cua_disabled = False
         self._scale: float | None = None
@@ -109,16 +110,31 @@ class CuaDriverPointerBackend:
             raise CuaDriverError(f"cua-driver {tool} refused: {result.get('content')}")
         return result
 
+    def _effective_pos(self) -> tuple[float, float] | None:
+        """Use live OS pointer when not driven by an active eye cursor."""
+        if not self._gaze_driven:
+            fn = getattr(self._native, "current_position", None)
+            if callable(fn):
+                try:
+                    pos = fn()
+                    if pos is not None:
+                        return (float(pos[0]), float(pos[1]))
+                except Exception:
+                    pass
+        return self._pos
+
     def _screen_px(self) -> tuple[float, float]:
-        """Gaze coordinates are display points; cua desktop targets take pixels."""
+        """Gaze/pointer coordinates are display points; cua desktop targets take pixels."""
         driver = self._ensure_driver()
         if driver is None:
             raise CuaDriverError("cua-driver unavailable.")
         if self._scale is None:
             info = driver.call("get_screen_size", {}, timeout_s=10.0).get("structured", {})
             self._scale = float(info.get("scale_factor") or 1.0)
-        assert self._pos is not None
-        return self._pos[0] * self._scale, self._pos[1] * self._scale
+        pos = self._effective_pos()
+        if pos is None:
+            raise CuaDriverError("No pointer position available for cua-driver.")
+        return pos[0] * self._scale, pos[1] * self._scale
 
     # -- PointerBackend ---------------------------------------------------
 
@@ -131,6 +147,7 @@ class CuaDriverPointerBackend:
         return self._pos
 
     def move_absolute(self, x: float, y: float) -> None:
+        self._gaze_driven = False
         self._pos = (float(x), float(y))
         self._native.move_absolute(x, y)
 
@@ -140,6 +157,7 @@ class CuaDriverPointerBackend:
         The cua-driver agent overlay owns motion; a later click still needs the
         latest gaze target, so the hybrid backend keeps its own position copy.
         """
+        self._gaze_driven = True
         self._pos = (float(x), float(y))
 
     def move_relative(self, dx: float, dy: float) -> None:
@@ -148,7 +166,7 @@ class CuaDriverPointerBackend:
         self._native.move_relative(dx, dy)
 
     def click(self, button: int = BUTTON_LEFT) -> None:
-        if self._pos is not None:
+        if self._effective_pos() is not None:
             try:
                 x, y = self._screen_px()
                 self._call("click", {
@@ -163,7 +181,7 @@ class CuaDriverPointerBackend:
         self._native.click(button)
 
     def double_click(self, button: int = BUTTON_LEFT) -> None:
-        if self._pos is not None:
+        if self._effective_pos() is not None:
             try:
                 x, y = self._screen_px()
                 self._call("click", {
@@ -179,7 +197,7 @@ class CuaDriverPointerBackend:
         self._native.double_click(button)
 
     def scroll(self, dy: int = 0, dx: int = 0) -> None:
-        if self._pos is not None and (dy or dx):
+        if self._effective_pos() is not None and (dy or dx):
             try:
                 x, y = self._screen_px()
                 if dy:
