@@ -490,7 +490,9 @@ def parse_command(
 
     m_type = _TYPE_RE.match(clean_raw)
     if m_type:
-        return TypeText(strip_hesitations(m_type.group(1)).strip())
+        body = strip_hesitations(m_type.group(1)).strip()
+        if body.strip(" .,!?;:"):
+            return TypeText(body)
 
     m_term = _TERMINAL_RE.match(clean_raw)
     if m_term:

@@ -201,3 +201,8 @@ FILLER_CASES: list[str] = [
 def test_fillers_parse_deterministically(utterance: str) -> None:
     parsed = parse_command(utterance, click_grounding=True, firefox_tab_control=False)
     assert not isinstance(parsed, (Empty, Unmatched)), f"Failed deterministic parse: {utterance!r}"
+
+
+def test_bare_type_with_punctuation_does_not_type_period() -> None:
+    assert isinstance(parse_command("Type."), Unmatched)
+    assert isinstance(parse_command("Dictate..."), Unmatched)

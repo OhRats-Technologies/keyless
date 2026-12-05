@@ -213,24 +213,64 @@ class macOSPointerBackend:
     def type_text(self, text: str) -> None:
         if not text:
             return
+        import struct
+
+        # Split into <=20 UTF-16 code unit chunks (UniChar) and explicit Return line breaks,
+        # matching Hex's keyboard::type_text. On macOS ctypes.c_wchar_p is UTF-32, which
+        # CGEventKeyboardSetUnicodeString rejects or corrupts.
+        strokes: list[tuple[str, list[int]]] = []
+        units: list[int] = []
+        i = 0
+        n = len(text)
+        while i < n:
+            ch = text[i]
+            i += 1
+            if ch in ("\r", "\n"):
+                if ch == "\r" and i < n and text[i] == "\n":
+                    i += 1
+                if units:
+                    strokes.append(("text", units))
+                    units = []
+                strokes.append(("newline", []))
+                continue
+            raw = ch.encode("utf-16-le")
+            encoded = list(struct.unpack(f"<{len(raw) // 2}H", raw))
+            if len(units) + len(encoded) > 20:
+                strokes.append(("text", units))
+                units = []
+            units.extend(encoded)
+        if units:
+            strokes.append(("text", units))
+
         with self._lock:
-            create_unicode = _fn("CGEventCreateKeyboardEvent", ctypes.c_void_p, [ctypes.c_void_p, ctypes.c_ushort, ctypes.c_bool])
-            set_unicode = _fn("CGEventKeyboardSetUnicodeString", None, [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_wchar_p])
-            src = _fn("CGEventSourceCreate", ctypes.c_void_p, [ctypes.c_int])(1)
-            try:
-                for ch in text:
-                    down = create_unicode(src, 0, True)
-                    if not down:
+            create_key = _fn(
+                "CGEventCreateKeyboardEvent",
+                ctypes.c_void_p,
+                [ctypes.c_void_p, ctypes.c_ushort, ctypes.c_bool],
+            )
+            set_flags = _fn("CGEventSetFlags", None, [ctypes.c_void_p, ctypes.c_uint64])
+            set_unicode = _fn(
+                "CGEventKeyboardSetUnicodeString",
+                None,
+                [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_uint16)],
+            )
+            for kind, chunk in strokes:
+                if kind == "newline":
+                    for is_down in (True, False):
+                        ev = create_key(None, 36, is_down)
+                        if not ev:
+                            raise NotSupportedError("CGEvent typing failed (Accessibility?).")
+                        set_flags(ev, 0)
+                        self._post(ev)
+                    continue
+                arr = (ctypes.c_uint16 * len(chunk))(*chunk)
+                for is_down in (True, False):
+                    ev = create_key(None, 0, is_down)
+                    if not ev:
                         raise NotSupportedError("CGEvent typing failed (Accessibility?).")
-                    set_unicode(down, 1, ch)
-                    self._post(down)
-                    up = create_unicode(src, 0, False)
-                    if up:
-                        set_unicode(up, 1, ch)
-                        self._post(up)
-            finally:
-                if src:
-                    _fn("CFRelease", None, [ctypes.c_void_p])(src)
+                    set_flags(ev, 0)
+                    set_unicode(ev, len(chunk), arr)
+                    self._post(ev)
 
     def close(self) -> None:
         return None
