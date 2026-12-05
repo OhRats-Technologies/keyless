@@ -22,9 +22,18 @@ def _paths(tmp_path: Path):
     return paths
 
 
+def _doctor() -> dict:
+    """Minimal injected doctor report: the control plane owns no diagnostics."""
+    return {
+        "capabilities": {"capabilities": {}},
+        "cameras": [],
+        "audio": {"inputs": []},
+    }
+
+
 def _start(tmp_path: Path, *, builder) -> tuple[ControlServer, Path, str]:
     paths = _paths(tmp_path)
-    srv = ControlServer(paths=paths)
+    srv = ControlServer(paths=paths, doctor=_doctor)
     srv.controller = NullController()
     srv.ui_contract_builder = builder
     port = srv.start(host="127.0.0.1", port=0)

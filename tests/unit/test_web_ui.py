@@ -22,7 +22,14 @@ LOOPBACK = "127.0.0.1"
 def web_server(tmp_path: Path):
     paths: AppPaths = default_paths(env={HOME_ENV: str(tmp_path)}, platform_name="linux")
     paths.ensure_directories()
-    srv = ControlServer(paths=paths)
+    from keyless.web import STATIC_DIR
+    from keyless.web.runtime import WebGazeManager
+
+    srv = ControlServer(
+        paths=paths,
+        gaze_manager=WebGazeManager(paths),
+        static_dir=STATIC_DIR,
+    )
     srv.controller = NullController()
     srv.ui_contract_builder = build_ui_state
     port = srv.start(host=LOOPBACK, port=0)

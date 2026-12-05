@@ -7,6 +7,7 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 from rich.console import Console
@@ -34,6 +35,10 @@ from keyless.models.providers.roles import resolve_gaze_vlm_role, resolve_text_r
 from keyless.routing.llm import LLMAgent
 from keyless.voice.stt.factory import SttModelMissing, create_stt_engine
 from keyless.vision.ui_detector import GazeUIDetector
+
+if TYPE_CHECKING:
+    from keyless.config.paths import AppPaths
+    from keyless.ipc.model_jobs import ModelJobService
 
 
 def _desktop_bridge():  # type: ignore[no-untyped-def]
@@ -120,20 +125,84 @@ def _prune_retired_models() -> None:
         logging.getLogger(__name__).info("removed retired model directories: %s", ", ".join(removed))
 
 
-def create_control_server(paths: "AppPaths | None" = None):  # type: ignore[name-defined]
-    """Engine-owned control plane with the schema-v1 UI contract registered.
+def create_control_server(paths: "AppPaths | None" = None):
+    """Engine-owned control plane with every upward dependency injected.
 
     Every host gets this factory instead of wiring the builder itself, so the
-    contract is never forgotten. The ``ControlServer`` itself
-    keeps the builder injectable so tests can exercise the 503 path.
+    contract is never forgotten. The ``ControlServer`` keeps the UI builder
+    injectable so tests can exercise the 503 path.
     """
-    from keyless.ipc.control import ControlServer
     from keyless.core.ui_contract import build_ui_state
+    from keyless.diagnostics.doctor import collect_doctor
+    from keyless.ipc.control import ControlServer
+    from keyless.web import STATIC_DIR
+    from keyless.web.runtime import WebGazeManager, manual_input_command
 
     _prune_retired_models()
-    server = ControlServer(paths=paths)
+    resolved = paths or current_paths()
+    server = ControlServer(
+        paths=resolved,
+        gaze_manager=WebGazeManager(resolved),
+        model_service=_model_job_service(resolved),
+        doctor=lambda: collect_doctor(paths=resolved, check_providers=False).as_dict(),
+        static_dir=STATIC_DIR,
+        manual_input_command=manual_input_command,
+    )
     server.ui_contract_builder = build_ui_state
     return server
+
+
+def _model_job_service(paths: "AppPaths") -> "ModelJobService":
+    """Adapt the models package to the control plane's download-job protocol."""
+    from keyless.config.schema import AppConfig
+    from keyless.ipc.model_jobs import DownloadView, ModelAssetView, ModelJobService
+    from keyless.models.catalog import DEFAULT_STT_ASSET_ID, get_asset
+    from keyless.models.downloader import (
+        DownloadCancelled,
+        DownloadProgress,
+        download_asset,
+    )
+    from keyless.models.store import ModelStore
+
+    def asset() -> ModelAssetView:
+        item = get_asset(DEFAULT_STT_ASSET_ID)
+        status = ModelStore(paths).status(item)
+        return ModelAssetView(
+            id=item.id,
+            name=item.display_name,
+            size=item.total_bytes,
+            state=status.state.value,
+            ready=status.ready,
+            selected=AppConfig.load(paths.settings_path).stt_model_id,
+        )
+
+    def download(progress: Callable[[DownloadView], None], cancel: threading.Event) -> None:
+        item = get_asset(DEFAULT_STT_ASSET_ID)
+
+        def on_progress(update: DownloadProgress) -> None:
+            progress(
+                DownloadView(
+                    percent=update.percent,
+                    bytes_done=update.overall_done,
+                    bytes_total=update.overall_total,
+                    file_name=update.file_name,
+                    file_index=update.file_index,
+                    file_count=update.file_count,
+                )
+            )
+
+        try:
+            download_asset(
+                item,
+                paths=paths,
+                store=ModelStore(paths),
+                progress=on_progress,
+                cancel=cancel,
+            )
+        except DownloadCancelled:
+            return
+
+    return ModelJobService(asset=asset, download=download)
 
 
 def run_combined_daemon(
