@@ -583,7 +583,6 @@ function renderGaze(root) {
             <label class="telemetry">Smoothing <input id="gaze-ridge-alpha" type="number" step="0.005" min="0.0001" max="10" value="0.01" style="width:68px;" ${running ? 'disabled' : ''}></label>
           </div>
           <div class="row-gap">
-            <button id="gaze-calibrate-btn" class="btn btn-sm" type="button">Follow the light</button>
             <button id="gaze-undo-btn" class="btn btn-sm" type="button" ${!running || samples === 0 ? 'disabled' : ''}>Undo click</button>
             <button id="gaze-reset-btn" class="btn btn-sm" type="button" ${!running || samples === 0 ? 'disabled' : ''}>Forget clicks</button>
           </div>
@@ -687,7 +686,6 @@ function renderGaze(root) {
       } catch (err) { showError('Could not save 3D rig', err.message); }
     });
   }
-  document.getElementById('gaze-calibrate-btn').addEventListener('click', () => onboarding.open('ready'));
   document.getElementById('gaze-undo-btn').addEventListener('click', async () => {
     state.gaze = await api('/v1/gaze/undo', { method: 'POST', body: '{}' });
     renderGaze(root);
@@ -1843,5 +1841,5 @@ function initEvents() {
   runStartupSelfTest();
   connectStreams();
   initVoiceHud();
-  if (await Onboarding.shouldAutoOpen()) onboarding.open('hello');
+  if (await Onboarding.shouldAutoOpen()) onboarding.open();
 })();

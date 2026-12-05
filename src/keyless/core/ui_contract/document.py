@@ -69,7 +69,7 @@ def build_ui_state(
             "home": home.as_dict(),
             "activity": activity.as_dict(),
             "settings": settings.as_dict(),
-            "setup": setup_screen(capabilities=capabilities, setup=setup),
+            "setup": setup_screen(setup=setup),
         },
         "actions": actions_document(),
     }

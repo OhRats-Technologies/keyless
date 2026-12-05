@@ -9,7 +9,7 @@ from keyless.config.schema import AppConfig
 from keyless.config.specs import SETTING_SPECS
 from keyless.ipc.handlers.config import apply_config_patch
 from keyless.ipc.handlers.permissions import request_permission
-from keyless.ipc.handlers.setup import apply_setup_action, launch_calibration, setup_snapshot
+from keyless.ipc.handlers.setup import apply_setup_action, setup_snapshot
 from keyless.ipc.http import ActionRejected, PatchRejected, Request, RequestRejected
 
 if TYPE_CHECKING:
@@ -86,8 +86,6 @@ def run_ui_action(server: "ControlServer", payload: dict[str, object]) -> object
             return apply_config_patch(server.paths, arg)
         except PatchRejected as exc:
             raise ActionRejected("invalid config patch", errors=exc.errors) from exc
-    if action == "calibrate":
-        return launch_calibration()
     if action == "allow":
         if not isinstance(arg, dict):
             raise ActionRejected("allow requires an 'arg' object")

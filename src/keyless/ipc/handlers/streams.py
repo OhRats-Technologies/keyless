@@ -1,11 +1,11 @@
-"""Server-sent event streams: state, voice, gaze and calibration."""
+"""Server-sent event streams: state, voice and gaze."""
 
 from __future__ import annotations
 
 import json
 from typing import TYPE_CHECKING, Any, Callable
 
-from keyless.ipc.handlers.setup import setup_snapshot
+from keyless.ipc.handlers.setup import setup_state
 from keyless.ipc.http import Request, RequestRejected
 
 if TYPE_CHECKING:
@@ -23,7 +23,7 @@ def event_snapshot(server: "ControlServer") -> dict[str, object]:
         "status": {"state": status.state.value, "detail": status.detail},
         "capabilities": caps.get("capabilities", {}),
         "permissions": caps.get("permissions", {}),
-        "setup": setup_snapshot(server)["state"],
+        "setup": setup_state(server),
         "model": server.model_service.snapshot(),
         "history_latest": recent[0] if recent else None,
     }
@@ -141,34 +141,4 @@ def _gaze_loop(request: Request, manager: Any) -> None:
         request.raw.wfile.flush()
         delay = 0.033 if snap.get("running") else 0.75
         if server._events_stop.wait(delay):
-            break
-
-
-def serve_calibration(request: Request) -> None:
-    manager = request.server.gaze_manager
-    if manager is None:
-        raise RequestRejected(503, {"error": "gaze manager not available"})
-    _with_slot(
-        request,
-        "too many concurrent streams",
-        lambda: _calibration_loop(request, manager),
-    )
-
-
-def _calibration_loop(request: Request, manager: Any) -> None:
-    server = request.server
-    _open_sse(request)
-    while not server._events_stop.is_set():
-        snap = manager.calibration_status()
-        payload = json.dumps(snap, separators=(",", ":"), default=str).encode()
-        request.raw.wfile.write(b"event: calibration\ndata: " + payload + b"\n\n")
-        request.raw.wfile.flush()
-        active = snap.get("state") in (
-            "starting",
-            "intro",
-            "running",
-            "paused",
-            "solving",
-        )
-        if server._events_stop.wait(1 / 60 if active else 0.5):
             break
