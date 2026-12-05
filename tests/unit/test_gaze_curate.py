@@ -138,7 +138,7 @@ def test_probe_lab_environment_and_seed_demo_session(paths: AppPaths) -> None:
 
     env = probe_lab_environment(host="macos", strata_port=1)
     assert env.host == "macos"
-    assert env.input_group_active is True
+    assert isinstance(env.input_group_active, bool)  # real Input Monitoring state on macOS
     assert env.strata_serving is False
 
     sdir = seed_demo_session(paths)
