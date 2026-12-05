@@ -184,7 +184,11 @@ function connectWebSocket() {
       } catch (sendErr) {
         const errText = String(sendErr || "");
         if (errText.includes("Receiving end does not exist") || errText.includes("Could not establish connection")) {
-          await browser.tabs.executeScript(activeTabId, { file: "content_script.js", allFrames: false });
+          if (browser.scripting && browser.scripting.executeScript) {
+            await browser.scripting.executeScript({ target: { tabId: activeTabId }, files: ["shim.js", "content_script.js"] });
+          } else {
+            await browser.tabs.executeScript(activeTabId, { file: "content_script.js", allFrames: false });
+          }
           response = await browser.tabs.sendMessage(activeTabId, msg);
         } else {
           throw sendErr;

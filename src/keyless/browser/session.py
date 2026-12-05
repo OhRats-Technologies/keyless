@@ -257,6 +257,45 @@ def _resolve_firefox_extension_dir(explicit_dir: Path | None = None) -> Path | N
     return None
 
 
+def _resolve_chrome_extension_dir() -> Path | None:
+    for cand in (
+        Path(__file__).resolve().parents[3] / "chrome_ext",
+        Path.cwd() / "chrome_ext",
+        current_paths().data_dir / "chrome_ext",
+    ):
+        if (cand / "manifest.json").is_file():
+            return cand.resolve()
+    return None
+
+
+async def _cdp_load_unpacked_extension(port: int, ext_dir: Path) -> tuple[str | None, Any]:
+    """Install an unpacked extension into running Chrome via CDP Extensions.loadUnpacked.
+
+    Branded Chrome 137+ ignores --load-extension; this needs --enable-unsafe-extension-debugging.
+    """
+    import json as _json
+    import urllib.request
+
+    from websockets.asyncio.client import connect
+
+    def _ws_url() -> str:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/version", timeout=3) as r:
+            return _json.load(r)["webSocketDebuggerUrl"]
+
+    ws_url = await asyncio.to_thread(_ws_url)
+    # The extension is unloaded when this CDP connection closes, so the caller keeps it open.
+    ws = await connect(ws_url, max_size=None)
+    await ws.send(_json.dumps({"id": 1, "method": "Extensions.loadUnpacked", "params": {"path": str(ext_dir)}}))
+    while True:
+        resp = _json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
+        if resp.get("id") == 1:
+            if "error" in resp:
+                logger.warning("Extensions.loadUnpacked failed: %s", resp["error"])
+                await ws.close()
+                return None, None
+            return resp.get("result", {}).get("id"), ws
+
+
 def _pick_free_localhost_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
@@ -391,6 +430,7 @@ class PlaywrightFirefoxSession:
         self._last_page: Page | None = None
         self._installed_addon_id: str | None = None
         self._rdp_port: int | None = None
+        self._cdp_ws: Any = None
         self.active_window_title: str = ""
         self.active_tab_url: str = ""
         self.active_tab_title: str = ""
@@ -425,12 +465,29 @@ class PlaywrightFirefoxSession:
             chrome_profile.mkdir(parents=True, exist_ok=True)
             self._rdp_port = None
             ext_dir = None
+            cdp_port = _pick_free_localhost_port()
             self._context = await self._pw.chromium.launch_persistent_context(
                 user_data_dir=str(chrome_profile.resolve()),
                 channel="chrome",
                 headless=self.headless,
                 no_viewport=True,
+                ignore_default_args=["--disable-extensions"],
+                args=[
+                    f"--remote-debugging-port={cdp_port}",
+                    "--enable-unsafe-extension-debugging",
+                    "--no-default-browser-check",
+                ],
             )
+            chrome_ext = _resolve_chrome_extension_dir() if self.install_extension else None
+            if chrome_ext is not None:
+                try:
+                    ext_id, self._cdp_ws = await _cdp_load_unpacked_extension(cdp_port, chrome_ext)
+                    if ext_id:
+                        self._installed_addon_id = ext_id
+                        logger.info("Installed Keyless Chrome extension %s from %s", ext_id, chrome_ext)
+                        print(f"[Browser] Auto-installed Chrome extension: {ext_id}")
+                except Exception as exc:
+                    logger.warning("Chrome extension auto-install failed: %s", exc)
         else:
             env = dict(os.environ)
             env.setdefault("MOZ_ENABLE_WAYLAND", "1")
@@ -492,6 +549,12 @@ class PlaywrightFirefoxSession:
         self._last_page = None
 
     async def stop(self) -> None:
+        if self._cdp_ws is not None:
+            try:
+                await self._cdp_ws.close()
+            except Exception:
+                pass
+            self._cdp_ws = None
         if self._context is not None:
             try:
                 await self._context.close()
