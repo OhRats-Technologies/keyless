@@ -26,14 +26,22 @@ class Role(str, Enum):
     GAZE_VLM = "gaze_vlm"
 
 
+class LatencyClass(str, Enum):
+    FAST = "fast"
+    SLOW = "slow"
+
+
 @dataclass(frozen=True)
 class ProviderCapabilities:
     text: bool = True
     json_mode: bool = False
     image_input: bool = False
     streaming: bool = False
-    latency_class: str = "slow"  # fast | slow
+    latency_class: LatencyClass = LatencyClass.SLOW
     local: bool = False
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "latency_class", LatencyClass(self.latency_class))
 
 
 @dataclass(frozen=True)
@@ -43,10 +51,6 @@ class ProviderStatus:
     model: str = ""
     auth_methods: tuple[str, ...] = ()
     extra: dict[str, Any] = field(default_factory=dict)
-
-    @property
-    def ready(self) -> bool:
-        return self.state is ProviderState.READY
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -106,9 +110,6 @@ class BaseProvider(ABC):
     def warm(self) -> None:
         return None
 
-    def pull(self, tag: str, progress: Any | None = None) -> None:
-        raise ProviderError(f"{self.id} does not support pull().")
-
     def close(self) -> None:
         return None
 
@@ -122,13 +123,13 @@ class BaseProvider(ABC):
 @dataclass(frozen=True)
 class RoleRequirement:
     image_input: bool = False
-    max_latency: str = "slow"  # "fast" or "slow"
+    max_latency: LatencyClass = LatencyClass.SLOW
     json_mode: bool = False
 
 
 ROLE_REQUIREMENTS: dict[Role, RoleRequirement] = {
-    Role.TEXT_LLM: RoleRequirement(image_input=False, max_latency="slow", json_mode=False),
-    Role.GAZE_VLM: RoleRequirement(image_input=True, max_latency="fast", json_mode=False),
+    Role.TEXT_LLM: RoleRequirement(image_input=False, max_latency=LatencyClass.SLOW),
+    Role.GAZE_VLM: RoleRequirement(image_input=True, max_latency=LatencyClass.FAST),
 }
 
 
@@ -146,7 +147,7 @@ def check_provider_for_role(
         reasons.append("The provider does not support text completions.")
     if requirement.image_input and not caps.image_input:
         reasons.append("The gaze VLM role needs image input; this provider does not accept images.")
-    if requirement.max_latency == "fast" and caps.latency_class != "fast":
+    if requirement.max_latency is LatencyClass.FAST and caps.latency_class is not LatencyClass.FAST:
         reasons.append("The gaze VLM role needs a fast provider; this one is marked slow.")
     if requirement.json_mode and not caps.json_mode:
         reasons.append("The role needs JSON mode.")

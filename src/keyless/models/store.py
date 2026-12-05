@@ -1,9 +1,10 @@
-"""On-disk model store: paths, receipts, and status (no network)."""
+"""On-disk model store: lifecycle states, paths, receipts, and status (no network)."""
 
 from __future__ import annotations
 
 import hashlib
 import shutil
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
@@ -14,10 +15,64 @@ from keyless.models.receipts import ModelReceipt
 
 
 class ModelState(str, Enum):
-    READY = "ready"
-    MISSING = "missing"
-    PARTIAL = "partial"
+    ABSENT = "absent"
+    DOWNLOADING = "downloading"
+    VERIFIED = "verified"
     CORRUPT = "corrupt"
+
+
+class ModelEvent(str, Enum):
+    BEGIN = "begin"
+    PROGRESS = "progress"
+    VERIFIED = "verified"
+    CORRUPT = "corrupt"
+    RESET = "reset"
+
+
+class ModelTransitionError(RuntimeError):
+    """The event is not valid in the current lifecycle state."""
+
+
+# The only legal lifecycle moves. Anything absent from this table is illegal.
+TRANSITIONS: dict[tuple[ModelState, ModelEvent], ModelState] = {
+    (ModelState.ABSENT, ModelEvent.BEGIN): ModelState.DOWNLOADING,
+    (ModelState.ABSENT, ModelEvent.RESET): ModelState.ABSENT,
+    (ModelState.DOWNLOADING, ModelEvent.BEGIN): ModelState.DOWNLOADING,
+    (ModelState.DOWNLOADING, ModelEvent.PROGRESS): ModelState.DOWNLOADING,
+    (ModelState.DOWNLOADING, ModelEvent.VERIFIED): ModelState.VERIFIED,
+    (ModelState.DOWNLOADING, ModelEvent.CORRUPT): ModelState.CORRUPT,
+    (ModelState.VERIFIED, ModelEvent.BEGIN): ModelState.DOWNLOADING,
+    (ModelState.VERIFIED, ModelEvent.RESET): ModelState.ABSENT,
+    (ModelState.CORRUPT, ModelEvent.BEGIN): ModelState.DOWNLOADING,
+    (ModelState.CORRUPT, ModelEvent.RESET): ModelState.ABSENT,
+}
+
+
+class ModelLifecycle:
+    """Asset-level state machine shared by the downloader, store, and receipts."""
+
+    def __init__(
+        self,
+        state: ModelState = ModelState.ABSENT,
+        *,
+        on_change: Callable[[ModelState], None] | None = None,
+    ) -> None:
+        self._state = state
+        self._on_change = on_change
+
+    @property
+    def state(self) -> ModelState:
+        return self._state
+
+    def send(self, event: ModelEvent) -> ModelState:
+        target = TRANSITIONS.get((self._state, event))
+        if target is None:
+            raise ModelTransitionError(f"{event.value!r} is illegal in {self._state.value!r}.")
+        changed = target is not self._state
+        self._state = target
+        if changed and self._on_change is not None:
+            self._on_change(target)
+        return target
 
 
 @dataclass
@@ -31,7 +86,7 @@ class ModelStatus:
 
     @property
     def ready(self) -> bool:
-        return self.state is ModelState.READY
+        return self.state is ModelState.VERIFIED
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -90,7 +145,7 @@ class ModelStore:
         directory = self.asset_dir(asset)
         total = asset.total_bytes
         if not directory.exists():
-            return ModelStatus(asset.id, ModelState.MISSING, directory, "Model is not downloaded.", [], total)
+            return ModelStatus(asset.id, ModelState.ABSENT, directory, "Model is not downloaded.", [], total)
 
         missing: list[str] = []
         partial = False
@@ -102,11 +157,25 @@ class ModelStore:
                     partial = True
         receipt = ModelReceipt.read(self.receipt_path(asset))
         if missing:
-            state = ModelState.PARTIAL if partial else ModelState.MISSING
-            detail = "Download did not finish; it can resume." if partial else "Model files are missing."
-            return ModelStatus(asset.id, state, directory, detail, missing, total)
+            if partial:
+                return ModelStatus(
+                    asset.id,
+                    ModelState.DOWNLOADING,
+                    directory,
+                    "Download did not finish; it can resume.",
+                    missing,
+                    total,
+                )
+            return ModelStatus(
+                asset.id,
+                ModelState.ABSENT,
+                directory,
+                "Model files are missing.",
+                missing,
+                total,
+            )
 
-        if receipt is None or receipt.revision != asset.revision:
+        if receipt is None or not receipt.matches(asset):
             return ModelStatus(
                 asset.id,
                 ModelState.CORRUPT,
@@ -137,4 +206,4 @@ class ModelStore:
                     [],
                     total,
                 )
-        return ModelStatus(asset.id, ModelState.READY, directory, "Verified.", [], total)
+        return ModelStatus(asset.id, ModelState.VERIFIED, directory, "Verified.", [], total)

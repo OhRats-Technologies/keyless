@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -132,7 +133,6 @@ def test_openai_compat_model_missing_and_local_no_key() -> None:
 
 
 class _OllamaHandler(BaseHTTPRequestHandler):
-    pulled = False
     chats: list[dict[str, Any]] = []
 
     def _json(self, payload: dict[str, Any]) -> None:
@@ -154,17 +154,6 @@ class _OllamaHandler(BaseHTTPRequestHandler):
             text = json.dumps({"action": "click", "args": {}}) if payload.get("format") else "ok"
             self._json({"message": {"role": "assistant", "content": text}})
             return
-        if self.path.endswith("/api/pull"):
-            body = (
-                json.dumps({"status": "pulling", "completed": 5, "total": 10}) + "\n"
-                + json.dumps({"status": "success"})
-                + "\n"
-            ).encode()
-            self.send_response(200)
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-            return
         self._json({"ok": True})
 
     def log_message(self, *_args: Any) -> None:
@@ -173,7 +162,7 @@ class _OllamaHandler(BaseHTTPRequestHandler):
 
 @pytest.fixture()
 def ollama_server():
-    handler = type("Handler", (_OllamaHandler,), {"chats": [], "pulled": False})
+    handler = type("Handler", (_OllamaHandler,), {"chats": []})
     server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     thread = threading.Thread(
         target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
@@ -187,7 +176,7 @@ def ollama_server():
         thread.join(timeout=2.0)
 
 
-def test_ollama_status_chat_pull_and_warm(ollama_server) -> None:
+def test_ollama_status_chat_and_warm(ollama_server) -> None:
     base, handler = ollama_server
     provider = OllamaProvider("fake:latest", base_url=base)
     assert provider.status().state is ProviderState.READY
@@ -195,9 +184,6 @@ def test_ollama_status_chat_pull_and_warm(ollama_server) -> None:
     assert provider.complete("system", "hello", json=True).startswith('{"action"')
     provider.complete("system", "hello", images=[b"\x89PNG\r\n\x1a\nfake"])
     assert "images" in handler.chats[-1]["messages"][-1]
-    events: list[dict[str, Any]] = []
-    provider.pull("fake:latest", progress=events.append)
-    assert events[0]["completed"] == 5
     provider.warm()
     assert handler.chats[0]["messages"][-1]["content"] == "hello"
 
@@ -345,3 +331,91 @@ def test_role_resolution_requires_remote_vlm_consent() -> None:
     config.gaze_vlm_remote_consent = True
     resolution = resolve_gaze_vlm_role(config)
     assert resolution.eligible
+
+
+def test_provider_selection_is_typed() -> None:
+    from keyless.config import AppConfig
+    from keyless.models.providers.selection import (
+        AcpSelection,
+        OllamaSelection,
+        OpenAICompatSelection,
+        gaze_vlm_selection,
+        text_selection,
+    )
+
+    assert text_selection(AppConfig(), gemini_key_available=False) == OllamaSelection(
+        "qwen2.5-coder:7b"
+    )
+    assert text_selection(AppConfig(), gemini_key_available=True) == OpenAICompatSelection(
+        "gemini", "gemini-2.5-flash"
+    )
+    assert text_selection(
+        AppConfig(llm_provider="openai_compat", llm_preset="groq", llm_model="llama")
+    ) == OpenAICompatSelection("groq", "llama")
+    assert text_selection(
+        AppConfig(llm_provider="acp", acp_agent_id="opencode", llm_model="gpt")
+    ) == AcpSelection("opencode", "gpt", "low")
+
+    assert gaze_vlm_selection(AppConfig()) == OllamaSelection("gemma4:e4b")
+    assert gaze_vlm_selection(
+        AppConfig(gaze_vlm_provider="openai_compat", gaze_vlm_preset="openai", gaze_vlm_model="gpt")
+    ) == OpenAICompatSelection("openai", "gpt")
+    assert gaze_vlm_selection(
+        AppConfig(gaze_vlm_provider="acp", acp_agent_id="codex-acp")
+    ) == AcpSelection("codex-acp", "", "low")
+
+
+def test_preset_ids_are_unique_and_resolvable() -> None:
+    presets = list(load_presets())
+    ids = [preset.id for preset in presets]
+    assert len(ids) == len(set(ids))
+    for preset_id in ids:
+        assert get_preset(preset_id).id == preset_id
+    with pytest.raises(KeyError):
+        get_preset("not-a-preset")
+
+
+def test_secrets_never_appear_in_repr_status_or_logs(caplog) -> None:
+    secret = "sk-live-do-not-leak"
+    provider = OpenAICompatProvider(
+        "openai", "fake-model", base_url="http://127.0.0.1:9/v1", api_key=secret
+    )
+    with caplog.at_level(logging.DEBUG):
+        status = provider.status()
+        provider.warm()
+
+    assert secret not in repr(provider)
+    assert secret not in str(provider)
+    assert secret not in json.dumps(status.as_dict())
+    assert secret not in caplog.text
+
+
+def test_keychain_backend_errors_do_not_log_the_secret(monkeypatch, caplog) -> None:
+    import keyless.models.providers.secrets as secrets
+
+    secret = "sk-live-do-not-leak"
+
+    class Boom:
+        @staticmethod
+        def get_password(_service: str, _name: str) -> str | None:
+            raise RuntimeError(f"backend rejected {secret}")
+
+    monkeypatch.setattr(secrets, "keyring_available", lambda: True)
+    monkeypatch.setattr(secrets, "_keyring", lambda: Boom)
+    with caplog.at_level(logging.WARNING):
+        assert secrets.get_secret("openai") is None
+    assert secret not in caplog.text
+
+
+def test_secret_repr_is_redacted() -> None:
+    import pickle
+
+    from keyless.models.providers.secrets import Secret
+
+    secret = Secret("sk-live-do-not-leak")
+    assert secret.reveal() == "sk-live-do-not-leak"
+    assert bool(secret) is True
+    assert "sk-live" not in repr(secret)
+    assert "sk-live" not in str(secret)
+    with pytest.raises(TypeError):
+        pickle.dumps(secret)

@@ -254,7 +254,3 @@ def fetch_registry(
         )
         for spec in OFFLINE_AGENTS
     ]
-
-
-def find_installed(specs: list[AcpAgentSpec]) -> list[AcpAgentSpec]:
-    return [spec for spec in specs if spec.installed and spec.command]

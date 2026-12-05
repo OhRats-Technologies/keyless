@@ -49,6 +49,14 @@ class ModelReceipt:
         partial.write_text(json.dumps(self.to_dict(), indent=2) + "\n")
         os.replace(partial, path)
 
+    def matches(self, asset: ModelAsset) -> bool:
+        """A receipt only proves the exact pinned revision and file set."""
+        return (
+            self.asset == asset.id
+            and self.revision == asset.revision
+            and set(self.files) == {item.name for item in asset.files}
+        )
+
     @classmethod
     def read(cls, path: Path) -> ModelReceipt | None:
         if not path.exists():

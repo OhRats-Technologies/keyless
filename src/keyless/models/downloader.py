@@ -14,7 +14,13 @@ import httpx
 from keyless.config.paths import AppPaths, current_paths
 from keyless.models.catalog import ModelAsset, ModelFile
 from keyless.models.receipts import FileReceipt, ModelReceipt
-from keyless.models.store import ModelStore, sha256_file
+from keyless.models.store import (
+    ModelEvent,
+    ModelLifecycle,
+    ModelState,
+    ModelStore,
+    sha256_file,
+)
 
 
 class DownloadError(RuntimeError):
@@ -48,6 +54,7 @@ class DownloadProgress:
 
 
 ProgressCallback = Callable[[DownloadProgress], None]
+StateCallback = Callable[[ModelState], None]
 UrlResolver = Callable[[ModelFile], str]
 
 
@@ -166,6 +173,7 @@ def download_asset(
     client: httpx.Client | None = None,
     url_for: UrlResolver | None = None,
     cancel: threading.Event | None = None,
+    on_state: StateCallback | None = None,
 ) -> ModelReceipt:
     """Download, verify, and atomically promote every file in ``asset``.
 
@@ -174,6 +182,11 @@ def download_asset(
     """
     resolved_store = store or ModelStore(paths or current_paths())
     resolved_store.asset_dir(asset).mkdir(parents=True, exist_ok=True)
+    lifecycle = ModelLifecycle(
+        resolved_store.status(asset).state,
+        on_change=on_state,
+    )
+    lifecycle.send(ModelEvent.BEGIN)
     owns_client = client is None
     http = client or httpx.Client(timeout=httpx.Timeout(30.0, read=60.0), follow_redirects=True)
     receipts: list[FileReceipt] = []
@@ -196,10 +209,14 @@ def download_asset(
             )
             done += item.bytes
             receipts.append(receipt)
+    except ChecksumMismatch:
+        lifecycle.send(ModelEvent.CORRUPT)
+        raise
     finally:
         if owns_client:
             http.close()
 
     receipt = ModelReceipt.for_asset(asset, receipts)
     receipt.write_atomic(resolved_store.receipt_path(asset))
+    lifecycle.send(ModelEvent.VERIFIED)
     return receipt

@@ -57,7 +57,7 @@ def tts_report(paths: AppPaths | None = None, *, verify_hashes: bool = False) ->
         "asset": UNDERDOG_WOOF.id,
         "display_name": UNDERDOG_WOOF.display_name,
         "state": status.state.value,
-        "ready": status.state is ModelState.READY,
+        "ready": status.state is ModelState.VERIFIED,
         "path": str(status.path),
         "detail": status.detail,
         "total_mb": round(UNDERDOG_WOOF.total_bytes / (1024 * 1024), 1),

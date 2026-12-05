@@ -1,9 +1,8 @@
-"""Local Ollama provider with status, pull, and warm progress."""
+"""Local Ollama provider with status, chat completion, and warm-up."""
 
 from __future__ import annotations
 
-import json
-from collections.abc import Callable
+import base64
 from typing import Any, Sequence
 
 import httpx
@@ -90,8 +89,6 @@ class OllamaProvider(BaseProvider):
         json: bool = False,
         images: Sequence[bytes] = (),
     ) -> str:
-        import base64
-
         message: dict[str, Any] = {"role": "user", "content": user}
         if images:
             message["images"] = [base64.b64encode(image).decode("ascii") for image in images]
@@ -134,23 +131,3 @@ class OllamaProvider(BaseProvider):
                     "options": {"draft_num_predict": 0},
                 },
             )
-
-    def pull(
-        self,
-        tag: str,
-        progress: Callable[[dict[str, Any]], None] | None = None,
-    ) -> None:
-        with self._client(timeout=None) as client:
-            with client.stream("POST", "/api/pull", json={"name": tag, "stream": True}) as response:
-                response.raise_for_status()
-                for line in response.iter_lines():
-                    if not line:
-                        continue
-                    try:
-                        event = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    if progress is not None:
-                        progress(event)
-                    if event.get("error"):
-                        raise ProviderError(str(event["error"]))
