@@ -43,7 +43,7 @@ def test_tts_report_detects_missing_and_ready_asset(tmp_path) -> None:
     paths.ensure_directories()
     missing = tts_report(paths)
     assert missing["ready"] is False
-    assert missing["state"] == "missing"
+    assert missing["state"] == "absent"
 
     store = ModelStore(paths)
     asset_dir = store.asset_dir(UNDERDOG_WOOF)

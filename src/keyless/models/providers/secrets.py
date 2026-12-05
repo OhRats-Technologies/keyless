@@ -11,6 +11,34 @@ logger = logging.getLogger(__name__)
 KEYRING_SERVICE = "keyless"
 
 
+class Secret:
+    """A credential whose repr and str never reveal the value.
+
+    Providers hold a ``Secret`` instead of a bare string so an accidental
+    ``repr``, ``str`` or log record cannot leak the credential.
+    """
+
+    __slots__ = ("_value",)
+
+    def __init__(self, value: str) -> None:
+        self._value = value
+
+    def reveal(self) -> str:
+        return self._value
+
+    def __bool__(self) -> bool:
+        return bool(self._value)
+
+    def __repr__(self) -> str:
+        return "Secret(<redacted>)"
+
+    def __str__(self) -> str:
+        return "<redacted>"
+
+    def __reduce__(self):
+        raise TypeError("Secrets are not serializable.")
+
+
 def keyring_available() -> bool:
     return importlib.util.find_spec("keyring") is not None
 
@@ -27,7 +55,12 @@ def get_secret(provider_id: str) -> str | None:
     try:
         return _keyring().get_password(KEYRING_SERVICE, provider_id) or None
     except Exception as exc:  # keyring backends raise backend-specific errors
-        logger.warning("Could not read keychain entry for %s: %s", provider_id, exc)
+        # Backend errors can echo the stored value; log only the type.
+        logger.warning(
+            "Could not read keychain entry for %s (%s).",
+            provider_id,
+            type(exc).__name__,
+        )
         return None
 
 

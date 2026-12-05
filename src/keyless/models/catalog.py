@@ -46,12 +46,6 @@ class ModelAsset:
         remote = file.remote_name or file.name
         return f"{HF_BASE}/{self.repo}/resolve/{self.revision}/{remote}"
 
-    def file(self, name: str) -> ModelFile:
-        for item in self.files:
-            if item.name == name:
-                return item
-        raise KeyError(name)
-
 
 PARAKEET_TDT_0_6B_V3 = ModelAsset(
     id=PARAKEET_TDT_V3_ID,

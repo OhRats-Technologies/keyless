@@ -16,7 +16,7 @@ from keyless.models.providers.base import (
     ProviderStatus,
 )
 from keyless.models.providers.presets import OpenAIPreset, get_preset
-from keyless.models.providers.secrets import resolve_api_key
+from keyless.models.providers.secrets import Secret, resolve_api_key
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +48,7 @@ class OpenAICompatProvider(BaseProvider):
         self.display_name = preset.name
         self.model = model or preset.default_model
         self.base_url = (base_url or preset.base_url).rstrip("/")
-        self._explicit_key = api_key
+        self._explicit = Secret(api_key) if api_key else None
         self._timeout = timeout or _TIMEOUT
         self._transport = transport
         self.capabilities = ProviderCapabilities(
@@ -60,10 +60,16 @@ class OpenAICompatProvider(BaseProvider):
             local=preset.local,
         )
 
+    def __repr__(self) -> str:
+        return (
+            f"OpenAICompatProvider(id={self.id!r}, model={self.model!r}, "
+            "api_key=<redacted>)"
+        )
+
     @property
     def api_key(self) -> str | None:
-        if self._explicit_key is not None:
-            return self._explicit_key or None
+        if self._explicit is not None:
+            return self._explicit.reveal() or None
         return resolve_api_key(self.id, self.preset.api_key_env)
 
     def _headers(self) -> dict[str, str]:
