@@ -4,14 +4,19 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import Any
 
 import keyless
-from keyless.ipc.http import Request, RequestRejected, send_json
+from keyless.ipc.http import Request, send_json
+from keyless.ipc.outcomes import Outcome, response
 
 
 def _status_dict(request: Request) -> dict[str, object]:
     status = request.server.controller.status
-    return {"state": status.state.value, "detail": status.detail}
+    detail = status.detail
+    if status.state.value == "error" and detail.startswith("Could not start:"):
+        detail = "The engine could not start. Check the log for details."
+    return {"state": status.state.value, "detail": detail}
 
 
 def status(request: Request) -> dict[str, object]:
@@ -27,7 +32,11 @@ def capabilities(request: Request) -> dict[str, object]:
 def doctor(request: Request) -> dict[str, object]:
     collect = request.server.doctor
     if collect is None:
-        raise RequestRejected(503, {"error": "doctor collector not registered"})
+        return response(
+            Outcome.ENGINE_NOT_RUNNING,
+            detail="Diagnostics are not available in this process.",
+            sections=[],
+        )
     return collect()
 
 
@@ -62,16 +71,33 @@ def commands(_request: Request) -> dict[str, object]:
     return {"categories": commands_as_dicts()}
 
 
-def _gaze_manager(request: Request):
-    manager = request.server.gaze_manager
-    if manager is None:
-        raise RequestRejected(503, {"error": "gaze manager not available"})
-    return manager
+def _manager(request: Request) -> Any:
+    return request.server.gaze_manager
+
+
+def _device_outcome(request: Request, **fields: object) -> dict[str, object]:
+    return response(
+        Outcome.ENGINE_NOT_RUNNING,
+        detail="The gaze engine is not running.",
+        **fields,
+    )
 
 
 def audio_devices(request: Request) -> dict[str, object]:
-    return _gaze_manager(request).audio_input_devices()
+    manager = _manager(request)
+    if manager is None:
+        return _device_outcome(request, devices=[], selected="", error="")
+    return manager.audio_input_devices()
 
 
 def camera_devices(request: Request) -> dict[str, object]:
-    return _gaze_manager(request).camera_devices()
+    manager = _manager(request)
+    if manager is None:
+        return _device_outcome(
+            request,
+            devices=[],
+            selected={"cam1_by_id": "", "cam2_by_id": ""},
+            camera_mode="auto",
+            error="",
+        )
+    return manager.camera_devices()

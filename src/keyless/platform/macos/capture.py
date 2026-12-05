@@ -13,6 +13,11 @@ from typing import Any
 
 import cv2
 
+from keyless.platform.base import (
+    CameraBusyError,
+    CameraPermissionDeniedError,
+    CameraUnavailableError,
+)
 from keyless.platform.linux.v4l2 import CameraLockReport
 
 
@@ -26,7 +31,7 @@ def open_opencv_capture(
     try:
         index = int(path)
     except (TypeError, ValueError) as exc:
-        raise RuntimeError(f"Not a macOS camera index: {path!r}") from exc
+        raise CameraUnavailableError(f"Not a macOS camera index: {path!r}") from exc
 
     capture = cv2.VideoCapture(index, cv2.CAP_AVFOUNDATION)
     if not capture.isOpened():
@@ -35,8 +40,12 @@ def open_opencv_capture(
         from keyless.platform.base import PermissionState
 
         if check_permission("camera").state != PermissionState.GRANTED:
-            raise RuntimeError("Camera access is off for Keyless. Allow it under Privacy & Security, Camera.")
-        raise RuntimeError(f"Camera {index} is in use by another app or was disconnected.")
+            raise CameraPermissionDeniedError(
+                "Camera access is off for Keyless. Allow it under Privacy & Security, Camera."
+            )
+        raise CameraBusyError(
+            f"Camera {index} is in use by another app or was disconnected."
+        )
     capture.set(cv2.CAP_PROP_FRAME_WIDTH, width)
     capture.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
     capture.set(cv2.CAP_PROP_FPS, fps)
