@@ -168,47 +168,90 @@ class macOSPointerBackend:
                     _fn("CFRelease", None, [ctypes.c_void_p])(src)
 
     def key_combo(self, *keys: str) -> None:
-        """Press a physical chord: modifiers down in order, base down/up, modifiers up reversed.
+        """Press a physical chord with explicit macOS CGEvent modifier flags.
 
-        Same transition model as cua-driver / Windows SendInput / Linux XTest.
-        Media keys (PLAYPAUSE/MUTE) have no CG keycode and raise honestly.
+        Mirrors Hex's keyboard.rs: modifier keys post kCGEventFlagsChanged with
+        cumulative CGEventFlags, and the base key down/up carries the active
+        modifier bitmask so macOS apps (Chrome, Safari, VS Code) receive Cmd+W,
+        Cmd+T, Cmd+C, Ctrl+Tab, etc. instead of bare unmodified keystrokes.
         """
         import time
 
-        from keyless.platform.keys import mac_keycode
+        from keyless.platform.keys import canonical, mac_keycode
 
-        codes = [mac_keycode(k) for k in keys]
+        # CGEventFlags bitmasks (IOLLEvent.h / CGEventTypes.h)
+        _MOD_FLAGS = {
+            "LEFTSHIFT": 0x00020000,   # kCGEventFlagMaskShift
+            "RIGHTSHIFT": 0x00020000,
+            "LEFTCTRL": 0x00040000,    # kCGEventFlagMaskControl
+            "RIGHTCTRL": 0x00040000,
+            "LEFTALT": 0x00080000,     # kCGEventFlagMaskAlternate
+            "RIGHTALT": 0x00080000,
+            "LEFTMETA": 0x00100000,    # kCGEventFlagMaskCommand
+            "RIGHTMETA": 0x00100000,
+        }
+        _K_CG_EVENT_FLAGS_CHANGED = 12
+
+        canon = [canonical(k) for k in keys]
+        codes = [mac_keycode(k) for k in canon]
         if not codes:
             return
         with self._lock:
-            create = _fn("CGEventCreateKeyboardEvent", ctypes.c_void_p,
-                         [ctypes.c_void_p, ctypes.c_ushort, ctypes.c_bool])
-            src = _fn("CGEventSourceCreate", ctypes.c_void_p, [ctypes.c_int])(1)
-            try:
-                for code in codes[:-1]:
-                    ev = create(src, code, True)
-                    if not ev:
-                        raise NotSupportedError("CGEvent chord failed (Accessibility?).")
-                    self._post(ev)
-                if len(codes) > 1:
-                    time.sleep(0.015)
-                down = create(src, codes[-1], True)
-                if not down:
+            create = _fn(
+                "CGEventCreateKeyboardEvent",
+                ctypes.c_void_p,
+                [ctypes.c_void_p, ctypes.c_ushort, ctypes.c_bool],
+            )
+            set_flags = _fn("CGEventSetFlags", None, [ctypes.c_void_p, ctypes.c_uint64])
+            set_type = _fn("CGEventSetType", None, [ctypes.c_void_p, ctypes.c_uint32])
+
+            active_flags = 0
+            held_mods: list[tuple[int, int]] = []
+            for name, code in zip(canon[:-1], codes[:-1]):
+                flag = _MOD_FLAGS.get(name, 0)
+                active_flags |= flag
+                ev = create(None, code, True)
+                if not ev:
                     raise NotSupportedError("CGEvent chord failed (Accessibility?).")
-                self._post(down)
-                time.sleep(0.02)
-                up = create(src, codes[-1], False)
-                if up:
-                    self._post(up)
-                if len(codes) > 1:
-                    time.sleep(0.01)
-                    for code in reversed(codes[:-1]):
-                        release = create(src, code, False)
-                        if release:
-                            self._post(release)
-            finally:
-                if src:
-                    _fn("CFRelease", None, [ctypes.c_void_p])(src)
+                if flag:
+                    set_type(ev, _K_CG_EVENT_FLAGS_CHANGED)
+                set_flags(ev, active_flags)
+                self._post(ev)
+                held_mods.append((code, flag))
+
+            if held_mods:
+                time.sleep(0.012)
+
+            base_name, base_code = canon[-1], codes[-1]
+            base_flag = _MOD_FLAGS.get(base_name, 0)
+            down = create(None, base_code, True)
+            if not down:
+                raise NotSupportedError("CGEvent chord failed (Accessibility?).")
+            if base_flag:
+                set_type(down, _K_CG_EVENT_FLAGS_CHANGED)
+                set_flags(down, active_flags | base_flag)
+            else:
+                set_flags(down, active_flags)
+            self._post(down)
+            time.sleep(0.018)
+
+            up = create(None, base_code, False)
+            if up:
+                if base_flag:
+                    set_type(up, _K_CG_EVENT_FLAGS_CHANGED)
+                set_flags(up, active_flags)
+                self._post(up)
+
+            if held_mods:
+                time.sleep(0.01)
+                for code, flag in reversed(held_mods):
+                    active_flags &= ~flag
+                    rel = create(None, code, False)
+                    if rel:
+                        if flag:
+                            set_type(rel, _K_CG_EVENT_FLAGS_CHANGED)
+                        set_flags(rel, active_flags)
+                        self._post(rel)
 
     def type_text(self, text: str) -> None:
         if not text:

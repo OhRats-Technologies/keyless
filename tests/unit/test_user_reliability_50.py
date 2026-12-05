@@ -235,3 +235,35 @@ def test_spelled_letters_and_phonetic_tab_matching() -> None:
         assert scored, f"No match for {query!r}"
         assert scored[0][1].id == "ax-hetzner"
         assert scored[0][0] >= 82.0
+
+
+def test_macos_shortcuts_emit_nonempty_cmd_chords(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys
+
+    class _SpyPointer(DryRunPointerBackend):
+        def __init__(self) -> None:
+            super().__init__(1440, 900)
+            self.combos: list[tuple[str, ...]] = []
+
+        def key_combo(self, *keys: str) -> None:
+            self.combos.append(keys)
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    ptr = _SpyPointer()
+    router = VoiceCommandRouter(ptr)
+
+    for phrase, expected in [
+        ("Close tab.", ("LEFTMETA", "W")),
+        ("Close this tab.", ("LEFTMETA", "W")),
+        ("Open a new tab.", ("LEFTMETA", "T")),
+        ("Copy that.", ("LEFTMETA", "C")),
+        ("Paste it.", ("LEFTMETA", "V")),
+        ("Undo that.", ("LEFTMETA", "Z")),
+        ("Refresh the page.", ("LEFTMETA", "R")),
+        ("Go back.", ("LEFTMETA", "LEFTBRACE")),
+        ("Next tab.", ("LEFTCTRL", "TAB")),
+    ]:
+        ptr.combos.clear()
+        res = router.dispatch(phrase)
+        assert res.route == "deterministic", f"{phrase!r} -> {res}"
+        assert ptr.combos == [expected], f"{phrase!r} sent {ptr.combos}, expected {[expected]}"

@@ -294,12 +294,20 @@ class SideEffectExecutor:
         return DispatchResult("deterministic", raw, f"media_key:{command.dom_action}")
 
     def _window_control(self, command: WindowControl, raw: str) -> DispatchResult:
-        if command.kind == "close":
-            self.pointer.key_combo("LEFTALT", "F4")
-        elif command.kind == "minimize":
-            self.pointer.key_combo("LEFTMETA", "H")
+        if sys.platform == "darwin":
+            if command.kind == "close":
+                self.pointer.key_combo("LEFTMETA", "LEFTSHIFT", "W")
+            elif command.kind == "minimize":
+                self.pointer.key_combo("LEFTMETA", "M")
+            else:
+                self.pointer.key_combo("LEFTCTRL", "LEFTMETA", "F")
         else:
-            self.pointer.key_combo("LEFTALT", "F10")
+            if command.kind == "close":
+                self.pointer.key_combo("LEFTALT", "F4")
+            elif command.kind == "minimize":
+                self.pointer.key_combo("LEFTMETA", "H")
+            else:
+                self.pointer.key_combo("LEFTALT", "F10")
         return DispatchResult("deterministic", raw, f"{command.kind}_window")
 
     def _window_snap(self, command: WindowSnap, raw: str) -> DispatchResult:
@@ -322,11 +330,16 @@ class SideEffectExecutor:
         else:
             self._window_cycle_step = 1
         self._window_cycle_last_t = now
-        self.pointer.hold_and_tap("LEFTALT", "TAB", count=self._window_cycle_step)
+        mod = "LEFTMETA" if sys.platform == "darwin" else "LEFTALT"
+        if hasattr(self.pointer, "hold_and_tap"):
+            self.pointer.hold_and_tap(mod, "TAB", count=self._window_cycle_step)
+        else:
+            self.pointer.key_combo(mod, "TAB")
 
     def _cycle_prev_window(self) -> None:
         self._window_cycle_step = 0
-        self.pointer.key_combo("LEFTALT", "LEFTSHIFT", "TAB")
+        mod = "LEFTMETA" if sys.platform == "darwin" else "LEFTALT"
+        self.pointer.key_combo(mod, "LEFTSHIFT", "TAB")
 
     def _open_url(self, url: str) -> bool:
         if isinstance(self.pointer, DryRunPointerBackend):
@@ -444,7 +457,7 @@ class SideEffectExecutor:
                     "tab_new", raw, f"Firefox new tab ({command.query})"
                 )
         if command.query is None:
-            self.pointer.key_combo("LEFTCTRL", "T")
+            self.pointer.key_combo(*self._platform_keys(("LEFTCTRL", "T")))
             return DispatchResult("deterministic", raw, "new_tab")
         return None
 
@@ -491,6 +504,23 @@ class SideEffectExecutor:
             f"scroll:{scroll_cmd.direction}:{scroll_cmd.amount}:{scroll_cmd.continuous}",
         )
 
+    @staticmethod
+    def _platform_keys(keys: tuple[str, ...]) -> tuple[str, ...]:
+        """Translate standard Linux shortcuts into native macOS Command chords."""
+        if sys.platform != "darwin" or not keys:
+            return keys
+        # Browser/editor navigation
+        if keys == ("LEFTALT", "LEFT"):
+            return ("LEFTMETA", "LEFTBRACE")
+        if keys == ("LEFTALT", "RIGHT"):
+            return ("LEFTMETA", "RIGHTBRACE")
+        if keys in (("LEFTALT", "TAB"), ("LEFTALT", "LEFTSHIFT", "TAB"), ("LEFTALT", "GRAVE")):
+            return ("LEFTMETA", *keys[1:])
+        # Keep Ctrl+Tab / Ctrl+Shift+Tab as Control on macOS; map Ctrl+<letter> to Cmd+<letter>
+        if keys[0] == "LEFTCTRL" and keys[-1] != "TAB" and "LEFTALT" not in keys:
+            return ("LEFTMETA", *keys[1:])
+        return keys
+
     def _key_action(self, command: KeyAction, raw: str) -> DispatchResult:
         if self.targeting is not None:
             self.targeting.discard_pending()
@@ -502,11 +532,14 @@ class SideEffectExecutor:
         elif command.kind == "cycle_prev":
             self._cycle_prev_window()
         elif command.kind == "delete_line":
-            self.pointer.key_combo("HOME")
-            self.pointer.key_combo("LEFTSHIFT", "END")
-            self.pointer.key_combo("BACKSPACE")
+            if sys.platform == "darwin":
+                self.pointer.key_combo("LEFTMETA", "BACKSPACE")
+            else:
+                self.pointer.key_combo("HOME")
+                self.pointer.key_combo("LEFTSHIFT", "END")
+                self.pointer.key_combo("BACKSPACE")
         else:
-            self.pointer.key_combo(*command.keys)
+            self.pointer.key_combo(*self._platform_keys(command.keys))
         return DispatchResult("deterministic", raw, command.detail)
 
     def _terminal(self, command: Terminal, raw: str) -> DispatchResult:
