@@ -45,6 +45,7 @@ packages = ["src/keyless"]
 
 [dependency-groups]
 dev = [
+    "hypothesis>=6.170.28",
     "pytest>=9.2.0",
 ]
 
