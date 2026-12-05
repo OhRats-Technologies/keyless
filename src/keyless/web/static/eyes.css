@@ -1,0 +1,222 @@
+/* Eyes: one live preview of where you are looking, one switch, a short list. */
+
+.workspace-body:has(.eyes-view) {
+  padding: clamp(14px, 2vh, 26px) clamp(16px, 3vw, 44px);
+  overflow: hidden;
+}
+#view-root:has(.eyes-view) { flex: 1 1 auto; min-height: 0; gap: 0; }
+#view-root > .eyes-view { flex: 1 1 auto; min-height: 0; }
+
+.eyes-view {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(288px, 27vw, 360px);
+  align-items: stretch;
+  gap: clamp(16px, 2vw, 28px);
+  min-height: 0;
+  color: var(--or-text);
+}
+
+.eyes-preview {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 22px;
+  border: 1px solid color-mix(in srgb, var(--oled-text) 12%, transparent);
+  background: radial-gradient(120% 95% at 50% 0%,
+    color-mix(in srgb, var(--oled-text) 8%, var(--oled)),
+    var(--oled) 68%);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--oled-text) 10%, transparent),
+    0 26px 50px -28px color-mix(in srgb, var(--or-text) 55%, transparent);
+}
+.eyes-preview canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+
+.eyes-state {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  color: color-mix(in srgb, var(--oled-muted) 82%, transparent);
+}
+.eyes-state[hidden] { display: none; }
+.eyes-state .ic { width: 56px; height: 56px; stroke-width: 1.3; }
+.eyes-state.warn { color: color-mix(in srgb, var(--or-warning) 55%, var(--oled-text)); }
+
+.eyes-spinner {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--oled-text) 16%, transparent);
+  border-top-color: var(--lamp);
+  animation: eyes-spin 0.85s linear infinite;
+}
+@keyframes eyes-spin { to { transform: rotate(360deg); } }
+
+.eyes-side {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.eyes-power {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 18px 20px;
+  border-radius: 18px;
+  border: 1px solid var(--or-border-soft);
+  background: var(--or-surface);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--or-text) 6%, transparent),
+    0 18px 30px -24px color-mix(in srgb, var(--or-text) 60%, transparent);
+}
+.eyes-power.on { border-color: color-mix(in srgb, var(--or-accent) 45%, var(--or-border-soft)); }
+.eyes-power-ic { display: grid; place-items: center; width: 30px; height: 30px; color: var(--or-text-muted); flex: none; }
+.eyes-power-ic .ic { width: 26px; height: 26px; }
+.eyes-power.on .eyes-power-ic { color: var(--or-accent); }
+.eyes-power-name { flex: 1; min-width: 0; font-size: 1.02rem; font-weight: 700; }
+
+.eyes-switch { position: relative; display: inline-flex; align-items: center; flex: none; }
+.eyes-switch input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.eyes-switch .eyes-track {
+  position: relative;
+  width: 56px;
+  height: 32px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--or-text) 14%, var(--or-surface));
+  box-shadow: inset 0 2px 5px color-mix(in srgb, var(--or-text) 22%, transparent);
+  transition: background-color 0.15s ease;
+}
+.eyes-switch .eyes-track::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--bone-1);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--or-text) 45%, transparent);
+  transition: left 0.15s ease;
+}
+.eyes-switch input:checked + .eyes-track { background: var(--or-accent); }
+.eyes-switch input:checked + .eyes-track::after { left: 27px; }
+.eyes-switch input:focus-visible + .eyes-track { outline: 3px solid var(--or-accent); outline-offset: 2px; }
+.eyes-switch input:disabled { cursor: default; }
+.eyes-switch input:disabled + .eyes-track { opacity: 0.55; }
+.eyes-switch.lg .eyes-track { width: 66px; height: 38px; }
+.eyes-switch.lg .eyes-track::after { width: 32px; height: 32px; }
+.eyes-switch.lg input:checked + .eyes-track::after { left: 31px; }
+
+.eyes-card {
+  overflow: hidden;
+  border-radius: 18px;
+  border: 1px solid var(--or-border-soft);
+  background: var(--or-surface);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--or-text) 6%, transparent),
+    0 18px 30px -24px color-mix(in srgb, var(--or-text) 60%, transparent);
+}
+.eyes-row { display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 10px 16px; }
+.eyes-row + .eyes-row { border-top: 1px solid var(--or-border-soft); }
+.eyes-row-ic { display: grid; place-items: center; width: 24px; height: 24px; color: var(--or-text-muted); flex: none; }
+.eyes-row-ic .ic { width: 20px; height: 20px; }
+.eyes-row-name { flex: 1; min-width: 0; font-size: 0.96rem; font-weight: 600; }
+
+.eyes-btn {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 1px solid var(--or-border-soft);
+  background: transparent;
+  color: var(--or-text);
+  font: 600 0.86rem var(--or-font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.eyes-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--or-text) 7%, transparent); }
+.eyes-btn:focus-visible { outline: 3px solid var(--or-accent); outline-offset: 2px; }
+.eyes-btn:disabled { opacity: 0.5; cursor: default; }
+.eyes-btn.primary { border-color: var(--or-accent); background: var(--or-accent); color: var(--or-accent-text); }
+.eyes-btn.danger { color: var(--or-negative); border-color: color-mix(in srgb, var(--or-negative) 45%, transparent); }
+
+.eyes-select {
+  max-width: 140px;
+  min-height: 44px;
+  padding: 0 10px;
+  border-radius: 10px;
+  border: 1px solid var(--or-border-soft);
+  background: var(--or-bg);
+  color: var(--or-text);
+  font: 600 0.86rem var(--or-font-sans);
+}
+
+.eyes-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid color-mix(in srgb, var(--or-negative) 45%, transparent);
+  background: color-mix(in srgb, var(--or-negative) 9%, var(--or-surface));
+}
+.eyes-error > .ic { width: 20px; height: 20px; margin-top: 2px; color: var(--or-negative); flex: none; }
+.eyes-error-text { flex: 1; min-width: 0; }
+.eyes-error-text strong { display: block; font-size: 0.9rem; }
+.eyes-error-text p { margin: 2px 0 0; color: var(--or-text-muted); font-size: 0.86rem; overflow-wrap: anywhere; }
+
+.eyes-more {
+  margin-top: auto;
+  border: 0;
+  background: none;
+}
+.eyes-more > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin: 6px;
+  border-radius: 12px;
+  border: 1px solid var(--or-border-soft);
+  background: var(--or-surface);
+  color: var(--or-text-muted);
+  cursor: pointer;
+}
+.eyes-more > summary::-webkit-details-marker { display: none; }
+.eyes-more > summary:hover { background: color-mix(in srgb, var(--or-text) 7%, var(--or-surface)); }
+.eyes-more > summary:focus-visible { outline: 3px solid var(--or-accent); outline-offset: 2px; }
+.eyes-more[open] { border: 1px solid var(--or-border-soft); border-radius: 16px; background: var(--or-surface); overflow: hidden; }
+.eyes-more[open] > summary { margin: 0; border: 0; background: none; color: var(--or-text); }
+.eyes-more[open] > summary:hover { background: color-mix(in srgb, var(--or-text) 7%, transparent); }
+.eyes-more > summary .ic { width: 20px; height: 20px; }
+.eyes-dl { margin: 0; padding: 2px 16px 14px; display: grid; gap: 6px; }
+.eyes-dl > div { display: flex; justify-content: space-between; gap: 12px; padding-top: 6px; border-top: 1px solid var(--or-border-soft); font-size: 0.8rem; }
+.eyes-dl dt { color: var(--or-text-muted); }
+.eyes-dl dd { margin: 0; font-variant-numeric: tabular-nums; }
+
+@media (max-width: 980px) {
+  .workspace-body:has(.eyes-view) { overflow-y: auto; }
+  #view-root:has(.eyes-view) { flex: none; }
+  .eyes-view { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(220px, 40vh) auto; }
+  .eyes-side { overflow: visible; }
+  .eyes-more { margin-top: 0; }
+}
+
+@media (max-width: 480px) {
+  .eyes-view { grid-template-rows: minmax(190px, 32vh) auto; gap: 12px; }
+  .eyes-row { min-height: 52px; padding: 8px 12px; gap: 10px; }
+  .eyes-power { padding: 14px 16px; }
+  .eyes-select { max-width: 112px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .eyes-spinner { animation: none; border-top-color: var(--oled-muted); }
+  .eyes-switch .eyes-track,
+  .eyes-switch .eyes-track::after { transition: none; }
+}
