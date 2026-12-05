@@ -125,6 +125,11 @@ class NewTab:
     url: str | None = None
 
 
+@dataclass(frozen=True)
+class CloseTab:
+    tab_id: int | None = None
+
+
 BridgeCommand = Union[
     GazeUpdate,
     PointerAnchor,
@@ -137,6 +142,7 @@ BridgeCommand = Union[
     SwitchTabDirection,
     SwitchTabId,
     NewTab,
+    CloseTab,
 ]
 
 
@@ -168,6 +174,7 @@ _WIRE_TYPE: dict[type, str] = {
     SwitchTabDirection: "switch_tab",
     SwitchTabId: "switch_tab",
     NewTab: "new_tab",
+    CloseTab: "close_tab",
 }
 _BY_WIRE_TYPE: dict[str, type] = {
     wire: cls
