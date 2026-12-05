@@ -107,6 +107,25 @@ def _run_rung(
         return []
 
     if rung.scorer is Scorer.VLM_SOM:
+        if getattr(llm, "has_box_grounder", False) and hasattr(llm, "locate_box"):
+            for snapshot in evidence.snapshots:
+                found_box = llm.locate_box(request, snapshot)  # type: ignore[attr-defined]
+                if found_box is None:
+                    continue
+                x1, y1, x2, y2, conf = found_box
+                cx = max(0, min(evidence.screen[0] - 1, (x1 + x2) // 2))
+                cy = max(0, min(evidence.screen[1] - 1, (y1 + y2) // 2))
+                candidate = Candidate(
+                    id=f"d1-{x1}-{y1}",
+                    bbox=(x1, y1, max(1, x2 - x1), max(1, y2 - y1)),
+                    role="visual",
+                    text=request.query,
+                    source="visual",
+                    confidence=conf,
+                )
+                return [RankedTarget(candidate, round(conf * 100.0, 1), rung.tier, (cx, cy))]
+            return []
+
         for snapshot in evidence.snapshots:
             selection = llm.select_som(request, snapshot)
             if selection is None:

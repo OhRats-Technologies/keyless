@@ -713,6 +713,7 @@ function activityOutcome(item) {
 function activityKind(item) {
   const tier = String(item.tier || '').toLowerCase();
   const route = String(item.route || '').toLowerCase();
+  if (tier === 'd1_system1') return 'd1 System-1';
   if (tier === 'llm_vision') return 'Screenshot LLM';
   if (tier === 'llm' || route === 'assistant' || route === 'terminal' || route === 'browser_agent') return 'LLM';
   if (tier === 'vlm' || route === 'gaze_vlm_click') return 'Vision';

@@ -1,0 +1,125 @@
+"""Contract tests for LiquidAI d1-2B System-1 routing and box grounding."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from keyless.input.pointer import DryRunPointerBackend
+from keyless.models.d1_system1 import SystemOneBoxResult, SystemOneRouteDecision
+from keyless.routing.dispatcher import VoiceCommandRouter
+from keyless.targeting.llm import LlmGrounding
+from keyless.targeting.resolve import Evidence, TargetRequest, resolve_targets
+from keyless.vision.ui_detector import GazeROISnapshot
+
+
+class _FakeSystemOne:
+    def __init__(
+        self,
+        *,
+        route_decision: SystemOneRouteDecision | None = None,
+        box_result: SystemOneBoxResult | None = None,
+        threshold: float = 0.85,
+    ) -> None:
+        self.available = True
+        self.chatter_threshold = threshold
+        self._route = route_decision
+        self._box = box_result
+        self.route_calls: list[tuple[str, str]] = []
+        self.box_calls: list[str] = []
+
+    def route_voice(self, transcript: str, *, active_app: str = "") -> SystemOneRouteDecision | None:
+        self.route_calls.append((transcript, active_app))
+        return self._route
+
+    def locate_box(
+        self, query: str, image_bytes: bytes, *, context: str = ""
+    ) -> SystemOneBoxResult | None:
+        self.box_calls.append(query)
+        return self._box
+
+
+class _ExplodingLlmAgent:
+    """Fails the test if System-2 LLM is called when System-1 should have handled it."""
+
+    def route_voice_intent(self, *_args, **_kwargs):  # type: ignore[no-untyped-def]
+        raise AssertionError("System-2 LLM should not be called")
+
+
+def test_system1_rejects_casual_chatter_without_calling_system2() -> None:
+    s1 = _FakeSystemOne(
+        route_decision=SystemOneRouteDecision(
+            is_command=0.31,
+            intent="ask",
+            intent_confidence=0.48,
+        )
+    )
+    router = VoiceCommandRouter(
+        DryRunPointerBackend(1440, 900),
+        llm_agent=_ExplodingLlmAgent(),  # type: ignore[arg-type]
+        system1=s1,
+    )
+    res = router.dispatch("Wait why is this thing so slow today")
+    assert res.route == "ignored"
+    assert res.payload is not None
+    assert res.payload["via"] == "d1_system1"
+    assert len(s1.route_calls) == 1
+
+
+def test_system1_routes_command_with_zero_token_metadata() -> None:
+    s1 = _FakeSystemOne(
+        route_decision=SystemOneRouteDecision(
+            is_command=0.96,
+            intent="scroll",
+            intent_confidence=0.94,
+        )
+    )
+    router = VoiceCommandRouter(
+        DryRunPointerBackend(1440, 900),
+        llm_agent=_ExplodingLlmAgent(),  # type: ignore[arg-type]
+        system1=s1,
+    )
+    res = router.dispatch("could you scroll down a bit please")
+    assert res.route == "deterministic"
+    assert res.payload is not None
+    assert res.payload["via"] == "d1_system1"
+    assert res.payload["intent"] == "scroll"
+
+
+def test_system1_box_grounding_hits_and_abstains_cleanly() -> None:
+    raw = np.zeros((400, 600, 3), dtype=np.uint8)
+    snap = GazeROISnapshot(
+        crop_x=100,
+        crop_y=50,
+        crop_w=600,
+        crop_h=400,
+        stereo_feat=None,
+        raw_bgr=raw,
+        som_png_bytes=b"",
+        boxes=[],
+        all_text_boxes=[],
+    )
+    evidence = Evidence(candidates=(), snapshots=(snap,), screen=(1440, 900), app="chrome")
+
+    # Present target -> exact global coords from normalized crop box
+    s1_hit = _FakeSystemOne(
+        box_result=SystemOneBoxResult(
+            box={"top": 0.25, "bottom": 0.50, "left": 0.50, "right": 0.75},
+            found=0.99,
+            confidence=0.96,
+        )
+    )
+    grounding = LlmGrounding(model_name="unused", system1=s1_hit)
+    ranked = resolve_targets(TargetRequest("click", "Save Changes"), (400.0, 250.0), evidence, llm=grounding)
+    assert len(ranked) == 1
+    assert ranked[0].center == (100 + 375, 50 + 150)
+    assert ranked[0].score == 96.0
+
+    # Absent target -> clean abstention (empty list)
+    s1_miss = _FakeSystemOne(
+        box_result=SystemOneBoxResult(box=None, found=0.12, confidence=0.0)
+    )
+    grounding_miss = LlmGrounding(model_name="unused", system1=s1_miss)
+    ranked_miss = resolve_targets(
+        TargetRequest("click", "Nonexistent Button"), (400.0, 250.0), evidence, llm=grounding_miss
+    )
+    assert ranked_miss == []

@@ -47,8 +47,10 @@ class VoiceCommandRouter:
         firefox_bridge: BrowserBridge | None = None,
         browser_runtime: BrowserRuntime | None = None,
         executor: CommandExecutor | None = None,
+        system1: object | None = None,
     ) -> None:
         self.llm_agent = llm_agent
+        self.system1 = system1
         self.dictate_unprefixed = dictate_unprefixed
         self.targeting = targeting
         self._dry_run = isinstance(pointer, DryRunPointerBackend)
@@ -125,6 +127,15 @@ class VoiceCommandRouter:
         return self._fallback(raw, norm, from_llm=_from_llm)
 
     def _fallback(self, raw: str, norm: str, *, from_llm: bool) -> DispatchResult:
+        if (
+            not from_llm
+            and self.system1 is not None
+            and getattr(self.system1, "available", False)
+        ):
+            s1_res = self._dispatch_via_system1(raw)
+            if s1_res is not None:
+                return s1_res
+
         if not from_llm and self.llm_agent is not None:
             llm_res = self._dispatch_via_llm(raw)
             if llm_res is not None:
@@ -142,6 +153,78 @@ class VoiceCommandRouter:
             raw,
             "No prefix matched (say 'Type ...', 'Terminal ...', 'Browser ...', or a command).",
         )
+
+    def _dispatch_via_system1(self, raw: str) -> DispatchResult | None:
+        """Fast single-pass d1-2B chatter gate and intent router (0 output tokens)."""
+        active_app = self.targeting.active_app_name() if self.targeting is not None else ""
+        try:
+            decision = self.system1.route_voice(raw, active_app=active_app)  # type: ignore[attr-defined]
+        except Exception as exc:
+            logger.debug("d1 System-1 routing failed (%s); falling back.", exc)
+            return None
+        if decision is None:
+            return None
+
+        threshold = float(getattr(self.system1, "chatter_threshold", 0.85))
+        intent = str(getattr(decision, "intent", "") or "").strip().lower()
+        target = str(getattr(decision, "target", "") or "").strip()
+        is_cmd = float(getattr(decision, "is_command", 0.0))
+
+        if is_cmd < threshold or intent == "ignore":
+            return DispatchResult(
+                "ignored",
+                raw,
+                f"Ignored casual speech (p={is_cmd:.2f})",
+                payload={
+                    "via": "d1_system1",
+                    "intent": intent or "ignore",
+                    "is_command": round(is_cmd, 3),
+                },
+            )
+
+        def _finish(phrase: str) -> DispatchResult:
+            res = self._dispatch_single(phrase, _from_llm=True)
+            payload = dict(res.payload) if isinstance(res.payload, dict) else {}
+            payload.setdefault("via", "d1_system1")
+            payload.setdefault("intent", intent)
+            payload.setdefault("is_command", round(is_cmd, 3))
+            if target:
+                payload.setdefault("target", target)
+            return DispatchResult(res.route, raw, res.detail, payload=payload)
+
+        if intent == "click_target":
+            return _finish(f"click {target}" if target else "click")
+        if intent == "click_here":
+            return _finish("click")
+        if intent == "focus_app" and target:
+            return _finish(f"focus {target}")
+        if intent == "tab_control":
+            low = raw.lower()
+            if "new" in low:
+                return _finish("new tab")
+            if "close" in low:
+                return _finish("close tab")
+            if target:
+                return _finish(f"go to tab {target}")
+        if intent == "scroll":
+            low = raw.lower()
+            if "top" in low:
+                return _finish("scroll to top")
+            if "bottom" in low:
+                return _finish("scroll to bottom")
+            direction = "up" if "up" in low else "left" if "left" in low else "right" if "right" in low else "down"
+            return _finish(f"scroll {direction}")
+        if intent == "type_text" and target:
+            return _finish(f"type {target}")
+        if intent == "key_press":
+            for k in ("enter", "escape", "tab", "space", "backspace", "copy", "paste", "undo", "redo"):
+                if k in raw.lower() or k in target.lower():
+                    return _finish(k)
+        if intent == "terminal":
+            return _finish(f"terminal {target or raw}")
+        if intent == "ask":
+            return _finish(f"ask {raw}")
+        return None
 
     def _dispatch_via_llm(self, raw: str) -> DispatchResult | None:
         """Use the configured LLM backend (with screenshot when supported) to interpret voice intent."""

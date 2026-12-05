@@ -293,7 +293,7 @@ export function initVoiceHud() {
     const a = st.assistant;
     const aWindow = a && a.phase === 'thinking' ? 20000 : 12000;
     const showAssistant = Boolean(
-      a && a.seq !== st.dismissedSeq && (now - st.assistantAt < aWindow)
+      a && a.phase && a.phase !== 'idle' && a.seq !== st.dismissedSeq && (now - st.assistantAt < aWindow)
     );
     const active = loud || st.quietFor < 0.9 || recent || showAssistant;
     if (active && !st.active) { st.active = true; hud.hidden = false; requestAnimationFrame(() => hud.classList.add('on')); }

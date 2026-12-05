@@ -40,10 +40,47 @@ class LlmGrounding:
         model_name: str,
         provider: Provider | None = None,
         ollama_client: Any | None = None,
+        system1: Any | None = None,
     ) -> None:
         self.model_name = model_name
         self._provider = provider
         self._ollama = ollama_client if ollama_client is not None else ollama
+        self._system1 = system1
+
+    @property
+    def has_box_grounder(self) -> bool:
+        return self._system1 is not None and bool(getattr(self._system1, "available", False))
+
+    def locate_box(
+        self, request: TargetRequest, snapshot: GazeROISnapshot
+    ) -> tuple[int, int, int, int, float] | None:
+        """Direct single-pass bounding-box localization via d1-2B System 1."""
+        if not self.has_box_grounder:
+            return None
+        try:
+            import cv2
+
+            ok, buf = cv2.imencode(".jpg", snapshot.raw_bgr, [int(cv2.IMWRITE_JPEG_QUALITY), 88])
+            if not ok:
+                return None
+            res = self._system1.locate_box(
+                request.query,
+                buf.tobytes(),
+                context="macOS desktop screenshot crop",
+            )
+            if res is None or res.box is None:
+                return None
+            box = res.box
+            x1 = snapshot.crop_x + int(round(float(box["left"]) * snapshot.crop_w))
+            y1 = snapshot.crop_y + int(round(float(box["top"]) * snapshot.crop_h))
+            x2 = snapshot.crop_x + int(round(float(box["right"]) * snapshot.crop_w))
+            y2 = snapshot.crop_y + int(round(float(box["bottom"]) * snapshot.crop_h))
+            if x2 <= x1 or y2 <= y1:
+                return None
+            return x1, y1, x2, y2, float(res.confidence)
+        except Exception as exc:
+            logger.debug("d1 System-1 box grounding failed: %s", exc)
+            return None
 
     def warm(self) -> bool:
         """Load the model and keep it resident."""

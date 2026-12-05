@@ -168,7 +168,7 @@ class VoiceDispatcher:
             )
             return None
         self.console.print(f"  -> [bold]{result.route}[/bold]: {result.detail}")
-        if result.route != "empty":
+        if result.route not in ("empty", "ignored"):
             payload = result.payload if isinstance(getattr(result, "payload", None), dict) else {}
             failed = result.route in ("error", "unmatched", "gaze_vlm_miss")
             tier = str(payload.get("via") or payload.get("tier") or "")
@@ -238,6 +238,8 @@ class VoiceDispatcher:
                 target=target,
                 coords=coords,
             )
+        elif result.route == "ignored":
+            self._publish_hud(phase="idle", transcript="", reasoning="", response="")
         if record and self.recording is not None:
             self.recording.record_voice(transcript, accepted=accepted)  # type: ignore[attr-defined]
         self.speak_result(result)
@@ -317,6 +319,7 @@ class VoiceChain:
         self._ptt = None
         self._earcons = Earcons(enabled=lambda: AppConfig.load().sound_effects)
         self._vlm_provider = None
+        self._d1 = None
         self._targeting: TargetingService | None = None
         self._browser_runtime = None
         self._click_overlay = None
@@ -401,6 +404,14 @@ class VoiceChain:
                 if not isinstance(role.provider, OllamaProvider):
                     self._vlm_provider = role.provider
 
+        if current_host() == "macos":
+            from keyless.models.d1_system1 import D1SystemOneClient
+
+            d1 = D1SystemOneClient()
+            if d1.python_bin is not None:
+                self._d1 = d1
+                d1.warm_async()
+
         self._targeting = TargetingService(
             detector=GazeUIDetector(),
             dom_bridge=self.bridge,
@@ -412,8 +423,9 @@ class VoiceChain:
                 LlmGrounding(
                     model_name=self.config.gaze_vlm_model,
                     provider=self._vlm_provider,
+                    system1=self._d1,
                 )
-                if vlm_enabled
+                if (vlm_enabled or self._d1 is not None)
                 else None
             ),
         )
@@ -445,6 +457,7 @@ class VoiceChain:
             on_before_click=self._on_before_click,
             firefox_bridge=self.bridge,
             browser_runtime=self._browser_runtime,
+            system1=self._d1,
         )
         return VoiceDispatcher(
             router,
@@ -662,6 +675,9 @@ class VoiceChain:
             self._audio_svc.stop()
         if self._vlm_provider is not None:
             self._vlm_provider.close()
+        if self._d1 is not None:
+            self._d1.close()
+            self._d1 = None
         if self._targeting is not None:
             self._targeting.close()
         if self._browser_runtime is not None:
