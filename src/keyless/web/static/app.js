@@ -1936,14 +1936,53 @@ const PERMISSION_LABELS = {
   accessibility: 'Accessibility', screen_capture: 'Screen Recording',
 };
 
-async function runStartupSelfTest() {
+const PERMISSION_INFO = {
+  camera: ['Camera', 'Sees where you look. On only while Eyes is on.'],
+  input_monitoring: ['Input Monitoring', 'Learns from your natural clicks.'],
+  accessibility: ['Accessibility', 'Lets Keyless click and type for you.'],
+  screen_capture: ['Screen Recording', 'Finds buttons and links on screen.'],
+};
+
+function renderSetupCard(steps) {
+  const card = document.getElementById('setup-card');
+  const missing = steps.filter((s) => s.state !== 'granted');
+  if (!missing.length) { card.hidden = true; return; }
+  const done = steps.length - missing.length;
+  const rows = steps.map((s) => {
+    const [name, why] = PERMISSION_INFO[s.id] || [s.id, ''];
+    const ok = s.state === 'granted';
+    const action = ok ? '<span class="setup-ok">Allowed</span>'
+      : `<button class="setup-allow" type="button" data-step="${esc(s.id)}">${s.state === 'denied' ? 'Open Settings' : 'Allow'}</button>`;
+    return `<li class="setup-row${ok ? ' is-done' : ''}">
+      <span class="setup-mark" aria-hidden="true"></span>
+      <span class="setup-text"><strong>${esc(name)}</strong><small>${esc(why)}</small></span>${action}</li>`;
+  }).join('');
+  card.innerHTML = `<header class="setup-head"><div><strong>Finish setup</strong><small>${done} of ${steps.length} allowed</small></div>
+    <button class="error-close" type="button" id="setup-dismiss" aria-label="Dismiss">&times;</button></header>
+    <div class="setup-bar"><span style="width:${Math.round(100 * done / steps.length)}%"></span></div>
+    <ul class="setup-list">${rows}</ul>`;
+  card.hidden = false;
+  card.querySelector('#setup-dismiss').addEventListener('click', () => { card.hidden = true; clearInterval(state.setupPoll); });
+  card.querySelectorAll('.setup-allow').forEach((btn) => btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    try { await api('/v1/permissions/setup/request', { method: 'POST', body: { id: btn.dataset.step } }); } catch (_err) { /* shown by refresh */ }
+    btn.disabled = false;
+    refreshSetupCard();
+  }));
+}
+
+async function refreshSetupCard() {
   try {
     const res = await api('/v1/permissions/setup');
-    const missing = (res.steps || []).filter((s) => s.state !== 'granted');
-    if (!missing.length) return;
-    const lines = missing.map((s) => `• ${PERMISSION_LABELS[s.id] || s.id}: ${s.state === 'denied' ? 'denied' : 'not asked yet'}`);
-    showError('Finish setup', `Keyless still needs:\n${lines.join('\n')}\nOpen Settings → Setup to grant them.`, { showGrant: state.host === 'macos' });
+    renderSetupCard(res.steps || []);
+    if (document.getElementById('setup-card').hidden) clearInterval(state.setupPoll);
   } catch (_err) { /* self-test is advisory */ }
+}
+
+function runStartupSelfTest() {
+  refreshSetupCard();
+  clearInterval(state.setupPoll);
+  state.setupPoll = setInterval(refreshSetupCard, 3000);
 }
 
 async function requestInputPermission() {
