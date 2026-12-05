@@ -1943,16 +1943,19 @@ const PERMISSION_INFO = {
   screen_capture: ['Screen Recording', 'Finds buttons and links on screen.'],
 };
 
-function renderSetupCard(steps) {
+function renderSetupCard(allSteps, host) {
+  // Accessibility already covers input events on macOS; Input Monitoring is never requested.
+  const steps = host === 'macos' ? allSteps.filter((s) => s.id !== 'input_monitoring') : allSteps;
   const card = document.getElementById('setup-card');
   const missing = steps.filter((s) => s.state !== 'granted');
   if (!missing.length) { card.hidden = true; return; }
   const done = steps.length - missing.length;
+  const firstOpen = missing[0] && missing[0].id;
   const rows = steps.map((s) => {
     const [name, why] = PERMISSION_INFO[s.id] || [s.id, ''];
     const ok = s.state === 'granted';
     const action = ok ? '<span class="setup-ok">Allowed</span>'
-      : `<button class="setup-allow" type="button" data-step="${esc(s.id)}">${s.state === 'denied' ? 'Open Settings' : 'Allow'}</button>`;
+      : `<button class="setup-allow${s.id === firstOpen ? ' is-primary' : ''}" type="button" data-step="${esc(s.id)}">${s.state === 'denied' ? 'Open Settings' : 'Allow'}</button>`;
     return `<li class="setup-row${ok ? ' is-done' : ''}">
       <span class="setup-mark" aria-hidden="true"></span>
       <span class="setup-text"><strong>${esc(name)}</strong><small>${esc(why)}</small></span>${action}</li>`;
@@ -1960,7 +1963,8 @@ function renderSetupCard(steps) {
   card.innerHTML = `<header class="setup-head"><div><strong>Finish setup</strong><small>${done} of ${steps.length} allowed</small></div>
     <button class="error-close" type="button" id="setup-dismiss" aria-label="Dismiss">&times;</button></header>
     <div class="setup-bar"><span style="width:${Math.round(100 * done / steps.length)}%"></span></div>
-    <ul class="setup-list">${rows}</ul>`;
+    <ul class="setup-list">${rows}</ul>
+    ${missing.some((m) => m.state === 'denied') ? '<p class="setup-hint">Already turned it on? Restart Keyless to apply.</p>' : ''}`;
   card.hidden = false;
   card.querySelector('#setup-dismiss').addEventListener('click', () => { card.hidden = true; clearInterval(state.setupPoll); });
   card.querySelectorAll('.setup-allow').forEach((btn) => btn.addEventListener('click', async () => {
@@ -1974,7 +1978,7 @@ function renderSetupCard(steps) {
 async function refreshSetupCard() {
   try {
     const res = await api('/v1/permissions/setup');
-    renderSetupCard(res.steps || []);
+    renderSetupCard(res.steps || [], res.host);
     if (document.getElementById('setup-card').hidden) clearInterval(state.setupPoll);
   } catch (_err) { /* self-test is advisory */ }
 }

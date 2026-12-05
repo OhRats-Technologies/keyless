@@ -346,6 +346,8 @@ html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; 
 .setup-text strong { font-size: .92rem; }
 .setup-text small { color: var(--or-text-muted); font-size: .78rem; line-height: 1.35; }
 .setup-ok { font-size: .8rem; font-weight: 600; color: var(--or-positive); }
-.setup-allow { flex: none; height: 32px; padding: 0 14px; border: 1px solid var(--or-border-soft); border-radius: 9px; background: var(--or-accent); color: var(--or-accent-text); font: 700 .8rem var(--or-font-sans); text-transform: none; letter-spacing: 0; cursor: pointer; }
+.setup-allow { flex: none; height: 32px; padding: 0 14px; border: 1px solid var(--or-border-soft); border-radius: 9px; background: transparent; color: var(--or-text); font: 700 .8rem var(--or-font-sans); text-transform: none; letter-spacing: 0; cursor: pointer; }
 .setup-allow:hover:not(:disabled) { filter: brightness(1.1); }
 .setup-allow:disabled { opacity: .6; cursor: default; }
+.setup-allow.is-primary { background: var(--or-accent); border-color: transparent; color: var(--or-accent-text); }
+.setup-hint { margin: 6px 0 0; padding-top: 10px; border-top: 1px solid var(--or-border-soft); color: var(--or-text-muted); font-size: .78rem; }
