@@ -17,6 +17,10 @@ import sys
 import time
 from typing import Any
 
+# Avoid shadowing site-packages `mlx_vlm` with the sibling `mlx_vlm.py` provider module.
+_SCRIPT_DIR = str(os.path.dirname(os.path.abspath(__file__)))
+sys.path = [p for p in sys.path if os.path.abspath(p or ".") != _SCRIPT_DIR]
+
 
 def _emit(payload: dict[str, Any]) -> None:
     sys.stdout.write(json.dumps(payload, separators=(",", ":")) + "\n")
