@@ -23,6 +23,8 @@ const PATHS = {
   reset: '<path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.5"/><path d="M4 3.5v5h5"/>',
   tune: '<path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/>',
   alert: '<path d="M12 3l9.5 17h-19z"/><path d="M12 10v4M12 17.5h.01"/>',
+  check: '<path d="M4.5 12.5l5 5l10-11"/>',
+  chevron: '<path d="M9 5l7 7-7 7"/>',
 };
 
 export function icon(name, cls = '') {

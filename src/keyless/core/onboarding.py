@@ -62,27 +62,24 @@ STEP_TABLE: tuple[StepSpec, ...] = (
     StepSpec(
         step=OnboardingStep.WELCOME,
         kind=StepKind.INTRO,
-        title="Hi there.",
-        body=(
-            "Keyless hears your voice and learns your gaze from natural clicks. "
-            "First, allow the permissions it needs."
-        ),
-        primary="Let's go",
+        title="Keyless",
+        body="Voice control for your computer.",
+        primary="Continue",
         next=OnboardingStep.PERMISSIONS,
     ),
     StepSpec(
         step=OnboardingStep.PERMISSIONS,
         kind=StepKind.PERMISSIONS,
-        title="Finish setup",
-        body="Allow what is missing. Keyless asks for nothing else.",
+        title="Permissions",
+        body="Allow what is missing.",
         primary="Continue",
         next=OnboardingStep.DONE,
     ),
     StepSpec(
         step=OnboardingStep.DONE,
         kind=StepKind.DONE,
-        title="You're set.",
-        body="Voice control is ready. Gaze learns as you use your computer.",
+        title="Ready",
+        body="Voice control is on.",
         primary="Done",
         next=None,
     ),
@@ -107,9 +104,9 @@ class PermissionCopy:
 
 
 PERMISSION_COPY: dict[str, PermissionCopy] = {
-    "camera": PermissionCopy("Camera", "Lets Keyless see you. Video stays on this Mac."),
-    "microphone": PermissionCopy("Microphone", "Hears your voice commands."),
-    "accessibility": PermissionCopy("Accessibility", "Lets Keyless click and type for you."),
+    "camera": PermissionCopy("Camera", "Video stays on this Mac."),
+    "microphone": PermissionCopy("Microphone", "Hears your commands."),
+    "accessibility": PermissionCopy("Accessibility", "Clicks and types for you."),
 }
 
 
