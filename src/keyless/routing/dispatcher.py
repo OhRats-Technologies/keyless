@@ -144,11 +144,26 @@ class VoiceCommandRouter:
         )
 
     def _dispatch_via_llm(self, raw: str) -> DispatchResult | None:
-        """Use the configured LLM backend to interpret natural-language voice intent."""
+        """Use the configured LLM backend (with screenshot when supported) to interpret voice intent."""
         assert self.llm_agent is not None
         active_app = self.targeting.active_app_name() if self.targeting is not None else ""
+        screenshot: bytes | None = None
+        provider = getattr(self.llm_agent, "provider", None)
+        caps = getattr(provider, "capabilities", None)
+        if (
+            self.targeting is not None
+            and caps is not None
+            and getattr(caps, "image_input", False)
+            and hasattr(self.targeting, "capture_screenshot_png")
+        ):
+            screenshot = self.targeting.capture_screenshot_png()
         try:
-            plan = self.llm_agent.route_voice_intent(raw, active_app=active_app)
+            if screenshot is not None:
+                plan = self.llm_agent.route_voice_intent(
+                    raw, active_app=active_app, screenshot_png=screenshot
+                )
+            else:
+                plan = self.llm_agent.route_voice_intent(raw, active_app=active_app)
         except Exception as exc:
             logger.debug("LLM intent routing failed (%s); falling back.", exc)
             return None
@@ -159,18 +174,28 @@ class VoiceCommandRouter:
 
         if not intent or intent == "ignore":
             return None
+
+        def _finish(phrase: str) -> DispatchResult:
+            res = self._dispatch_single(phrase, _from_llm=True)
+            payload = dict(res.payload) if isinstance(res.payload, dict) else {}
+            payload.setdefault("via", "llm_vision" if screenshot is not None else "llm")
+            payload.setdefault("intent", intent)
+            if target:
+                payload.setdefault("target", target)
+            return DispatchResult(res.route, raw, res.detail, payload=payload)
+
         if intent == "click_target" and target:
             btn = str(plan.get("button") or "left").lower()
             prefix = "right click" if btn == "right" else "double click" if btn == "double" else "click"
-            return self._dispatch_single(f"{prefix} {target}", _from_llm=True)
+            return _finish(f"{prefix} {target}")
         if intent == "click_here":
             btn = str(plan.get("button") or "left").lower()
             phrase = "right click" if btn == "right" else "double click" if btn == "double" else "click"
-            return self._dispatch_single(phrase, _from_llm=True)
+            return _finish(phrase)
         if intent == "switch_tab" and target:
-            return self._dispatch_single(f"go to tab {target}", _from_llm=True)
+            return _finish(f"go to tab {target}")
         if intent == "focus_app" and target:
-            return self._dispatch_single(f"focus {target}", _from_llm=True)
+            return _finish(f"focus {target}")
         if intent in ("next_window", "prev_window", "close_window", "minimize_window", "maximize_window"):
             phrase_map = {
                 "next_window": "next window",
@@ -179,32 +204,32 @@ class VoiceCommandRouter:
                 "minimize_window": "minimize window",
                 "maximize_window": "maximize window",
             }
-            return self._dispatch_single(phrase_map[intent], _from_llm=True)
+            return _finish(phrase_map[intent])
         if intent == "scroll":
             direction = str(plan.get("direction") or "down").lower()
             amount = str(plan.get("amount") or "normal").lower()
             mod = " a little" if amount == "small" else " a lot" if amount == "large" else ""
             if direction in ("top", "bottom"):
-                return self._dispatch_single(f"scroll to {direction}", _from_llm=True)
-            return self._dispatch_single(f"scroll {direction}{mod}", _from_llm=True)
+                return _finish(f"scroll to {direction}")
+            return _finish(f"scroll {direction}{mod}")
         if intent == "type_into" and target and text:
-            return self._dispatch_single(f"type {text} in {target}", _from_llm=True)
+            return _finish(f"type {text} in {target}")
         if intent == "type_text" and text:
-            return self._dispatch_single(f"type {text}", _from_llm=True)
+            return _finish(f"type {text}")
         if intent == "key_press":
             key = str(plan.get("key") or "").lower()
             if key:
-                return self._dispatch_single(key, _from_llm=True)
+                return _finish(key)
         if intent == "media":
             action = str(plan.get("action") or "").lower().replace("_", " ")
             if action:
-                return self._dispatch_single(action, _from_llm=True)
+                return _finish(action)
         if intent == "terminal":
             instr = str(plan.get("instruction") or target or text or raw).strip()
-            return self._dispatch_single(f"terminal {instr}", _from_llm=True)
+            return _finish(f"terminal {instr}")
         if intent == "ask":
             q = str(plan.get("question") or text or raw).strip()
-            return self._dispatch_single(f"ask {q}", _from_llm=True)
+            return _finish(f"ask {q}")
         return None
 
     def _clear_pending(self) -> None:

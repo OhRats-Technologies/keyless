@@ -45,6 +45,7 @@ PANE_URLS = {
 }
 
 LEGACY_MAC_BUNDLE_IDS = (
+    "com.ohrats.keyless",
     "com.ohrats.keyless.debug",
     "party.ohrats.keyless.debug",
 )

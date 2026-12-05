@@ -128,11 +128,35 @@ class TargetingService:
         with self._lock:
             self._pending = None
 
+    def capture_screenshot_png(self) -> bytes | None:
+        """Capture the active monitor as PNG bytes for screenshot-only voice instructions."""
+        try:
+            import cv2
+
+            _, full = self.detector.capturer.capture_rect_with_full(
+                0, 0, self.screen_w, self.screen_h
+            )
+            if full is None or full.size == 0:
+                return None
+            h, w = full.shape[:2]
+            if w > 1280:
+                scale = 1280.0 / float(w)
+                full = cv2.resize(full, (1280, max(1, int(h * scale))), interpolation=cv2.INTER_AREA)
+            ok, buf = cv2.imencode(".png", full)
+            return buf.tobytes() if ok else None
+        except Exception:
+            logger.debug("Screenshot capture for LLM intent failed", exc_info=True)
+            return None
+
     def resolve(
-        self, request: TargetRequest, gaze: tuple[float, float]
+        self,
+        request: TargetRequest,
+        gaze: tuple[float, float],
+        *,
+        has_live_gaze: bool = True,
     ) -> list[RankedTarget]:
         current = (float(gaze[0]), float(gaze[1]))
-        evidence = self._take_evidence(current)
+        evidence = self._take_evidence(current, has_live_gaze=has_live_gaze)
         ranked = resolve_targets(request, current, evidence, ladder=self.ladder, llm=self.llm)
         self._learn_icon(request.query, ranked, evidence)
         return ranked
@@ -159,23 +183,29 @@ class TargetingService:
 
     # -- capture -----------------------------------------------------------
 
-    def _take_evidence(self, gaze: tuple[float, float]) -> Evidence:
+    def _take_evidence(
+        self, gaze: tuple[float, float], *, has_live_gaze: bool = True
+    ) -> Evidence:
         with self._lock:
             pending = self._pending
             self._pending = None
-        if pending is not None:
+        if pending is not None and has_live_gaze:
             try:
                 return pending.result(timeout=4.0)
             except Exception:
                 logger.debug("prewarmed capture failed; capturing again", exc_info=True)
-        return self._gather(gaze)
+        return self._gather(gaze, has_live_gaze=has_live_gaze)
 
-    def _gather(self, gaze: tuple[float, float]) -> Evidence:
+    def _gather(
+        self, gaze: tuple[float, float], *, has_live_gaze: bool = True
+    ) -> Evidence:
         window = self.active_window_context()
         browser = self.is_browser_focused()
         snapshots: list[GazeROISnapshot] = []
         cached_full: np.ndarray | None = None
-        for width, height, origin in self._capture_specs(gaze, window, browser):
+        for width, height, origin in self._capture_specs(
+            gaze, window, browser, has_live_gaze=has_live_gaze
+        ):
             snapshot = self.detector.capture_and_annotate(
                 gaze[0],
                 gaze[1],
@@ -217,10 +247,17 @@ class TargetingService:
         gaze: tuple[float, float],
         window: ActiveWindowContext,
         browser: bool,
-    ) -> list[tuple[int, int, int, tuple[int, int] | None]]:
-        """Crops to capture, most gaze-local first; the monitor is the fallback."""
+        *,
+        has_live_gaze: bool = True,
+    ) -> list[tuple[int, int, tuple[int, int] | None]]:
+        """Crops to capture, most gaze-local first; full monitor when no gaze is active."""
         gx, gy = gaze
         mon_x, mon_y, mon_w, mon_h = self.monitor_rect(gx, gy)
+        if not has_live_gaze:
+            rect = window.rect
+            if rect is not None and (rect[2], rect[3]) != (mon_w, mon_h):
+                return [(rect[2], rect[3], (rect[0], rect[1])), (mon_w, mon_h, (mon_x, mon_y))]
+            return [(mon_w, mon_h, (mon_x, mon_y))]
         rect = window.rect
         if not browser and rect is not None:
             inside = (

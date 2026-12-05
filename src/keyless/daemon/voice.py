@@ -124,20 +124,51 @@ class VoiceDispatcher:
             return None
         self.console.print(f"  -> [bold]{result.route}[/bold]: {result.detail}")
         if result.route != "empty":
-            self._log(transcript, result.route, result.detail, started, success=True)
+            payload = result.payload if isinstance(getattr(result, "payload", None), dict) else {}
+            failed = result.route in ("error", "unmatched", "gaze_vlm_miss")
+            tier = str(payload.get("via") or payload.get("tier") or "")
+            if not tier:
+                if result.route in ("assistant", "terminal", "browser_agent"):
+                    tier = "llm"
+                elif result.route == "gaze_vlm_click":
+                    tier = "vlm"
+                elif result.route == "deterministic":
+                    tier = "direct"
+            target = str(payload.get("target") or payload.get("command") or "")
+            self._log(
+                transcript,
+                result.route,
+                result.detail,
+                started,
+                success=not failed,
+                tier=tier,
+                target=target,
+            )
         if record and self.recording is not None:
             self.recording.record_voice(transcript, accepted=accepted)  # type: ignore[attr-defined]
         self.speak_result(result)
         return result
 
-    def _log(self, transcript: str, route: str, detail: str, started: float, *, success: bool) -> None:
+    def _log(
+        self,
+        transcript: str,
+        route: str,
+        detail: str,
+        started: float,
+        *,
+        success: bool,
+        tier: str = "",
+        target: str = "",
+    ) -> None:
         if self.history is None:
             return
         record = ActionRecord(
             transcript=transcript.strip(),
             route=route,
+            target=target,
             result=detail,
             latency_ms=(time.monotonic() - started) * 1000.0,
+            tier=tier,
             success=success,
         )
         try:

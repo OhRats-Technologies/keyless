@@ -102,7 +102,7 @@ class GazeActionExecutor:
             return None
         gx, gy, _ = self.gaze.current_state()
         request = TargetRequest(intent.action, intent.target_query)
-        ranked = self.targeting.resolve(request, (gx, gy))
+        ranked = self.targeting.resolve(request, (gx, gy), has_live_gaze=self.gaze.has_live_gaze)
         if not ranked:
             return DispatchResult(
                 "gaze_vlm_miss",

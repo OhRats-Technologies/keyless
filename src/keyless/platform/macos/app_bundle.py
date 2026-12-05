@@ -1,10 +1,15 @@
-"""A minimal ``Keyless.app`` so macOS can attribute Camera and Microphone to Keyless.
+"""A minimal ``Keyless.app`` so macOS can attribute TCC permissions to Keyless.
 
 A bare Python process cannot show the camera prompt: TCC asks the *responsible*
 process for an ``NSCameraUsageDescription`` and silently refuses when it has none.
 The bundle's executable is a tiny signed launcher that stays alive as the parent of
 ``run.sh`` (outside the bundle, so rewriting it never invalidates the signature), so
 everything it spawns is attributed to "Keyless" in Privacy & Security.
+
+Using the same bundle identifier (``party.ohrats.Keyless``) and Developer ID
+signing identity as the installed ``~/Applications/Keyless.app`` gives both
+bundles the same macOS Designated Requirement, so TCC grants apply to both and
+System Settings never shows duplicate Keyless rows.
 """
 
 from __future__ import annotations
@@ -12,12 +17,14 @@ from __future__ import annotations
 import hashlib
 import os
 import plistlib
+import re
 import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
-BUNDLE_ID = "com.ohrats.keyless"
+BUNDLE_ID = "party.ohrats.Keyless"
 SUPPORT_DIR = Path.home() / "Library" / "Application Support" / "Keyless"
 BUNDLE = SUPPORT_DIR / "Keyless.app"
 RUN_SCRIPT = SUPPORT_DIR / "run.sh"
@@ -53,23 +60,58 @@ _INFO = {
     "CFBundleName": "Keyless",
     "CFBundleDisplayName": "Keyless",
     "CFBundleExecutable": "keyless-launcher",
+    "CFBundleIconFile": "AppIcon",
     "CFBundlePackageType": "APPL",
     "CFBundleShortVersionString": "0.1",
     "CFBundleVersion": "1",
     "LSUIElement": True,
+    "NSAccessibilityUsageDescription": "Keyless moves the pointer and reads UI structure to click what you look at.",
     "NSCameraUsageDescription": "Keyless uses the camera to see where you are looking. Video stays on this Mac.",
     "NSMicrophoneUsageDescription": "Keyless listens for your voice commands.",
+    "NSScreenCaptureDescription": "Keyless captures screen regions to ground voice clicks without sending images off-device.",
 }
 
 
-def _fingerprint() -> str:
-    return hashlib.sha256((_LAUNCHER_C + repr(sorted(_INFO.items()))).encode()).hexdigest()[:16]
+def _signing_identity() -> str:
+    """Prefer Developer ID Application, then Apple Development, else ad-hoc."""
+    try:
+        out = subprocess.run(
+            ["security", "find-identity", "-v", "-p", "codesigning"],
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+            check=False,
+        )
+        names = re.findall(r'"([^"]+)"', out.stdout)
+        for prefix in ("Developer ID Application:", "Apple Development:"):
+            for name in names:
+                if name.startswith(prefix):
+                    return name
+    except Exception:
+        pass
+    return "-"
+
+
+def _icon_source() -> Path | None:
+    for candidate in (
+        Path.home() / "Applications" / "Keyless.app" / "Contents" / "Resources" / "AppIcon.icns",
+        Path("/Applications/Keyless.app/Contents/Resources/AppIcon.icns"),
+    ):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _fingerprint(identity: str) -> str:
+    payload = _LAUNCHER_C + repr(sorted(_INFO.items())) + identity
+    return hashlib.sha256(payload.encode()).hexdigest()[:16]
 
 
 def ensure_bundle() -> Path:
-    """Build and ad-hoc sign the bundle once; rebuilding would reset the TCC grant."""
+    """Build and sign the bundle once; rebuilding would reset an ad-hoc TCC grant."""
+    identity = _signing_identity()
     stamp = BUNDLE / "Contents" / "Resources" / "fingerprint"
-    if stamp.exists() and stamp.read_text() == _fingerprint():
+    if stamp.exists() and stamp.read_text() == _fingerprint(identity):
         return BUNDLE
     macos = BUNDLE / "Contents" / "MacOS"
     macos.mkdir(parents=True, exist_ok=True)
@@ -77,10 +119,16 @@ def ensure_bundle() -> Path:
     source = SUPPORT_DIR / "launcher.c"
     source.write_text(_LAUNCHER_C)
     subprocess.run(["xcrun", "clang", "-O2", "-o", str(macos / "keyless-launcher"), str(source)], check=True)
+    icon = _icon_source()
+    if icon is not None:
+        shutil.copy2(icon, stamp.parent / "AppIcon.icns")
     with open(BUNDLE / "Contents" / "Info.plist", "wb") as fh:
         plistlib.dump(_INFO, fh)
-    stamp.write_text(_fingerprint())
-    subprocess.run(["codesign", "--force", "--sign", "-", "--identifier", BUNDLE_ID, str(BUNDLE)], check=True)
+    stamp.write_text(_fingerprint(identity))
+    subprocess.run(
+        ["codesign", "--force", "--sign", identity, "--identifier", BUNDLE_ID, str(BUNDLE)],
+        check=True,
+    )
     return BUNDLE
 
 

@@ -70,11 +70,19 @@ class LLMAgent:
         transcript: str,
         *,
         active_app: str = "",
+        screenshot_png: bytes | None = None,
     ) -> dict[str, Any]:
         """Classify a natural-language voice utterance into a structured desktop intent JSON."""
+        vision_note = (
+            "A current screenshot of the user's screen is attached; use visible labels, "
+            "buttons, tabs, and fields from the screenshot to pick the exact `target`. "
+            if screenshot_png
+            else ""
+        )
         system = (
-            "You are the intent router for Keyless, a Linux hands-free gaze+voice controller. "
-            "Given a spoken utterance (which may contain ASR typos like 'geeless' for 'keyless'), "
+            "You are the intent router for Keyless, a hands-free desktop voice controller. "
+            + vision_note
+            + "Given a spoken utterance (which may contain ASR typos like 'geeless' for 'keyless'), "
             "return ONLY valid JSON with key `intent` and any relevant fields.\n"
             "Allowed intents:\n"
             "- `click_target`: {\"intent\": \"click_target\", \"target\": \"<short UI element label>\", \"button\": \"left|right|double\"}\n"
@@ -90,10 +98,19 @@ class LLMAgent:
             "- `terminal`: {\"intent\": \"terminal\", \"instruction\": \"<shell request>\"}\n"
             "- `ask`: {\"intent\": \"ask\", \"question\": \"<question>\"}\n"
             "- `ignore`: {\"intent\": \"ignore\"} ONLY if clearly casual conversation not aimed at the computer.\n"
-            "Prefer `click_target` when the user wants to press/click a named button, link, or tab."
+            "Prefer `click_target` when the user wants to press/click a visible button, link, or tab."
         )
         ctx = f"Active app: {active_app}\n" if active_app else ""
         user = f"{ctx}Spoken utterance: {transcript}"
+        caps = getattr(self.provider, "capabilities", None)
+        if screenshot_png and caps is not None and getattr(caps, "image_input", False):
+            try:
+                raw = _strip_code_fences(
+                    self.provider.complete(system, user, json=True, images=[screenshot_png])
+                )
+                return dict(json.loads(raw))
+            except Exception:
+                pass
         raw = _strip_code_fences(self.complete(system, user, json_mode=True))
         return dict(json.loads(raw))
 

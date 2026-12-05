@@ -35,7 +35,11 @@ def drag_target() -> Path | None:
     for parent in exe.parents:
         if parent.suffix == ".app" and parent.name == _BUNDLE_NAME:
             return parent
-    for base in (Path.home() / "Applications", Path("/Applications")):
+    for base in (
+        Path.home() / "Applications",
+        Path("/Applications"),
+        Path.home() / "Library" / "Application Support" / "Keyless",
+    ):
         candidate = base / _BUNDLE_NAME
         if candidate.is_dir():
             return candidate

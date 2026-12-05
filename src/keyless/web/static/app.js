@@ -710,6 +710,19 @@ function activityOutcome(item) {
   return { name: 'check', label: 'Done', color: 'var(--or-positive)' };
 }
 
+function activityKind(item) {
+  const tier = String(item.tier || '').toLowerCase();
+  const route = String(item.route || '').toLowerCase();
+  if (tier === 'llm_vision') return 'Screenshot LLM';
+  if (tier === 'llm' || route === 'assistant' || route === 'terminal' || route === 'browser_agent') return 'LLM';
+  if (tier === 'vlm' || route === 'gaze_vlm_click') return 'Vision';
+  if (route === 'gaze_vlm_miss') return 'No target';
+  if (route === 'unmatched') return 'Unmatched';
+  if (route === 'dictation') return 'Dictation';
+  if (route === 'deterministic' || tier === 'direct') return 'Action';
+  return route ? route.replace(/_/g, ' ') : '';
+}
+
 function activityTime(iso) {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
@@ -718,8 +731,15 @@ function activityTime(iso) {
 function activityRow(item) {
   const outcome = activityOutcome(item);
   const heard = String(item.transcript || '').trim() || String(item.result || '').trim();
-  const why = item.success === false ? String(item.result || '').trim() : '';
-  const detail = why && why !== heard ? `<br><span class="n">${esc(why)}</span>` : '';
+  const kind = activityKind(item);
+  const res = String(item.result || '').trim();
+  const ms = Number(item.latency_ms || 0);
+  const timing = ms >= 100 ? `${(ms / 1000).toFixed(1)}s` : '';
+  const parts = [];
+  if (kind) parts.push(kind);
+  if (res && res !== heard) parts.push(res);
+  if (timing) parts.push(timing);
+  const detail = parts.length ? `<br><span class="n">${esc(parts.join(' - '))}</span>` : '';
   return `<li><span role="img" aria-label="${outcome.label}" title="${outcome.label}" style="display:inline-flex;color:${outcome.color}">${icon(outcome.name)}</span>
         <span class="m" style="flex:1 1 120px;min-width:0">${esc(heard)}${detail}</span>
         <time class="t" datetime="${esc(item.created_at || '')}">${esc(activityTime(item.created_at))}</time></li>`;
