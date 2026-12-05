@@ -23,7 +23,7 @@ from keyless.browser.profile_sync import find_default_firefox_profile, sync_fire
 from keyless.browser.session import PageObservation
 from keyless.input.pointer import DryRunPointerBackend
 from keyless.ipc import bridge_protocol as _protocol
-from keyless.main import app
+from keyless.cli import app
 from keyless.models.providers.ollama import OllamaProvider
 from keyless.models.providers.openai_compat import OpenAICompatProvider
 from keyless.routing.dispatcher import VoiceCommandRouter

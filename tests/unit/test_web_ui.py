@@ -214,7 +214,7 @@ def test_open_browser_url_prefers_xdg_open_on_linux(monkeypatch) -> None:
 def test_keyless_ui_cli_starts_and_stops_cleanly(monkeypatch) -> None:
     from typer.testing import CliRunner
 
-    from keyless.main import app
+    from keyless.cli import app
 
     def _interrupt_immediately(_secs: float) -> None:
         raise KeyboardInterrupt

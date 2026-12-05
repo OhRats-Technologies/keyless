@@ -244,16 +244,11 @@ class MonocularGazePublisher:
                 from keyless.ipc.state import FLAG_FACE_DETECTED, SharedGazeReader
                 from keyless.platform.macos.gaze_cursor import MacGazeCursor
 
-<<<<<<< HEAD
-                ov = MacGazeCursor(self.paths.cache_dir, shm_name=self.shm_name)
-=======
                 ov = MacGazeCursor(
                     self.paths.cache_dir,
                     reader_factory=lambda: SharedGazeReader(self.shm_name),
                     face_flag=FLAG_FACE_DETECTED,
-                    hold=lambda: self.calibrating,
                 )
->>>>>>> refactor/platform
             else:
                 return
             if ov.start():

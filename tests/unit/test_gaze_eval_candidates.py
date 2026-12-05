@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 from keyless.config.paths import HOME_ENV, AppPaths, default_paths
 from keyless.gaze.collect import SessionCollector
 from keyless.gaze.schema import make_event
-from keyless.main import app
+from keyless.cli import app
 
 
 @pytest.fixture

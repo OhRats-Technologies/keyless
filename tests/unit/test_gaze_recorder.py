@@ -14,7 +14,7 @@ from keyless.gaze.candidate_generator import CandidateGenerator
 from keyless.gaze.collect import REDACTED, SessionCollector
 from keyless.gaze.recorder import ScreenSnapshot, SessionRecorder
 from keyless.gaze.replay import load_session
-from keyless.main import app
+from keyless.cli import app
 
 
 @dataclass

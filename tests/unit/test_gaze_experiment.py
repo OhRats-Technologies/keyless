@@ -12,7 +12,7 @@ import pytest
 from typer.testing import CliRunner
 
 from keyless.gaze.experiment import EmbeddingHead, IdentityExtractor, evaluate_experiment
-from keyless.main import app
+from keyless.cli import app
 
 
 def _event(target: str, mouse: list[float], pixel: list[float], candidates: list[dict]) -> dict:
