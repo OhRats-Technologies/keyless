@@ -240,7 +240,8 @@ class DaemonController:
         self._machine = SessionMachine()
         self._last_failure: DaemonFailureReport | None = None
         self._lock = threading.RLock()
-        self._reaper: threading.Thread | None = None
+        self._cond = threading.Condition(self._lock)
+        self._reaping: list[tuple[subprocess.Popen[bytes], threading.Thread]] = []
 
     @property
     def failure_report(self) -> DaemonFailureReport | None:
@@ -261,8 +262,8 @@ class DaemonController:
             return self._machine.status
 
     def start(self) -> SessionStatus:
-        self._wait_for_reaper()
-        with self._lock:
+        with self._cond:
+            self._drain_reapers_locked(timeout=2.5)
             if self._proc is not None and self._proc.poll() is None:
                 return self._machine.apply(SessionEvent.START, detail="Already running.")
             self.paths.ensure_directories()
@@ -299,9 +300,10 @@ class DaemonController:
         The daemon does not unwind on SIGINT while its vision loop is inside a
         camera call, so waiting for it here would stall the control plane for
         seconds. The reaper escalates to SIGTERM and then SIGKILL; `start`
-        waits for it so a quick resume cannot race the old process.
+        drains all active reapers under the condition lock before spawning so a
+        quick resume cannot race the old process.
         """
-        with self._lock:
+        with self._cond:
             proc = self._proc
             self._proc = None
             self._close_log()
@@ -311,31 +313,60 @@ class DaemonController:
                 return self._machine.status
             if proc is None or proc.poll() is not None:
                 return status
-            proc.send_signal(signal.SIGINT)
+            try:
+                proc.send_signal(signal.SIGINT)
+            except OSError:
+                pass
             reaper = threading.Thread(
                 target=self._reap, args=(proc,), name="keyless-daemon-reap", daemon=True
             )
-            self._reaper = reaper
+            self._reaping.append((proc, reaper))
             reaper.start()
             return status
 
-    def _wait_for_reaper(self, timeout: float = 2.0) -> None:
-        reaper = self._reaper
-        if reaper is not None and reaper.is_alive():
-            reaper.join(timeout=timeout)
+    def _drain_reapers_locked(self, timeout: float = 2.5) -> None:
+        """Wait until every background reaper finishes; force-kill stragglers.
+
+        Must be called with ``self._cond`` held. Re-checks ``self._reaping``
+        after every wakeup so a concurrent ``pause()`` cannot slip a new child
+        past ``start()``.
+        """
+        while self._reaping:
+            self._cond.wait(timeout=timeout)
+            if not self._reaping:
+                break
+            for proc, _thread in list(self._reaping):
+                if proc.poll() is None:
+                    try:
+                        proc.kill()
+                    except OSError:
+                        pass
+            self._cond.wait(timeout=1.0)
 
     def _reap(self, proc: subprocess.Popen[bytes]) -> None:
         try:
-            proc.wait(timeout=0.3)
-        except subprocess.TimeoutExpired:
-            proc.terminate()
             try:
-                proc.wait(timeout=1.5)
+                proc.wait(timeout=0.3)
             except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
-        if self._reaper is threading.current_thread():
-            self._reaper = None
+                try:
+                    proc.terminate()
+                except OSError:
+                    pass
+                try:
+                    proc.wait(timeout=1.5)
+                except subprocess.TimeoutExpired:
+                    try:
+                        proc.kill()
+                    except OSError:
+                        pass
+                    proc.wait()
+        finally:
+            current = threading.current_thread()
+            with self._cond:
+                self._reaping = [
+                    entry for entry in self._reaping if entry[1] is not current
+                ]
+                self._cond.notify_all()
 
     def _close_log(self) -> None:
         if self._log is not None:
@@ -346,9 +377,8 @@ class DaemonController:
             self._log = None
 
     def quit(self) -> None:
-        with self._lock:
+        with self._cond:
             self.pause()
-        self._wait_for_reaper(timeout=3.0)
-        with self._lock:
+            self._drain_reapers_locked(timeout=3.0)
             if self._machine.status.state is not SessionState.STOPPED:
                 self._machine.apply(SessionEvent.QUIT, detail="Stopped.")

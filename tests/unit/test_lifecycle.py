@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import itertools
+from pathlib import Path
 
 import pytest
 
@@ -110,3 +111,89 @@ def test_build_again_after_stop() -> None:
     for event in (DaemonEvent.BUILD, DaemonEvent.START, DaemonEvent.STOP):
         lifecycle.apply(event)
     assert lifecycle.apply(DaemonEvent.BUILD) is DaemonPhase.BUILT
+
+
+def test_daemon_controller_never_spawns_two_children_concurrently(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import subprocess
+    import threading
+    import time
+
+    from keyless.config.paths import AppPaths
+    from keyless.core.lifecycle import DaemonController
+
+    active_lock = threading.Lock()
+    active_count = 0
+    max_active = 0
+    spawned = 0
+
+    class FakeProc:
+        def __init__(self) -> None:
+            nonlocal active_count, max_active, spawned
+            self._exited = threading.Event()
+            self.returncode: int | None = None
+            with active_lock:
+                spawned += 1
+                active_count += 1
+                max_active = max(max_active, active_count)
+
+        def poll(self) -> int | None:
+            return self.returncode
+
+        def send_signal(self, _sig: int) -> None:
+            # Simulate a child that takes a moment to exit after SIGINT.
+            def _finish() -> None:
+                time.sleep(0.05)
+                self._die(0)
+
+            threading.Thread(target=_finish, daemon=True).start()
+
+        def terminate(self) -> None:
+            self._die(-15)
+
+        def kill(self) -> None:
+            self._die(-9)
+
+        def _die(self, code: int) -> None:
+            nonlocal active_count
+            if not self._exited.is_set():
+                self.returncode = code
+                self._exited.set()
+                with active_lock:
+                    active_count -= 1
+
+        def wait(self, timeout: float | None = None) -> int:
+            if not self._exited.wait(timeout=timeout):
+                raise subprocess.TimeoutExpired(cmd="fake", timeout=timeout or 0.0)
+            return int(self.returncode or 0)
+
+    monkeypatch.setattr(subprocess, "Popen", lambda *a, **kw: FakeProc())
+    paths = AppPaths(
+        config_dir=tmp_path / "config",
+        data_dir=tmp_path / "data",
+        cache_dir=tmp_path / "cache",
+        logs_dir=tmp_path / "logs",
+    )
+    controller = DaemonController(paths=paths)
+
+    barrier = threading.Barrier(6)
+
+    def _storm(idx: int) -> None:
+        barrier.wait()
+        for _ in range(4):
+            if idx % 2 == 0:
+                controller.start()
+            else:
+                controller.pause()
+
+    threads = [threading.Thread(target=_storm, args=(i,)) for i in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=5.0)
+    controller.quit()
+
+    assert spawned >= 1
+    assert max_active == 1
+    assert active_count == 0
