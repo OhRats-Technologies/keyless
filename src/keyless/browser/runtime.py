@@ -1,4 +1,4 @@
-"""Thread-safe sync bridge around PlaywrightFirefoxSession and VoiceBrowserAgent."""
+"""Thread-safe sync bridge around PlaywrightSession and VoiceBrowserAgent."""
 
 from __future__ import annotations
 
@@ -9,13 +9,13 @@ from pathlib import Path
 from typing import Any
 
 from keyless.browser.agent import PlannerFn, SpeakFn, VoiceBrowserAgent
-from keyless.browser.session import PlaywrightFirefoxSession
+from keyless.browser.session import PlaywrightSession
 
 logger = logging.getLogger(__name__)
 
 
 class BrowserRuntime:
-    """Runs Playwright Firefox + VoiceBrowserAgent on a dedicated background asyncio thread."""
+    """Runs the Playwright browser + VoiceBrowserAgent on a dedicated background asyncio thread."""
 
     def __init__(
         self,
@@ -24,7 +24,7 @@ class BrowserRuntime:
         *,
         profile_dir: Path | None = None,
         auto_seed_on_first_run: bool = True,
-        session: PlaywrightFirefoxSession | None = None,
+        session: PlaywrightSession | None = None,
     ) -> None:
         self._loop = asyncio.new_event_loop()
         self._thread = threading.Thread(
@@ -36,7 +36,7 @@ class BrowserRuntime:
         self.session = (
             session
             if session is not None
-            else PlaywrightFirefoxSession(
+            else PlaywrightSession(
                 profile_dir=profile_dir,
                 auto_seed_on_first_run=auto_seed_on_first_run,
             )
