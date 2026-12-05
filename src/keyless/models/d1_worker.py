@@ -69,6 +69,11 @@ def main() -> int:
 
         t0 = time.perf_counter()
         model, _processor = load(model_id)
+        # Compile MLX Metal graph during background warm so the first user utterance is ~88ms.
+        try:
+            model.system_one("Click.", ROUTE_QUESTIONS)
+        except Exception:
+            pass
         load_ms = (time.perf_counter() - t0) * 1000.0
     except Exception as exc:
         _emit({"ready": False, "error": str(exc)})
@@ -129,6 +134,44 @@ def main() -> int:
                         "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
                     }
                 )
+            elif op == "select_ax":
+                query = str(req.get("query", "")).strip()
+                active_app = str(req.get("active_app", "")).strip()
+                cands = req.get("candidates") or []
+                criteria: dict[str, str] = {}
+                for item in cands[:16]:
+                    cid = str(item.get("id", "")).strip()
+                    label = str(item.get("label", "")).strip()
+                    if cid and label:
+                        criteria[cid] = label[:120]
+                if not criteria or not query:
+                    _emit({"ok": True, "choice": "none", "confidence": 0.0, "latency_ms": 0.0})
+                else:
+                    criteria["none"] = "None of these UI elements match the user's request"
+                    state = (
+                        f"Active app: {active_app}\nUser wants to click: {query}"
+                        if active_app
+                        else f"User wants to click: {query}"
+                    )
+                    out = model.system_one(
+                        state,
+                        {
+                            "pick": {
+                                "type": "choice",
+                                "instructions": "Pick the exact UI element the user wants to click, or 'none' if none match.",
+                                "criteria": criteria,
+                            }
+                        },
+                    )
+                    ans = out["answers"]["pick"]
+                    _emit(
+                        {
+                            "ok": True,
+                            "choice": str(ans.get("choice", "none")),
+                            "confidence": float(ans.get("confidence", 0.0)),
+                            "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+                        }
+                    )
             elif op == "ping":
                 _emit({"ok": True, "pong": True})
             else:

@@ -225,6 +225,35 @@ class D1SystemOneClient:
             latency_ms=float(resp.get("latency_ms", 0.0)),
         )
 
+    def select_ax(
+        self,
+        query: str,
+        candidates: list[tuple[str, str]],
+        *,
+        active_app: str = "",
+        min_confidence: float = 0.72,
+    ) -> tuple[str, float] | None:
+        """Disambiguate a paraphrased click target over AX labels in one forward pass."""
+        if not query or not candidates:
+            return None
+        resp = self._request(
+            {
+                "op": "select_ax",
+                "query": query,
+                "active_app": active_app,
+                "candidates": [
+                    {"id": cid, "label": label} for cid, label in candidates[:16]
+                ],
+            }
+        )
+        if resp is None:
+            return None
+        choice = str(resp.get("choice", "none"))
+        conf = float(resp.get("confidence", 0.0))
+        if choice == "none" or conf < min_confidence:
+            return None
+        return choice, conf
+
     def close(self) -> None:
         with self._lock:
             self._closed = True

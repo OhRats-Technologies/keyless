@@ -441,6 +441,12 @@ class VoiceChain:
                 + " Deterministic commands still run.[/yellow]"
             )
         llm = LLMAgent(text_role.provider)
+        if getattr(getattr(text_role.provider, "capabilities", None), "local", False) and getattr(text_role.provider, "id", "") == "mlx_vlm":
+            threading.Thread(
+                target=lambda: text_role.provider.warm(),
+                name="mlx-vlm-warmup",
+                daemon=True,
+            ).start()
         if self.config.playwright_browser_enabled:
             self._browser_runtime = create_browser_runtime(
                 self.config,

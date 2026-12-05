@@ -123,3 +123,57 @@ def test_system1_box_grounding_hits_and_abstains_cleanly() -> None:
         TargetRequest("click", "Nonexistent Button"), (400.0, 250.0), evidence, llm=grounding_miss
     )
     assert ranked_miss == []
+
+
+def test_targeting_service_uses_d1_select_ax_on_paraphrased_query() -> None:
+    from dataclasses import dataclass
+    from keyless.targeting.service import TargetingService
+    from keyless.vision.ui_detector import GazeUIDetector
+
+    @dataclass
+    class _Node:
+        node_id: str
+        role: str
+        name: str
+        cx: int
+        cy: int
+        w: int
+        h: int
+
+    class _FakeAx:
+        available = True
+
+        def get_active_window_info(self) -> tuple[str, str]:
+            return ("Google Chrome", "Dashboard")
+
+        def scan_active_window(self, max_nodes: int = 160) -> list[_Node]:
+            return [
+                _Node("ax-1", "push button", "Back", 20, 96, 40, 34),
+                _Node("ax-2", "push button", "Reload", 95, 96, 34, 34),
+                _Node("ax-3", "push button", "New Tab", 1278, 53, 28, 41),
+            ]
+
+    class _FakeS1Select(_FakeSystemOne):
+        def select_ax(
+            self,
+            query: str,
+            candidates: list[tuple[str, str]],
+            *,
+            active_app: str = "",
+            min_confidence: float = 0.72,
+        ) -> tuple[str, float] | None:
+            return ("ax-2", 0.91)
+
+    svc = TargetingService(
+        detector=GazeUIDetector(),
+        dom_bridge=None,
+        desktop_atspi=_FakeAx(),
+        llm=LlmGrounding(model_name="unused", system1=_FakeS1Select()),
+    )
+    # "refresh the page" does not keyword-match "Reload" (>= 82), so d1 select_ax disambiguates it
+    # without touching screencapture/OCR.
+    ranked = svc.resolve(TargetRequest("click", "refresh the page"), (500.0, 400.0), has_live_gaze=False)
+    assert len(ranked) == 1
+    assert ranked[0].candidate.id == "ax-2"
+    assert ranked[0].center == (95, 96)
+    svc.close()

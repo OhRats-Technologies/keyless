@@ -186,7 +186,27 @@ class TargetingService:
             screen=self.screen_size,
             app=window.app_id,
         )
-        return resolve_targets(request, gaze, ev, ladder=fast_rungs, llm=None)
+        hits = resolve_targets(request, gaze, ev, ladder=fast_rungs, llm=None)
+        if hits:
+            return hits
+        s1 = getattr(self.llm, "_system1", None) if self.llm is not None else None
+        if s1 is not None and getattr(s1, "available", False) and hasattr(s1, "select_ax"):
+            ax_cands = [c for c in ev.candidates if c.source == "ax" and c.text.strip()]
+            if ax_cands:
+                pairs = [
+                    (c.id, f"{c.text.strip()} ({c.role})" if c.role else c.text.strip())
+                    for c in ax_cands[:16]
+                ]
+                try:
+                    picked = s1.select_ax(request.query, pairs, active_app=window.app_id)
+                except Exception:
+                    picked = None
+                if picked is not None:
+                    cid, conf = picked
+                    matched = next((c for c in ax_cands if c.id == cid), None)
+                    if matched is not None:
+                        return [RankedTarget(matched, round(conf * 100.0, 1), Tier.ACCESSIBILITY)]
+        return []
 
     def resolve(
         self,
