@@ -266,7 +266,7 @@ function updateHomeScreen() {
   const seen = on && pred && pred.face_detected;
   const w = (g.display && g.display.width) || 1920;
   const h = (g.display && g.display.height) || 1080;
-  ring.hidden = !seen;
+  ring.toggleAttribute('hidden', !seen);
   if (seen) {
     const cx = 8 + Math.min(1, Math.max(0, pred.x / w)) * 364;
     const cy = 8 + Math.min(1, Math.max(0, pred.y / h)) * 214;
