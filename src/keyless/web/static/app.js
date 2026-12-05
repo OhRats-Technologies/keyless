@@ -1,12 +1,10 @@
-import { Viewport3D } from '/assets/viewport3d.js';
+import { renderEyes, eyesFrame, eyesDraw, eyesStart, eyesStop } from '/assets/eyes.js';
 import { Onboarding } from '/assets/onboarding.js';
 import { initVoiceHud } from '/assets/voice-hud.js';
 import { icon } from '/assets/icons.js';
 import { liveSource } from '/assets/live.js';
 
-const viewport3d = new Viewport3D();
 const onboarding = new Onboarding({ onClose: () => { refreshCore().then(() => renderView()); } });
-let rafId = null;
 
 // Keyless Precision Instrument UI - Unified Multi-Display 3D Monocular + Binocular Gaze & Voice
 
@@ -16,7 +14,6 @@ const state = {
   status: { state: 'stopped', detail: '' },
   gaze: null,
   cameraMode: 'auto',
-  viewportMode: '3d',
   gazeTrail: [],
   recall: null,
   sessions: [],
@@ -34,7 +31,6 @@ const state = {
   audioDevices: null,
   cameraDevices: null,
   rig: null,
-  selectedRigIdx: 0,
   settingsTab: 'gaze',
   settingsQuery: '',
   settingsMode: 'simple',
@@ -194,6 +190,8 @@ async function setView(view, { settingsTab = null } = {}) {
 
   if (view === 'sessions') {
     await loadSessionsList();
+  } else if (view === 'gaze') {
+    await refreshCore();
   } else if (view === 'activity') {
     const hist = await api('/v1/history?limit=100').catch(() => ({ actions: [] }));
     state.history = hist.actions || [];
@@ -352,57 +350,20 @@ function renderHome(root) {
           </g>
         </svg>
         <div id="home-glyph" class="screen-glyph ${gl ? gl.cls : ''}" data-key="${gl ? gl.name : ''}" title="${gl ? gl.label : ''}">${gl ? icon(gl.name) : ''}</div>
-        <button id="home-open-eyes" class="icon-key" type="button" aria-label="Open Eyes" title="Open Eyes">${icon('expand')}</button>
       </section>
     </div>
     `;
   document.getElementById('home-primary').addEventListener('click', toggleListening);
   document.getElementById('home-eyes').addEventListener('change', toggleEyes);
-  document.getElementById('home-open-eyes').addEventListener('click', () => setView('gaze'));
 }
 
-
-function getCanvasPalette() {
-  const cs = getComputedStyle(document.documentElement);
-  return {
-    surface: cs.getPropertyValue('--or-surface').trim(),
-    elevated: cs.getPropertyValue('--or-surface-elevated').trim(),
-    ivory: cs.getPropertyValue('--or-ivory').trim(),
-    border: cs.getPropertyValue('--or-border').trim(),
-    borderSoft: cs.getPropertyValue('--or-border-soft').trim(),
-    accent: cs.getPropertyValue('--or-accent').trim(),
-    ok: cs.getPropertyValue('--or-positive').trim(),
-    muted: cs.getPropertyValue('--or-text-muted').trim(),
-    text: cs.getPropertyValue('--or-text').trim(),
-  };
-}
 
 function stopGazeRaf() {
-  if (rafId !== null) {
-    cancelAnimationFrame(rafId);
-    rafId = null;
-  }
+  eyesStop();
 }
 
 function startGazeRaf() {
-  if (rafId !== null) return;
-  const tick = () => {
-    if (state.view !== 'gaze') {
-      rafId = null;
-      return;
-    }
-    rafId = requestAnimationFrame(tick);
-    if (document.hidden) return;
-    if (state.viewportMode === '2d') {
-      drawGazeCanvas();
-    } else {
-      const canvas = document.getElementById('gaze-canvas');
-      if (canvas) {
-        viewport3d.render(canvas, state.gaze, state.rig, state.gazeTrail, getCanvasPalette());
-      }
-    }
-  };
-  rafId = requestAnimationFrame(tick);
+  eyesStart();
 }
 
 document.addEventListener('visibilitychange', () => {
@@ -410,379 +371,15 @@ document.addEventListener('visibilitychange', () => {
   else if (state.view === 'gaze') startGazeRaf();
 });
 
-// ---- GAZE INSTRUMENT DECK (Monocular 10D + Binocular 20D + 3D Rig) -----
+// ---- EYES: one live preview, one switch, a short list ------------------
 
 function renderGaze(root) {
-  const g = state.gaze || {};
-  const running = Boolean(g.running);
-  const recording = Boolean(g.recording);
-  const env = g.environment || {};
-  const stats = g.stats || {};
-  const pred = g.prediction || null;
-  const cams = g.available_cameras || [];
-  const monitors = (g.display && g.display.monitors) || [];
-  const displayMode = (g.display_mode || 'all') === 'selected' ? 'selected' : 'all';
-  const primaryConn = ((monitors.find((m) => m.is_primary) || monitors[0] || {}).connector) || '';
-  const selectedConn = g.display_connector || primaryConn;
-  const screenValue = displayMode === 'selected' ? selectedConn : 'all';
-  const hasStereo = cams.length >= 2;
-  const samples = stats.samples || 0;
-  const minClicks = stats.min_clicks || 5;
-  const usingRidge = Boolean(stats.using_ridge);
-  const overlayOn = Boolean(g.overlay_active);
-
-  const pips = Array.from({ length: 10 }, (_, i) => {
-    const threshold = Math.ceil(((i + 1) / 10) * Math.max(minClicks, 10));
-    const cls = usingRidge && samples >= threshold ? 'locked' : samples >= threshold ? 'filled' : '';
-    return `<div class="seg-pip ${cls}"></div>`;
-  }).join('');
-  const rigDisplays = (state.rig && state.rig.displays) || [];
-  const multi = monitors.length > 1;
-  const iconBtn = (attrs, name, label, extra = '') => `<button class="icon-key ${extra}" type="button" ${attrs} aria-label="${label}" title="${label}">${icon(name)}</button>`;
-  const segIcon = (attr, val, active, name, label, disabled = false) =>
-    `<button class="seg-btn seg-icon ${active ? 'active' : ''}" ${attr}="${val}" type="button" aria-label="${label}" title="${label}" aria-pressed="${active}" ${disabled ? 'disabled' : ''}>${icon(name)}</button>`;
-  const headTitle = () => pred ? `Turn ${(pred.yaw * 57.3).toFixed(0)}°, tilt ${(pred.pitch * 57.3).toFixed(0)}°, lean ${(pred.roll * 57.3).toFixed(0)}°` : 'Head position';
-
-  root.innerHTML = `
-    <div class="deck deck-gaze">
-      <div class="deck-main">
-        <div class="viewport-bar">
-          <div class="row-gap">
-            <span class="led ${running ? (pred && pred.face_detected ? 'ok' : 'warn') : ''}" id="gaze-live-led" title="${running ? (pred && pred.face_detected ? 'Face in view' : 'Face not in view') : 'Eyes off'}"></span>
-            <div class="seg-group">
-              ${segIcon('data-vp-mode', '3d', state.viewportMode === '3d', 'cube', 'Room view')}
-              ${segIcon('data-vp-mode', 'top', state.viewportMode === 'top', 'topDown', 'From above')}
-              ${segIcon('data-vp-mode', '2d', state.viewportMode === '2d', 'flat', 'Flat')}
-            </div>
-          </div>
-          <button id="gaze-toggle-btn" class="icon-key power ${running ? 'lit' : ''}" type="button" role="switch" aria-checked="${running}" aria-label="Eyes" title="${running ? 'Turn off Eyes' : 'Turn on Eyes'}">${icon(running ? 'eye' : 'eyeOff')}</button>
-        </div>
-
-        <div class="viewport-stage">
-          <div class="viewport-canvas-wrap">
-            <canvas id="gaze-canvas"></canvas>
-          </div>
-        </div>
-
-        <div class="telemetry-strip">
-          <div class="telemetry-cell" title="Camera frames per second">
-            ${icon('gauge')}<span class="big-readout" id="gaze-fps">${stats.measured_fps ? `${stats.measured_fps}` : '--'}</span>
-          </div>
-          <div class="telemetry-cell" title="Clicks learned">
-            ${icon('click')}<span class="big-readout" id="gaze-adapt-count">${samples}</span>
-            <div class="seg-meter">${pips}</div>
-          </div>
-        </div>
-      </div>
-
-      <aside class="deck-rail">
-        <section class="panel-section rail-row">
-          ${hasStereo ? `<div class="seg-group">
-            ${segIcon('data-cam-mode', 'auto', state.cameraMode === 'auto', 'auto', 'Auto', running)}
-            ${segIcon('data-cam-mode', 'mono', state.cameraMode === 'mono', 'camera', 'One camera', running)}
-            ${segIcon('data-cam-mode', 'stereo', state.cameraMode === 'stereo', 'cameras', 'Two cameras', running)}
-          </div>` : `<span class="rail-ic" title="${cams.length ? esc(cams[0].name) : 'No webcam'}">${icon('camera')}</span>`}
-          <button id="gaze-overlay-btn" class="icon-key ${overlayOn ? 'lit' : ''}" type="button" role="switch" aria-checked="${overlayOn}" aria-label="Ring on screen" title="Ring on screen" ${!running ? 'disabled' : ''}>${icon('ring')}</button>
-        </section>
-
-        ${multi ? `<section class="panel-section">
-          <select id="gaze-screen-select" aria-label="Screens to track">
-            <option value="all" ${screenValue === 'all' ? 'selected' : ''}>All screens (${monitors.length})</option>
-            ${monitors.map((m) => `<option value="${esc(m.connector)}" ${screenValue === m.connector ? 'selected' : ''}>${esc(m.connector)}</option>`).join('')}
-          </select>
-          <div class="row-gap">
-            ${iconBtn('data-rig-preset="flat"', 'flat', 'Flat layout')}
-            ${iconBtn('data-rig-preset="curved"', 'curved', 'Curved layout')}
-            ${iconBtn('data-rig-preset="swap"', 'swap', 'Swap left and right')}
-            ${iconBtn('data-rig-preset="auto"', 'reset', 'Learn layout automatically')}
-          </div>
-          ${rigDisplays.length ? (() => {
-            if (state.selectedRigIdx >= rigDisplays.length) state.selectedRigIdx = 0;
-            const ad = rigDisplays[state.selectedRigIdx];
-            return `<details class="rig-tune">
-              <summary aria-label="Adjust layout by hand" title="Adjust layout by hand">${icon('tune')}</summary>
-              <div class="seg-group">
-                ${rigDisplays.map((d, i) => `<button class="seg-btn ${i === state.selectedRigIdx ? 'active' : ''}" data-rig-sel="${i}" type="button">${esc(d.connector)}</button>`).join('')}
-              </div>
-              <div class="rig-num-grid">
-                <div class="rig-num-field"><label>Sideways (mm)</label><input type="number" step="10" data-rig-field="cx_mm" value="${ad.cx_mm}"></div>
-                <div class="rig-num-field"><label>Distance (mm)</label><input type="number" step="10" min="200" data-rig-field="cz_mm" value="${ad.cz_mm}"></div>
-                <div class="rig-num-field"><label>Turn (degrees)</label><input type="number" step="1" min="-75" max="75" data-rig-field="yaw_deg" value="${ad.yaw_deg}"></div>
-              </div>
-              <button id="rig-save-btn" class="btn btn-sm" type="button">Apply</button>
-            </details>`;
-          })() : ''}
-        </section>` : ''}
-
-        <section class="panel-section rail-center">
-          <canvas id="attitude-canvas" class="attitude-dial" width="120" height="120" title="${headTitle()}" role="img" aria-label="${headTitle()}"></canvas>
-        </section>
-
-        <section class="panel-section rail-row">
-          ${iconBtn(`id="gaze-undo-btn" ${!running || samples === 0 ? 'disabled' : ''}`, 'undo', 'Undo last click')}
-          ${iconBtn(`id="gaze-reset-btn" ${!running || samples === 0 ? 'disabled' : ''}`, 'trash', 'Forget all clicks')}
-        </section>
-      </aside>
-    </div>
-  `;
-
-  root.querySelectorAll('[data-cam-mode]').forEach((btn) => {
-    btn.addEventListener('click', () => { state.cameraMode = btn.dataset.camMode; renderGaze(root); });
-  });
-
-  const screenSelect = document.getElementById('gaze-screen-select');
-  if (screenSelect) {
-    screenSelect.addEventListener('change', async () => {
-      const value = screenSelect.value;
-      const body = value === 'all'
-        ? { mode: 'all', connector: '' }
-        : { mode: 'selected', connector: value };
-      try {
-        clearError();
-        state.gaze = await api('/v1/gaze/display-mode', { method: 'POST', body: JSON.stringify(body) });
-        updateChrome();
-        renderGaze(root);
-      } catch (err) { showError('Could not change screens', err.message); }
-    });
-  }
-
-  document.getElementById('gaze-toggle-btn').addEventListener('click', async () => {
-    try {
-      clearError();
-      if (state.gaze && state.gaze.running) {
-        state.gaze = await api('/v1/gaze/stop', { method: 'POST', body: '{}' });
-        state.gazeTrail = [];
-      } else {
-        state.gaze = await api('/v1/gaze/start', {
-          method: 'POST',
-          body: JSON.stringify({ camera_mode: state.cameraMode, min_clicks: 5, ridge_alpha: 0.01, adapt_clicks: true }),
-        });
-      }
-      updateChrome();
-      renderGaze(root);
-    } catch (err) {
-      showError('Optical tracker error', err.message);
-    }
-  });
-
-  document.getElementById('gaze-overlay-btn').addEventListener('click', async () => {
-    state.gaze = await api('/v1/gaze/overlay', {
-      method: 'POST',
-      body: JSON.stringify({ enabled: !overlayOn }),
-    });
-    renderGaze(root);
-  });
-
-  root.querySelectorAll('[data-vp-mode]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.viewportMode = btn.dataset.vpMode;
-      if (state.viewportMode === '3d') viewport3d.setPreset('3d');
-      else if (state.viewportMode === 'top') viewport3d.setPreset('top');
-      renderGaze(root);
-    });
-  });
-  root.querySelectorAll('[data-rig-sel]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.selectedRigIdx = Number(btn.dataset.rigSel);
-      renderGaze(root);
-    });
-  });
-  root.querySelectorAll('[data-rig-preset]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      try {
-        clearError();
-        state.rig = await api('/v1/displays/rig/preset', {
-          method: 'POST',
-          body: JSON.stringify({ preset: btn.dataset.rigPreset }),
-        });
-        renderGaze(root);
-      } catch (err) { showError('Could not update 3D rig', err.message); }
-    });
-  });
-  root.querySelectorAll('[data-rig-field]').forEach((inp) => {
-    inp.addEventListener('input', () => {
-      const d = state.rig && state.rig.displays && state.rig.displays[state.selectedRigIdx];
-      if (!d) return;
-      const v = parseFloat(inp.value);
-      if (Number.isFinite(v)) d[inp.dataset.rigField] = v;
-    });
-  });
-  const rigSaveBtn = document.getElementById('rig-save-btn');
-  if (rigSaveBtn) {
-    rigSaveBtn.addEventListener('click', async () => {
-      try {
-        clearError();
-        state.rig = await api('/v1/displays/rig', { method: 'POST', body: JSON.stringify(state.rig) });
-        renderGaze(root);
-      } catch (err) { showError('Could not save 3D rig', err.message); }
-    });
-  }
-  document.getElementById('gaze-undo-btn').addEventListener('click', async () => {
-    state.gaze = await api('/v1/gaze/undo', { method: 'POST', body: '{}' });
-    renderGaze(root);
-  });
-  document.getElementById('gaze-reset-btn').addEventListener('click', async () => {
-    state.gaze = await api('/v1/gaze/reset', { method: 'POST', body: '{}' });
-    state.gazeTrail = [];
-    renderGaze(root);
-  });
-  if (state.viewportMode === 'top') viewport3d.setPreset('top');
-  drawAttitudeDial();
+  renderEyes(root, { state, api, toggleEyes, clearError });
   startGazeRaf();
 }
 
 function drawGazeCanvas() {
-  const canvas = document.getElementById('gaze-canvas');
-  if (!canvas) return;
-  const rect = canvas.getBoundingClientRect();
-  if (rect.width < 10 || rect.height < 10) return;
-  const dpr = window.devicePixelRatio || 1;
-  canvas.width = Math.floor(rect.width * dpr);
-  canvas.height = Math.floor(rect.height * dpr);
-  const ctx = canvas.getContext('2d');
-  ctx.scale(dpr, dpr);
-
-  const cs = getComputedStyle(document.documentElement);
-  const surface = cs.getPropertyValue('--or-surface').trim();
-  const elevated = cs.getPropertyValue('--or-surface-elevated').trim();
-  const border = cs.getPropertyValue('--or-border').trim();
-  const borderSoft = cs.getPropertyValue('--or-border-soft').trim();
-  const accent = cs.getPropertyValue('--or-accent').trim();
-  const ok = cs.getPropertyValue('--or-positive').trim();
-  const muted = cs.getPropertyValue('--or-text-muted').trim();
-  const text = cs.getPropertyValue('--or-text').trim();
-
-  ctx.clearRect(0, 0, rect.width, rect.height);
-
-  const g = state.gaze || { display: { width: 1920, height: 1080, monitors: [] } };
-  const dw = Math.max(1, g.display.width || 1920);
-  const dh = Math.max(1, g.display.height || 1080);
-
-  const padX = 36, padY = 28;
-  const scale = Math.min(Math.max(20, rect.width - padX * 2) / dw, Math.max(20, rect.height - padY * 2) / dh);
-  const drawW = dw * scale, drawH = dh * scale;
-  const ox = (rect.width - drawW) / 2, oy = (rect.height - drawH) / 2;
-
-  const monitors = (g.display.monitors && g.display.monitors.length)
-    ? g.display.monitors
-    : [{ connector: 'DISPLAY', x: 0, y: 0, width: dw, height: dh }];
-
-  for (const m of monitors) {
-    const mx = ox + m.x * scale, my = oy + m.y * scale, mw = m.width * scale, mh = m.height * scale;
-    ctx.fillStyle = elevated;
-    ctx.fillRect(mx, my, mw, mh);
-    ctx.strokeStyle = borderSoft;
-    ctx.lineWidth = 1;
-    ctx.setLineDash([3, 4]);
-    for (const f of [1 / 3, 2 / 3]) {
-      ctx.beginPath(); ctx.moveTo(mx + mw * f, my); ctx.lineTo(mx + mw * f, my + mh); ctx.stroke();
-      ctx.beginPath(); ctx.moveTo(mx, my + mh * f); ctx.lineTo(mx + mw, my + mh * f); ctx.stroke();
-    }
-    ctx.setLineDash([]);
-    ctx.strokeStyle = border;
-    ctx.lineWidth = 1.25;
-    ctx.strokeRect(mx, my, mw, mh);
-    ctx.fillStyle = muted;
-    ctx.font = '600 10px "MesloLGS Nerd Font Mono", monospace';
-    ctx.textAlign = 'left';
-    ctx.fillText(`${m.connector}  ${m.width}x${m.height}`, mx + 8, my + 16);
-  }
-
-  ctx.fillStyle = muted;
-  ctx.font = '10px "MesloLGS Nerd Font Mono", monospace';
-  ctx.textAlign = 'center';
-  for (const frac of [0, 0.25, 0.5, 0.75, 1]) {
-    const tx = ox + drawW * frac;
-    ctx.strokeStyle = borderSoft;
-    ctx.beginPath(); ctx.moveTo(tx, oy - 6); ctx.lineTo(tx, oy); ctx.stroke();
-    ctx.fillText(String(Math.round(dw * frac)), tx, oy - 10);
-  }
-
-  for (const [sx, sy] of ((g.stats && g.stats.sample_points) || [])) {
-    ctx.fillStyle = ok;
-    ctx.globalAlpha = 0.75;
-    ctx.beginPath(); ctx.arc(ox + sx * scale, oy + sy * scale, 3.2, 0, Math.PI * 2); ctx.fill();
-    ctx.globalAlpha = 1.0;
-  }
-
-  const pred = g.prediction;
-  if (!g.running || !pred || !pred.face_detected) {
-    ctx.fillStyle = muted;
-    ctx.font = '600 12px "MesloLGS Nerd Font Mono", monospace';
-    ctx.textAlign = 'center';
-    ctx.fillText(
-      g.running ? 'AWAITING FACE LOCK' : 'PRESS START TRACKING FOR LIVE OPTICAL RETICLE',
-      ox + drawW / 2,
-      oy + drawH / 2
-    );
-    return;
-  }
-
-  const trail = state.gazeTrail;
-  const sigColor = pred.using_ridge ? ok : accent;
-  for (let i = 1; i < trail.length; i++) {
-    ctx.strokeStyle = sigColor;
-    ctx.globalAlpha = (i / trail.length) * 0.45;
-    ctx.lineWidth = 1.5 + (i / trail.length) * 1.5;
-    ctx.beginPath();
-    ctx.moveTo(ox + trail[i - 1][0] * scale, oy + trail[i - 1][1] * scale);
-    ctx.lineTo(ox + trail[i][0] * scale, oy + trail[i][1] * scale);
-    ctx.stroke();
-  }
-  ctx.globalAlpha = 1.0;
-
-  const gx = ox + pred.x * scale, gy = oy + pred.y * scale;
-  const isHold = pred.blinking || pred.kinematics === 'blink_hold' || pred.kinematics === 'recovery';
-  const radius = 15;
-  const alphaScale = isHold ? 0.38 : 1.0;
-  ctx.fillStyle = sigColor;
-  ctx.globalAlpha = 0.12 * alphaScale;
-  ctx.beginPath(); ctx.arc(gx, gy, radius, 0, Math.PI * 2); ctx.fill();
-
-  ctx.globalAlpha = 0.9 * alphaScale;
-  ctx.strokeStyle = sigColor;
-  ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.arc(gx, gy, radius, 0, Math.PI * 2); ctx.stroke();
-
-  ctx.fillStyle = text;
-  ctx.beginPath(); ctx.arc(gx, gy, 2.8, 0, Math.PI * 2); ctx.fill();
-  ctx.globalAlpha = 1.0;
-
-  const tag = `${Math.round(pred.x)}, ${Math.round(pred.y)}`;
-  ctx.font = '700 10px "MesloLGS Nerd Font Mono", monospace';
-  const tw = ctx.measureText(tag).width + 10;
-  const tx = Math.min(ox + drawW - tw - 4, gx + radius + 10);
-  const ty = Math.max(oy + 14, gy - 10);
-  ctx.fillStyle = surface; ctx.strokeStyle = border; ctx.lineWidth = 1;
-  ctx.fillRect(tx, ty - 11, tw, 16); ctx.strokeRect(tx, ty - 11, tw, 16);
-  ctx.fillStyle = text; ctx.textAlign = 'left'; ctx.fillText(tag, tx + 5, ty);
-}
-
-function drawAttitudeDial() {
-  const canvas = document.getElementById('attitude-canvas');
-  if (!canvas) return;
-  const ctx = canvas.getContext('2d');
-  const w = canvas.width, h = canvas.height, cx = w / 2, cy = h / 2, r = w / 2 - 4;
-  ctx.clearRect(0, 0, w, h);
-  const cs = getComputedStyle(document.documentElement);
-  const borderSoft = cs.getPropertyValue('--or-border-soft').trim();
-  const accent = cs.getPropertyValue('--or-accent').trim();
-  const muted = cs.getPropertyValue('--or-text-muted').trim();
-  ctx.strokeStyle = borderSoft; ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.moveTo(cx - r, cy); ctx.lineTo(cx + r, cy); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(cx, cy - r); ctx.lineTo(cx, cy + r); ctx.stroke();
-  const pred = state.gaze && state.gaze.prediction;
-  if (!pred || !pred.face_detected) {
-    ctx.fillStyle = muted; ctx.beginPath(); ctx.arc(cx, cy, 3, 0, Math.PI * 2); ctx.fill();
-    return;
-  }
-  ctx.save(); ctx.translate(cx, cy); ctx.rotate(-pred.roll);
-  ctx.strokeStyle = muted; ctx.lineWidth = 1.2;
-  ctx.beginPath(); ctx.moveTo(-r + 6, 0); ctx.lineTo(r - 6, 0); ctx.stroke();
-  ctx.restore();
-  const bx = cx + Math.max(-1, Math.min(1, -pred.yaw * 1.8)) * (r - 8);
-  const by = cy + Math.max(-1, Math.min(1, pred.pitch * 1.8)) * (r - 8);
-  ctx.fillStyle = accent; ctx.beginPath(); ctx.arc(bx, by, 5, 0, Math.PI * 2); ctx.fill();
+  eyesDraw();
 }
 
 // ---- SESSIONS WORKBENCH ------------------------------------------------
@@ -1698,23 +1295,7 @@ function connectStreams() {
         }
         updateChrome();
         if (state.view === 'home') updateHomeScreen();
-        if (state.view === 'gaze') {
-          drawAttitudeDial();
-          const st = state.gaze.stats || {};
-          const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
-          setTxt('gaze-fps', st.measured_fps ? String(st.measured_fps) : '--');
-          setTxt('gaze-adapt-count', String(st.samples || 0));
-          const dial = document.getElementById('attitude-canvas');
-          if (dial && pred) {
-            const t = `Turn ${(pred.yaw * 57.3).toFixed(0)}°, tilt ${(pred.pitch * 57.3).toFixed(0)}°, lean ${(pred.roll * 57.3).toFixed(0)}°`;
-            dial.title = t; dial.setAttribute('aria-label', t);
-          }
-          const led = document.getElementById('gaze-live-led');
-          if (led) {
-            led.className = 'led ' + (state.gaze.running ? (pred && pred.face_detected ? 'ok' : 'warn') : '');
-            led.title = state.gaze.running ? (pred && pred.face_detected ? 'Face in view' : 'Face not in view') : 'Eyes off';
-          }
-        }
+        if (state.view === 'gaze') eyesFrame();
       } catch {}
     }));
   } catch {}
