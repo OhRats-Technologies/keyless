@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ast
 import json
+import re
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -14,8 +16,40 @@ from keyless.config.schema import AppConfig
 from keyless.core.lifecycle import NullController
 from keyless.core.ui_contract import build_ui_state
 from keyless.ipc.control import ControlServer
+from keyless.web import STATIC_DIR
+from keyless.web.runtime import WebGazeManager
 
 LOOPBACK = "127.0.0.1"
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def test_gaze_manager_exposes_every_method_the_control_plane_calls() -> None:
+    called = set()
+    for source in (REPO_ROOT / "src/keyless").rglob("*.py"):
+        tree = ast.parse(source.read_text())
+        called.update(
+            node.attr
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Attribute)
+            and node.value.attr in {"gaze_manager", "_gaze_manager"}
+        )
+    assert {"gaze_status", "gaze_stream_tick", "shutdown"} <= called
+    missing = sorted(name for name in called if not hasattr(WebGazeManager, name))
+    assert missing == []
+
+
+def test_static_asset_references_all_exist() -> None:
+    sources = [STATIC_DIR / "index.html", *sorted(STATIC_DIR.glob("*.js"))]
+    referenced = {
+        ref
+        for source in sources
+        for ref in re.findall(r"/assets/[A-Za-z0-9_./-]+", source.read_text())
+        if not ref.endswith("/")
+    }
+    assert "/assets/app.js" in referenced
+    missing = sorted(ref for ref in referenced if not (STATIC_DIR / ref.removeprefix("/assets/")).is_file())
+    assert missing == []
 
 
 @pytest.fixture

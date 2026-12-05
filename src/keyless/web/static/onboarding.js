@@ -202,12 +202,6 @@ const ALLOW_COPY = {
     button: 'Allow camera',
     icon: '<rect x="14" y="20" width="30" height="22" rx="5"/><path d="M44 27 l10 -6 v20 l-10 -6 z"/>',
   },
-  input_monitoring: {
-    title: 'Learn from your clicks',
-    sub: 'Where you click teaches Keyless where you look.<br>It only listens for mouse clicks.',
-    button: 'Allow clicks',
-    icon: '<path d="M22 14 l20 18 l-9 2 l5 11 l-5 2 l-5 -11 l-6 6 z"/>',
-  },
   accessibility: {
     title: 'Let Keyless click for you',
     sub: 'So your voice can press the button you’re looking at.',
@@ -274,7 +268,9 @@ export class Onboarding {
     this.displayConnector = (st && st.display_connector) || '';
     this.monitors = this._monitorsForMode(this.displayMode);
     const perms = await api('/v1/permissions/setup').catch(() => null);
-    this.missing = ((perms && perms.steps) || []).filter((p) => p.state !== 'granted').map((p) => p.id);
+    this.missing = ((perms && perms.steps) || [])
+      .filter((p) => p.state !== 'granted' && p.id !== 'input_monitoring')
+      .map((p) => p.id);
     this.steps = this.missing.length ? ['hello', 'allow', ...BASE_STEPS.slice(1)] : BASE_STEPS;
     this.root = document.createElement('div');
     this.root.className = 'ob';
