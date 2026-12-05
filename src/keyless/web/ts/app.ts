@@ -54,6 +54,7 @@ const SETTINGS_TABS: readonly SettingsTabSpec[] = [
   { id: 'llm', label: 'AI' },
   { id: 'commands', label: 'Commands' },
 ];
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 const VIEW_KINDS: readonly ViewKind[] = ['home', 'gaze', 'sessions', 'activity', 'settings'];
 
 const EMPTY_RECALL: RecallSummary = {
@@ -94,7 +95,7 @@ interface AppState {
 
 const state: AppState = {
   route: { kind: 'home' },
-  host: 'linux',
+  host: IS_MAC ? 'macos' : 'linux',
   status: { state: 'stopped', detail: '' },
   gaze: null,
   cameraMode: 'auto',
@@ -1200,7 +1201,6 @@ function setSwitch(key: string, label: string): string {
   return `<label class="sw" title="${esc(label)}"><input type="checkbox" role="switch" aria-label="${esc(label)}" data-setting-key="${esc(key)}" data-setting-type="bool" ${on ? 'checked' : ''}><span class="trk"></span></label>`;
 }
 
-const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 function keyLabel(code: string): string {
   const raw = String(code).replace(/^KEY_/, '').replace(/_/g, ' ').toLowerCase();
@@ -1894,6 +1894,6 @@ void (async function boot(): Promise<void> {
     if (next.kind !== state.route.kind) void goTo(next);
   });
   connectStreams();
-  if (state.host !== 'macos') initVoiceHud();
+  if (!IS_MAC && state.host !== 'macos') initVoiceHud();
   if (!blocked && (await Onboarding.shouldAutoOpen())) await onboarding.open();
 })();
