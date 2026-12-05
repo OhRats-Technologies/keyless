@@ -315,4 +315,11 @@ def request_eye_permission(step: str) -> str:
         elif step == "accessibility" and prompt_accessibility_trust() is not None:
             return "prompted"
     _open_pane(step)
+    if step in ("input_monitoring", "accessibility", "screen_capture"):
+        try:
+            from keyless.platform.macos.drag_guide import show_drag_guide
+
+            show_drag_guide(step)
+        except Exception:  # the guide is a convenience; the pane is already open
+            pass
     return "opened_settings"
