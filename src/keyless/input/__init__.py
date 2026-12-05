@@ -1,1 +1,1 @@
-"""Wayland-native input injection via split /dev/uinput virtual devices."""
+"""Cross-platform input contract: canonical key names and pointer backends."""

@@ -1,15 +1,10 @@
-"""Eye-driven cursor on cua-driver's independent agent overlay.
+"""Eye cursor on cua-driver's independent agent overlay.
 
-cua-driver draws a per-session agent cursor in its own click-through window.
-``move_cursor`` without a target moves only that overlay in screen points; it
+``move_cursor`` without a target moves only the overlay in screen points; it
 never touches the OS pointer. The overlay render loop runs at 60 fps, while a
-single ``move_cursor`` reply can trail by a quarter second because the tool
-waits for the glide to arrive. Gaze therefore sends fire-and-forget targets at
-camera rate and lets the overlay interpolate the newest one.
-
-The daemon processes overlapping ``move_cursor`` calls concurrently, so the
-pump keeps one update in flight per display frame instead of serially waiting
-for each arrival. A dropped frame is preferable to blocking the gaze loop.
+single reply can trail by a quarter second because the tool waits for the glide
+to arrive. Gaze therefore sends fire-and-forget targets at camera rate and lets
+the overlay interpolate the newest one.
 """
 
 from __future__ import annotations
@@ -18,8 +13,9 @@ import logging
 import sys
 import threading
 import time
+from enum import Enum
 
-from keyless.input.synthetic_clicks import mark_synthetic_click
+from keyless.platform.cua.agent_cursor.geometry import contains, lerp
 from keyless.platform.cua.driver import CuaDriverManager
 
 logger = logging.getLogger(__name__)
@@ -28,12 +24,12 @@ SESSION_LABEL = "keyless-gaze"
 
 # One target per display frame. The overlay itself animates at 60 fps; sending
 # faster only replaces the target before it is drawn.
-_MOVE_INTERVAL_S = 1.0 / 60.0
+MOVE_INTERVAL_S = 1.0 / 60.0
 
 # Fixed timing with a one-frame glide keeps the drawn cursor close to the
 # latest gaze sample. Larger values add visible lag; native timing adds its
 # own 600 ms floor.
-_CURSOR_MOTION = {
+CURSOR_MOTION = {
     "style": "classic",
     "timing": "fixed",
     "glide_duration_ms": 16,
@@ -49,6 +45,14 @@ _CURSOR_MOTION = {
     },
     "idle_hide_ms": 0,
 }
+
+
+class OverlayState(Enum):
+    """Lifecycle of the overlay thread, replacing ``ready``/``closed`` booleans."""
+
+    STARTING = "starting"
+    READY = "ready"
+    CLOSED = "closed"
 
 
 class AgentCursorOverlay:
@@ -68,8 +72,7 @@ class AgentCursorOverlay:
         self._visible = True
         self._visibility_gen = 0
         self._visibility_done = 0
-        self._closed = False
-        self._ready = False
+        self._state = OverlayState.STARTING
         self._error = ""
         self.ownership: object | None = None
         self._thread = threading.Thread(
@@ -102,12 +105,21 @@ class AgentCursorOverlay:
         return self._error
 
     @property
+    def state(self) -> OverlayState:
+        return self._state
+
+    @property
     def ready(self) -> bool:
-        return self._ready and not self._closed
+        return self._state is OverlayState.READY
+
+    @property
+    def visible(self) -> bool:
+        with self._condition:
+            return self._visible
 
     def move_absolute(self, x: float, y: float) -> None:
         with self._condition:
-            if self._closed:
+            if self._state is OverlayState.CLOSED:
                 return
             self._position = (float(x), float(y))
             self._target = self._position
@@ -115,7 +127,7 @@ class AgentCursorOverlay:
 
     def move_relative(self, dx: float, dy: float) -> None:
         with self._condition:
-            if self._closed or self._position is None:
+            if self._state is OverlayState.CLOSED or self._position is None:
                 return
             self._position = (
                 self._position[0] + float(dx),
@@ -127,7 +139,7 @@ class AgentCursorOverlay:
     def acknowledge_at(self, x: float, y: float) -> None:
         """Snap the cursor to ``(x, y)`` with a short overshoot, for feedback."""
         with self._condition:
-            if self._closed:
+            if self._state is OverlayState.CLOSED:
                 return
             start = self._position or (float(x), float(y))
             self._ack = (start, (float(x), float(y)), time.monotonic())
@@ -142,7 +154,7 @@ class AgentCursorOverlay:
         versa), which keeps exactly one cursor on screen during the handoff.
         """
         with self._condition:
-            if self._closed or self._visible == bool(visible):
+            if self._state is OverlayState.CLOSED or self._visible == bool(visible):
                 return
             self._visible = bool(visible)
             self._visibility_gen += 1
@@ -151,10 +163,13 @@ class AgentCursorOverlay:
                 self._target = None
                 self._ack = None
             self._condition.notify_all()
-            if not self._ready:
+            if self._state is not OverlayState.READY:
                 return
             deadline = time.monotonic() + 0.5
-            while not self._closed and self._visibility_done < generation:
+            while (
+                self._state is not OverlayState.CLOSED
+                and self._visibility_done < generation
+            ):
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     logger.debug("Agent cursor visibility handoff timed out.")
@@ -233,7 +248,7 @@ class AgentCursorOverlay:
             if own_pid is not None and window.get("pid") == own_pid:
                 continue
             bounds = window.get("bounds") or {}
-            if not _contains(bounds, x, y):
+            if not contains(bounds, x, y):
                 continue
             candidates.append(window)
         if not candidates:
@@ -251,7 +266,7 @@ class AgentCursorOverlay:
         bounds = state.get("window_bounds") or window["bounds"]
         width = state.get("screenshot_width")
         height = state.get("screenshot_height")
-        if not width or not height or not _contains(bounds, x, y):
+        if not width or not height or not contains(bounds, x, y):
             return None
         return (
             int(window["pid"]),
@@ -264,9 +279,9 @@ class AgentCursorOverlay:
     def _run(self) -> None:
         if not self._start():
             return
-        while not self._closed:
+        while self._state is not OverlayState.CLOSED:
             target = self._wait_for_work()
-            if self._closed:
+            if self._state is OverlayState.CLOSED:
                 break
             with self._condition:
                 visible = self._visible
@@ -331,9 +346,9 @@ class AgentCursorOverlay:
                 self._position = target
                 return target
             if elapsed < 0.10:
-                point = _lerp(start, (target[0] + 10.0, target[1] - 8.0), elapsed / 0.10)
+                point = lerp(start, (target[0] + 10.0, target[1] - 8.0), elapsed / 0.10)
             elif elapsed < 0.20:
-                point = _lerp(
+                point = lerp(
                     (target[0] + 10.0, target[1] - 8.0),
                     target,
                     (elapsed - 0.10) / 0.10,
@@ -363,7 +378,7 @@ class AgentCursorOverlay:
             self._shutdown()
             return False
         with self._condition:
-            self._ready = True
+            self._state = OverlayState.READY
             self._condition.notify_all()
         logger.info("Agent cursor overlay ready (session %s).", self.session)
         return True
@@ -371,17 +386,17 @@ class AgentCursorOverlay:
     def _wait_for_work(self) -> tuple[float, float] | None:
         """Block one frame, then hand back the newest target, if any."""
         with self._condition:
-            if self._closed:
+            if self._state is OverlayState.CLOSED:
                 return None
-            self._condition.wait(timeout=_MOVE_INTERVAL_S)
+            self._condition.wait(timeout=MOVE_INTERVAL_S)
             while (
-                not self._closed
+                self._state is not OverlayState.CLOSED
                 and self._target is None
                 and self._ack is None
                 and self._visibility_done >= self._visibility_gen
             ):
-                self._condition.wait(timeout=_MOVE_INTERVAL_S)
-            if self._closed:
+                self._condition.wait(timeout=MOVE_INTERVAL_S)
+            if self._state is OverlayState.CLOSED:
                 return None
             target = self._target
             self._target = None
@@ -391,14 +406,14 @@ class AgentCursorOverlay:
         driver = self._driver
         started = driver.call(
             "start_session",
-            {"session": self.session, "cursor_motion": _CURSOR_MOTION},
+            {"session": self.session, "cursor_motion": CURSOR_MOTION},
             timeout_s=15.0,
         )
         if started.get("isError"):
             raise RuntimeError(f"cua-driver refused the cursor session: {started.get('content')}")
         motion = driver.call(
             "set_agent_cursor_motion",
-            {"session": self.session, **_CURSOR_MOTION},
+            {"session": self.session, **CURSOR_MOTION},
             timeout_s=10.0,
         )
         if motion.get("isError"):
@@ -439,7 +454,7 @@ class AgentCursorOverlay:
 
     def _shutdown(self) -> None:
         with self._condition:
-            self._closed = True
+            self._state = OverlayState.CLOSED
             self._condition.notify_all()
         try:
             self._driver.call(
@@ -465,7 +480,7 @@ class AgentCursorOverlay:
 
     def close(self) -> None:
         with self._condition:
-            self._closed = True
+            self._state = OverlayState.CLOSED
             self._condition.notify_all()
         if self._thread.is_alive():
             self._thread.join(timeout=5.0)
@@ -475,136 +490,10 @@ class AgentCursorOverlay:
             closer()
 
 
-class AgentCursorSink:
-    """Gaze movement sink: overlay for motion, action pointer for everything else."""
-
-    is_agent_cursor_sink = True
-
-    def __init__(self, overlay: AgentCursorOverlay, action_pointer: object | None = None) -> None:
-        self._overlay = overlay
-        self._action = action_pointer
-        self._pos: tuple[float, float] | None = None
-
-    @property
-    def overlay(self) -> AgentCursorOverlay:
-        return self._overlay
-
-    def move_absolute(self, x: float, y: float) -> None:
-        self._pos = (float(x), float(y))
-        self._overlay.move_absolute(x, y)
-        note = getattr(self._action, "note_gaze_position", None)
-        if callable(note):
-            note(x, y)
-
-    def move_relative(self, dx: float, dy: float) -> None:
-        if self._pos is not None:
-            self._pos = (self._pos[0] + float(dx), self._pos[1] + float(dy))
-        self._overlay.move_relative(dx, dy)
-
-    def acknowledge(self, x: float, y: float) -> None:
-        self._overlay.acknowledge_at(x, y)
-
-    def click(self, button: int = 1) -> None:
-        self._click_at(button, count=1)
-
-    def double_click(self, button: int = 1) -> None:
-        self._click_at(button, count=2)
-
-    def _click_at(self, button: int, *, count: int) -> None:
-        if self._pos is None:
-            logger.warning("Eye cursor has no position yet; click not sent.")
-            return
-        name = {1: "left", 2: "right", 3: "middle"}.get(button, "left")
-        mark_synthetic_click()
-        if not self._overlay.click_at(self._pos[0], self._pos[1], button=name, count=count):
-            logger.warning(
-                "Eye cursor found no clickable window at (%.0f, %.0f); "
-                "the real pointer was left untouched.",
-                self._pos[0],
-                self._pos[1],
-            )
-
-    def scroll(self, dy: int = 0, dx: int = 0) -> None:
-        if self._pos is None:
-            return
-        if dy:
-            direction = "down" if dy < 0 else "up"
-            self._overlay.scroll_at(self._pos[0], self._pos[1], direction=direction, amount=abs(int(dy)))
-        if dx:
-            direction = "right" if dx > 0 else "left"
-            self._overlay.scroll_at(self._pos[0], self._pos[1], direction=direction, amount=abs(int(dx)))
-
-    def __getattr__(self, name: str):  # noqa: ANN001 - transparent action-pointer delegate
-        if self._action is None:
-            raise AttributeError(name)
-        return getattr(self._action, name)
-
-    def close(self) -> None:
-        self._overlay.close()
-        closer = getattr(self._action, "close", None)
-        if callable(closer):
-            closer()
-
-
-def _lerp(
-    a: tuple[float, float], b: tuple[float, float], t: float
-) -> tuple[float, float]:
-    t = max(0.0, min(1.0, t))
-    return (a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t)
-
-
-def _contains(bounds: dict, x: float, y: float) -> bool:
-    try:
-        left = float(bounds["x"])
-        top = float(bounds["y"])
-        width = float(bounds["width"])
-        height = float(bounds["height"])
-    except (KeyError, TypeError, ValueError):
-        return False
-    return left <= x < left + width and top <= y < top + height
-
-
-def create_gaze_sink(
-    config: object,
-    action_pointer: object,
-    dry_run: bool,
-) -> tuple[object, AgentCursorOverlay | None, bool]:
-    """Build the eye-cursor sink, or explain why gaze stays internal.
-
-    Returns ``(pointer, overlay, move_enabled)``. On macOS with the overlay
-    enabled, the returned pointer draws motion on cua-driver's own cursor and
-    delegates every other action to ``action_pointer``. If the overlay cannot
-    start, ``move_enabled`` is False so the gaze loop never falls back to
-    warping the real pointer.
-    """
-    if getattr(action_pointer, "is_agent_cursor_sink", False):
-        return action_pointer, None, True
-
-    control = bool(getattr(config, "gaze_cursor_control", False))
-    overlay_requested = (
-        control
-        and not dry_run
-        and bool(getattr(config, "gaze_cursor_overlay", True))
-        and sys.platform == "darwin"
-    )
-    if not overlay_requested:
-        return action_pointer, None, control
-
-    available, reason = AgentCursorOverlay.available()
-    if not available:
-        logger.warning("Eye cursor stays internal: %s", reason)
-        return action_pointer, None, False
-    from keyless.config.paths import current_paths
-    from keyless.platform.macos.gaze_cursor import claim_eye_cursor
-
-    # Exactly one eye cursor (AGENTS rule 4): the gaze publisher usually owns it.
-    ownership = claim_eye_cursor(current_paths().cache_dir)
-    if ownership is None:
-        logger.info("Eye cursor is drawn by the gaze publisher; the daemon stays internal.")
-        return action_pointer, None, False
-    overlay = AgentCursorOverlay()
-    overlay.ownership = ownership  # held for the overlay's lifetime; the OS frees it on exit
-    return AgentCursorSink(overlay, action_pointer), overlay, True
-
-
-__all__ = ["AgentCursorOverlay", "AgentCursorSink", "SESSION_LABEL", "create_gaze_sink"]
+__all__ = [
+    "AgentCursorOverlay",
+    "CURSOR_MOTION",
+    "MOVE_INTERVAL_S",
+    "OverlayState",
+    "SESSION_LABEL",
+]
