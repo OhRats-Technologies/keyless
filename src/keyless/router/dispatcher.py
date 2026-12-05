@@ -415,8 +415,17 @@ class VoiceCommandRouter:
         "chrome": "google chrome",
     }
 
-    def _focus_os_app_via_overview(self, app_name: str) -> None:
-        """Focus or launch an OS window/app in GNOME Shell via Super + search + Enter."""
+    def _focus_os_app_via_overview(self, app_name: str) -> bool:
+        """Focus a matching Linux window with AT-SPI, then fall back to desktop search."""
+        if self.gaze_vlm_clicker is not None:
+            desktop_atspi = self.gaze_vlm_clicker.desktop_atspi
+            if desktop_atspi is not None and desktop_atspi.available:
+                try:
+                    if desktop_atspi.focus_window(app_name):
+                        return True
+                except Exception as exc:
+                    logger.debug("AT-SPI window activation failed for %r: %s", app_name, exc)
+
         query = self._APP_SEARCH_ALIASES.get(app_name.strip().lower(), app_name.strip())
         self.pointer.key_combo(ecodes.KEY_LEFTMETA)
         if not isinstance(self.pointer, DryRunPointerBackend):
@@ -425,6 +434,7 @@ class VoiceCommandRouter:
         if not isinstance(self.pointer, DryRunPointerBackend):
             time.sleep(0.15)
         self.pointer.key_combo(ecodes.KEY_ENTER)
+        return False
 
     def _handle_tab_or_window_command(self, norm: str, raw: str) -> DispatchResult | None:
         ordinal_keys = {
@@ -872,7 +882,9 @@ class VoiceCommandRouter:
             and (
                 is_targeted_browser_type
                 or norm.startswith(("click ", "select ", "fill ", "ask ", "press "))
+                or norm.startswith(("check ", "uncheck ", "choose ", "pick "))
                 or cmd.startswith(("click ", "select ", "fill ", "ask ", "press "))
+                or cmd.startswith(("check ", "uncheck ", "choose ", "pick "))
             )
         )
 

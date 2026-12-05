@@ -28,6 +28,8 @@ class AgentAction(BaseModel):
         "search_web",
         "click",
         "type",
+        "select_option",
+        "set_checked",
         "press_key",
         "scroll",
         "go_back",
@@ -49,6 +51,10 @@ class AgentAction(BaseModel):
     amount: int = Field(default=600, description="Scroll distance in pixels.")
     tab_index: int = Field(default=0, description="0-based tab index for switch_tab.")
     key: str = Field(default="", description="Playwright keyboard key for press_key.")
+    checked: bool = Field(
+        default=True,
+        description="Desired state for a checkbox or switch when using set_checked.",
+    )
 
 
 PlannerFn = Callable[[str, str, bytes | None], Awaitable[AgentAction]]
@@ -69,6 +75,10 @@ Available tools and examples:
   {"thought": "Open the GTA 6 trailer", "tool": "click", "ref": "e12"}
 - Type into an input using its EXACT id from Interactive Elements:
   {"thought": "Type query in search box", "tool": "type", "ref": "e1", "text": "GTA 6", "press_enter": true}
+- Choose a dropdown option using the select's EXACT id:
+  {"thought": "Choose English", "tool": "select_option", "ref": "e4", "text": "English"}
+- Set a checkbox or switch to the requested state (do not toggle blindly):
+  {"thought": "Enable captions", "tool": "set_checked", "ref": "e8", "checked": true}
 - Finish once the user's goal is achieved:
   {"thought": "Video is now playing", "tool": "done", "text": "Playing the GTA 6 video."}
 
@@ -83,7 +93,7 @@ Rules:
 
 _SINGLE_ACTION_GOAL_RE = re.compile(
     r"^(?:(?:uh|um|please|can you|could you|just)\s+)*"
-    r"(?:click|press|select|tap|toggle)\s+",
+    r"(?:click|press|select|tap|toggle|check|uncheck|choose|pick)\s+",
     re.IGNORECASE,
 )
 _MULTI_STEP_CONNECTOR_RE = re.compile(r"\b(?:and|then|after|next)\b", re.IGNORECASE)
@@ -260,7 +270,12 @@ class VoiceBrowserAgent:
 
                 # Single-action commands ("press theater mode", "click subscribe", "press T once")
                 # finish immediately after the first successful click/press_key so toggles never bounce.
-                if succeeded and single_action and action.tool in ("click", "press_key"):
+                if succeeded and single_action and action.tool in (
+                    "click",
+                    "press_key",
+                    "select_option",
+                    "set_checked",
+                ):
                     self._say("Done.")
                     return outcome
 
@@ -292,6 +307,10 @@ class VoiceBrowserAgent:
             return await self.session.type_ref(
                 action.ref, action.text, press_enter=action.press_enter
             )
+        if action.tool == "select_option":
+            return await self.session.select_option(action.ref, action.text)
+        if action.tool == "set_checked":
+            return await self.session.set_checked(action.ref, action.checked)
         if action.tool == "press_key":
             return await self.session.press_key(action.key or "Enter")
         if action.tool == "scroll":
