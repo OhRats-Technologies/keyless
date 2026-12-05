@@ -8,6 +8,7 @@ thread pool) so the daemon only has to wire and call ``start``/``stop``.
 from __future__ import annotations
 
 import queue
+import sqlite3
 import threading
 import time
 from collections.abc import Callable
@@ -22,6 +23,7 @@ from keyless.voice.earcons import Earcon, Earcons
 from keyless.voice.pop_detector import PopTriggerStateMachine
 from keyless.voice.audio_io import UnifiedAudioService
 from keyless.config import AppConfig, current_paths
+from keyless.core.history import ActionRecord, HistoryStore
 from keyless.browser.bridge import BrowserBridge
 from keyless.ipc.transcript import level_path_for, write_level, write_transcript
 from keyless.models.providers.selection import resolve_gaze_vlm_role, resolve_text_role
@@ -96,8 +98,10 @@ class VoiceDispatcher:
         pointer: object,
         recording: object | None = None,
         speak_replies: bool = False,
+        history: HistoryStore | None = None,
     ) -> None:
         self.router = router
+        self.history = history
         self.console = console
         self.pointer = pointer
         self.recording = recording
@@ -111,16 +115,35 @@ class VoiceDispatcher:
     def handle(
         self, transcript: str, *, accepted: bool = True, record: bool = True
     ) -> object | None:
+        started = time.monotonic()
         try:
             result = self.router.dispatch(transcript)
         except Exception as exc:
             self.console.print(f"  -> [red]Dispatch error: {exc}[/red]")
+            self._log(transcript, "error", str(exc), started, success=False)
             return None
         self.console.print(f"  -> [bold]{result.route}[/bold]: {result.detail}")
+        if result.route != "empty":
+            self._log(transcript, result.route, result.detail, started, success=True)
         if record and self.recording is not None:
             self.recording.record_voice(transcript, accepted=accepted)  # type: ignore[attr-defined]
         self.speak_result(result)
         return result
+
+    def _log(self, transcript: str, route: str, detail: str, started: float, *, success: bool) -> None:
+        if self.history is None:
+            return
+        record = ActionRecord(
+            transcript=transcript.strip(),
+            route=route,
+            result=detail,
+            latency_ms=(time.monotonic() - started) * 1000.0,
+            success=success,
+        )
+        try:
+            self.history.add(record)
+        except sqlite3.Error as exc:
+            self.console.print(f"[yellow]Activity not saved: {exc}[/yellow]")
 
     def speak_result(self, result: object) -> None:
         if self.speaker is None or not self.speak_replies:
@@ -245,6 +268,7 @@ class VoiceChain:
             pointer=self.pointer,
             recording=recording,
             speak_replies=self.config.tts_speak_replies,
+            history=HistoryStore(),
         )
 
     def _warm_vlm_async(self) -> None:

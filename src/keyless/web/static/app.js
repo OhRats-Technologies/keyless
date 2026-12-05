@@ -43,6 +43,7 @@ const SETTINGS_TABS = [
   { id: 'cameras', label: 'Cameras', group: 'Cameras', section: 'Hardware' },
   { id: 'voice', label: 'Voice & Audio', group: 'Voice & audio', section: 'Intelligence' },
   { id: 'llm', label: 'AI & ACP Agents', group: 'Language model', section: 'Intelligence' },
+  { id: 'commands', label: 'Voice commands', section: 'Intelligence' },
   { id: 'system', label: 'Permissions & Models', section: 'System' },
   { id: 'developer', label: 'Developer', group: 'Developer', section: 'System' },
   { id: 'privacy', label: 'Privacy & Updates', group: 'Privacy & updates', section: 'System' },
@@ -686,20 +687,19 @@ async function deleteCurrentEvent() {
 let commandsCache = null;
 
 async function loadCommands() {
-  if (!commandsCache) {
-    const res = await api('/v1/commands').catch(() => null);
-    if (!res) return;
-    commandsCache = res.categories || [];
-  }
-  const body = document.getElementById('commands-body');
-  const details = document.getElementById('commands-ref');
-  if (!body || !details) return;
-  if (!commandsCache.length) { details.hidden = true; return; }
-  body.innerHTML = commandsCache.map((cat) => `
-    <div>
-      <div class="telemetry">${esc(cat.title)}</div>
-      ${(cat.commands || []).map((cmd) => `<div class="field-row"><div class="field-label"><strong>${esc(cmd.phrase)}</strong><small>${esc(cmd.description || '')}</small></div></div>`).join('')}
-    </div>`).join('');
+  if (commandsCache) return;
+  const res = await api('/v1/commands').catch(() => null);
+  commandsCache = (res && res.categories) || [];
+  if (state.view === 'settings' && state.settingsTab === 'commands') renderView();
+}
+
+function renderCommandsPane() {
+  if (!commandsCache) { loadCommands(); return ''; }
+  return commandsCache.map((cat) => `
+      <section class="settings-card">
+        <h2 class="h-serif">${esc(cat.title)}</h2>
+        ${(cat.commands || []).map((cmd) => `<div class="field-row"><div class="field-label"><strong>${esc(cmd.phrase)}</strong><small>${esc(cmd.description || '')}</small></div></div>`).join('')}
+      </section>`).join('');
 }
 
 function activityOutcome(item) {
@@ -718,8 +718,8 @@ function activityTime(iso) {
 function activityRow(item) {
   const outcome = activityOutcome(item);
   const heard = String(item.transcript || '').trim() || String(item.result || '').trim();
-  const done = String(item.target || item.result || '').trim();
-  const detail = done && done !== heard ? `<br><span class="n">${esc(done)}</span>` : '';
+  const why = item.success === false ? String(item.result || '').trim() : '';
+  const detail = why && why !== heard ? `<br><span class="n">${esc(why)}</span>` : '';
   return `<li><span role="img" aria-label="${outcome.label}" title="${outcome.label}" style="display:inline-flex;color:${outcome.color}">${icon(outcome.name)}</span>
         <span class="m" style="flex:1 1 120px;min-width:0">${esc(heard)}${detail}</span>
         <time class="t" datetime="${esc(item.created_at || '')}">${esc(activityTime(item.created_at))}</time></li>`;
@@ -729,16 +729,28 @@ function renderActivity(root) {
   const items = state.history || [];
   root.innerHTML = `
     <section class="oled" aria-label="Activity">
-      <details id="commands-ref">
-        <summary style="cursor:pointer;padding:8px 0">Commands</summary>
-        <div id="commands-body"></div>
-      </details>
       ${items.length
         ? `<ul class="log" aria-label="Recent actions">${items.map(activityRow).join('')}</ul>`
         : '<div class="muted" style="padding:48px 0;text-align:center">No activity yet</div>'}
     </section>
   `;
-  loadCommands();
+  watchActivity();
+}
+
+let activityTimer = 0;
+
+function watchActivity() {
+  if (activityTimer) return;
+  activityTimer = setInterval(async () => {
+    if (state.view !== 'activity') { clearInterval(activityTimer); activityTimer = 0; return; }
+    if (document.hidden) return;
+    const hist = await api('/v1/history?limit=100').catch(() => null);
+    if (!hist || state.view !== 'activity') return;
+    const next = hist.actions || [];
+    if ((next[0] && next[0].id) === (state.history[0] && state.history[0].id) && next.length === state.history.length) return;
+    state.history = next;
+    renderView();
+  }, 1500);
 }
 
 // ---- SETTINGS TWO-PANE SUB-NAVIGATION + 3D DISPLAY RIG EDITOR ----------
@@ -891,6 +903,8 @@ function renderAdvancedSettings(root) {
         ${matches.map((s) => renderSpecControl(s, state.config[s.key])).join('') || '<p class="muted">No matches</p>'}
       </section>
     `;
+  } else if (state.settingsTab === 'commands') {
+    paneHtml = renderCommandsPane();
   } else if (state.settingsTab === 'llm') {
     paneHtml = renderLlmSettingsPane(specs);
   } else if (state.settingsTab === 'advanced') {
