@@ -53,9 +53,12 @@ const SETTINGS_TABS = [
 ];
 
 async function api(path, opts = {}) {
+  // Callers may pass a plain object; fetch would send it as "[object Object]".
+  const encoded = opts.body === undefined || typeof opts.body === 'string' ? opts.body : JSON.stringify(opts.body);
   const res = await fetch(path, {
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     ...opts,
+    body: encoded,
   });
   let body = {};
   try { body = await res.json(); } catch { body = {}; }
@@ -1675,6 +1678,10 @@ const PERMISSION_INFO = {
 
 function renderSetupCard(steps) {
   const card = document.getElementById('setup-card');
+  // Rebuilding on every poll would swap the buttons out from under a click in progress.
+  const key = JSON.stringify(steps.map((s) => [s.id, s.state, s.needs_restart]));
+  if (card.dataset.key === key) return;
+  card.dataset.key = key;
   const missing = steps.filter((s) => s.state !== 'granted');
   const restart = steps.some((s) => s.needs_restart);
   if (!missing.length && !restart) { card.hidden = true; return; }
