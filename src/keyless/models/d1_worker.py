@@ -159,7 +159,7 @@ def main() -> int:
                         {
                             "pick": {
                                 "type": "choice",
-                                "instructions": "Pick the exact UI element the user wants to click, or 'none' if the exact item is not listed (never pick a menu trigger button when the user asked for a specific menu item like Share conversation).",
+                                "instructions": "Pick the exact UI element the user wants to click, or 'none' if not listed. When multiple similar elements exist (e.g. multiple menu/dots buttons), prefer the one marked near cursor. Never pick a menu trigger when the user asked for a specific menu item.",
                                 "criteria": criteria,
                             }
                         },

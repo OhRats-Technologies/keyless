@@ -122,6 +122,14 @@ class CuaDriverPointerBackend:
 
     # -- PointerBackend ---------------------------------------------------
 
+    def current_position(self) -> tuple[float, float] | None:
+        fn = getattr(self._native, 'current_position', None)
+        if callable(fn):
+            pos = fn()
+            if pos is not None:
+                return pos
+        return self._pos
+
     def move_absolute(self, x: float, y: float) -> None:
         self._pos = (float(x), float(y))
         self._native.move_absolute(x, y)

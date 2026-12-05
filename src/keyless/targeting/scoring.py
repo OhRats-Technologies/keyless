@@ -1,8 +1,8 @@
-"""Pure fuzzy scoring of a spoken target against canonical candidates.
+"""Pure fuzzy + spatial region-relevance scoring of spoken targets.
 
-One scorer serves every keyword rung: the browser DOM, the desktop
-accessibility tree and the screen all report the same :class:`Candidate`, so
-there is no per-source scoring copy to drift.
+One scorer serves every keyword rung: browser DOM, desktop accessibility, and
+screen OCR all emit the same :class:`Candidate`. Spoken vocabulary tables live
+in ``keyless.config.vocabulary`` so scoring logic stays decoupled from strings.
 """
 
 from __future__ import annotations
@@ -13,23 +13,10 @@ from collections.abc import Sequence
 
 from rapidfuzz import fuzz
 
+from keyless.config.vocabulary import DEFAULT_VOCABULARY, TargetingVocabulary
 from keyless.gaze.candidates import Candidate
 
-STOP_WORDS = frozenset({
-    "on", "the", "a", "an", "to", "in", "into", "at", "for", "of", "my",
-    "this", "that", "button", "link", "icon", "box", "field", "tab", "area",
-    "says", "say", "reading", "reads", "labeled", "labelled", "called",
-    "named", "with", "text", "where", "it", "place",
-})
-
-_TEXTBOX_WORDS = frozenset({
-    "box", "textbox", "input", "field", "prompt", "question", "chat",
-    "write", "message", "search", "bar",
-})
-_BUTTON_WORDS = frozenset({
-    "button", "submit", "send", "icon", "run", "play", "stop", "copy",
-    "close", "menu", "gear", "mic", "microphone",
-})
+STOP_WORDS = DEFAULT_VOCABULARY.targeting.stop_words
 
 _EDITABLE_ROLES = frozenset({
     "textbox", "searchbox", "combobox", "text", "entry", "password text",
@@ -42,47 +29,42 @@ _BUTTON_ROLES = frozenset({
 #: Only tree sources carry trustworthy semantics; OCR roles describe pixels.
 _TREE_SOURCES = frozenset({"dom", "ax"})
 
-#: Gaze distance costs at most this many similarity points.
-_MAX_GAZE_PENALTY = 12.0
-_GAZE_PENALTY_PER_PX = 0.02
+#: Smooth Gaussian region-relevance radius around the gaze/pointer anchor (px).
+_REGION_BONUS_MAX = 14.0
+_REGION_RADIUS_PX = 260.0
+#: Gentle far-field penalty beyond the active region, capped so unique targets
+#: elsewhere on screen still match cleanly.
+_FAR_START_PX = 320.0
+_FAR_PENALTY_PER_PX = 0.015
+_MAX_FAR_PENALTY = 12.0
 
 
-_SPOKEN_LETTER_MAP = {
-    "and": "n",
-    "an": "n",
-    "en": "n",
-    "are": "r",
-    "be": "b",
-    "bee": "b",
-    "see": "c",
-    "sea": "c",
-    "dee": "d",
-    "ef": "f",
-    "gee": "g",
-    "jay": "j",
-    "kay": "k",
-    "el": "l",
-    "em": "m",
-    "oh": "o",
-    "pee": "p",
-    "cue": "q",
-    "queue": "q",
-    "es": "s",
-    "tee": "t",
-    "you": "u",
-    "vee": "v",
-    "ex": "x",
-    "why": "y",
-    "zee": "z",
-    "zed": "z",
-}
+def spatial_relevance(distance_px: float) -> float:
+    """Region-relevance adjustment from absolute Euclidean distance to anchor.
+
+    Eye gaze and cursor hover are noisy region signals rather than exact click
+    points: nearby controls receive a smooth Gaussian boost (+14 at 0 px,
+    ~+11 at 120 px) while distant controls receive a capped penalty (-12 max).
+    The ~23-point swing breaks ties between duplicate controls (e.g. multiple
+    'three dots' buttons) without overriding a unique exact label elsewhere.
+    """
+    d = max(0.0, float(distance_px))
+    near_bonus = _REGION_BONUS_MAX * math.exp(-((d / _REGION_RADIUS_PX) ** 2))
+    far_penalty = min(_MAX_FAR_PENALTY, max(0.0, d - _FAR_START_PX) * _FAR_PENALTY_PER_PX)
+    return near_bonus - far_penalty
 
 
-def collapse_spelled_letters(text: str) -> str:
+def collapse_spelled_letters(
+    text: str,
+    *,
+    vocab: TargetingVocabulary = DEFAULT_VOCABULARY.targeting,
+) -> str:
     """Collapse spelled-out letter runs like 'H E T Z and E R' -> 'hetzner'."""
     raw_tokens = [t for t in re.split(r"\W+", text.lower()) if t]
     if len(raw_tokens) < 3:
         return text
+
+    letter_map = vocab.spoken_letter_map
 
     def _is_single(tok: str) -> bool:
         return len(tok) == 1 and tok.isalpha()
@@ -99,8 +81,8 @@ def collapse_spelled_letters(text: str) -> str:
                 if _is_single(tok):
                     letters.append(tok)
                     j += 1
-                elif tok in _SPOKEN_LETTER_MAP and j + 1 < n and _is_single(raw_tokens[j + 1]):
-                    letters.append(_SPOKEN_LETTER_MAP[tok])
+                elif tok in letter_map and j + 1 < n and _is_single(raw_tokens[j + 1]):
+                    letters.append(letter_map[tok])
                     j += 1
                 else:
                     break
@@ -121,19 +103,27 @@ def _phonetic_skeleton(word: str) -> str:
     w = w.replace("ph", "f").replace("ck", "k").replace("tz", "ts").replace("qu", "kw")
     head = w[0]
     body = re.sub(r"[aeiouyh]", "", w[1:])
-    collapsed = head + re.sub(r"(.)\1+", r"\1", body)
-    return collapsed
+    return head + re.sub(r"(.)\1+", r"\1", body)
 
 
-def clean_query(query: str) -> str:
-    collapsed = collapse_spelled_letters(query)
-    tokens = [t for t in re.split(r"\W+", collapsed.lower()) if t and t not in STOP_WORDS]
+def clean_query(
+    query: str,
+    *,
+    vocab: TargetingVocabulary = DEFAULT_VOCABULARY.targeting,
+) -> str:
+    collapsed = collapse_spelled_letters(query, vocab=vocab)
+    tokens = [t for t in re.split(r"\W+", collapsed.lower()) if t and t not in vocab.stop_words]
     return " ".join(tokens) if tokens else collapsed.lower().strip()
 
 
-def similarity(query_clean: str, raw_label: str) -> float:
+def similarity(
+    query_clean: str,
+    raw_label: str,
+    *,
+    vocab: TargetingVocabulary = DEFAULT_VOCABULARY.targeting,
+) -> float:
     """0..100 similarity between a cleaned query and one candidate label."""
-    clean_label = clean_query(raw_label)
+    clean_label = clean_query(raw_label, vocab=vocab)
     if not query_clean or not clean_label:
         return 0.0
 
@@ -176,7 +166,16 @@ def similarity(query_clean: str, raw_label: str) -> float:
                     blended = max(blended, 83.0)
                 if blended > word_best:
                     word_best = blended
-        sim = max(exact, token_sim, partial_sim, word_best)
+
+        # Semantic cue for overflow/3-dots triggers ('three dots' -> 'Open menu for ... actions')
+        overflow_sim = 0.0
+        if query_clean in vocab.overflow_menu_queries:
+            raw_words = set(re.split(r"\W+", raw_label.lower()))
+            hits = raw_words & vocab.overflow_menu_label_tokens
+            if hits:
+                overflow_sim = 78.0 if len(hits) >= 2 else 74.0
+
+        sim = max(exact, token_sim, partial_sim, word_best, overflow_sim)
 
     if exact >= 88.0:
         sim += 12.0
@@ -202,22 +201,25 @@ def keyword_scores(
     gaze: tuple[float, float],
     *,
     action: str = "click",
+    vocab: TargetingVocabulary = DEFAULT_VOCABULARY.targeting,
 ) -> list[tuple[float, Candidate]]:
-    """Score every candidate for ``query``, best first."""
-    query_clean = clean_query(query)
+    """Score every candidate for ``query``, combining semantic match and spatial relevance."""
+    query_clean = clean_query(query, vocab=vocab)
     if not query_clean:
         return []
 
     tokens = query_clean.split()
     wants_tab = action == "switch_tab"
-    wants_editable = action == "type_into" or any(t in _TEXTBOX_WORDS for t in tokens)
-    wants_button = not wants_editable and not wants_tab and any(t in _BUTTON_WORDS for t in tokens)
+    wants_editable = action == "type_into" or any(t in vocab.textbox_words for t in tokens)
+    wants_button = not wants_editable and not wants_tab and (
+        any(t in vocab.button_words for t in tokens) or query_clean in vocab.overflow_menu_queries
+    )
 
     scored: list[tuple[float, Candidate]] = []
     for candidate in candidates:
         if not candidate.text:
             continue
-        score = similarity(query_clean, candidate.text.strip())
+        score = similarity(query_clean, candidate.text.strip(), vocab=vocab)
         if score <= 0.0:
             continue
         x, y, w, h = candidate.bbox
@@ -227,7 +229,6 @@ def keyword_scores(
             )
             if is_tab_node:
                 score += 10.0
-                # Prefer individual tab over a multi-tab group header when both contain the token
                 if candidate.role.lower() == "radio button":
                     score += 4.0
             else:
@@ -235,11 +236,18 @@ def keyword_scores(
         else:
             score += _role_prior(candidate, wants_editable, wants_button)
             distance = math.hypot(x + w / 2 - gaze[0], y + h / 2 - gaze[1])
-            score -= min(_MAX_GAZE_PENALTY, distance * _GAZE_PENALTY_PER_PX)
+            score += spatial_relevance(distance)
         scored.append((score, candidate))
 
     scored.sort(key=lambda item: item[0], reverse=True)
     return scored
 
 
-__all__ = ["STOP_WORDS", "clean_query", "collapse_spelled_letters", "keyword_scores", "similarity"]
+__all__ = [
+    "STOP_WORDS",
+    "clean_query",
+    "collapse_spelled_letters",
+    "keyword_scores",
+    "similarity",
+    "spatial_relevance",
+]

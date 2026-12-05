@@ -84,6 +84,9 @@ class macOSPointerBackend:
         _fn("CGEventPost", None, [ctypes.c_int, ctypes.c_void_p])(_kCGHIDEventTap, event)
         _fn("CFRelease", None, [ctypes.c_void_p])(event)
 
+    def current_position(self) -> tuple[float, float] | None:
+        return self._current_position()
+
     def _current_position(self) -> tuple[float, float]:
         create = _fn("CGEventCreate", ctypes.c_void_p, [ctypes.c_void_p])
         get_loc = _fn("CGEventGetLocation", _CGPoint, [ctypes.c_void_p])

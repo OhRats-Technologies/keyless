@@ -45,6 +45,7 @@ class GazeActionExecutor:
         self.firefox_bridge = firefox_bridge
         self.desktop_atspi = desktop_atspi
         self.on_before_click = on_before_click
+        self._last_anchor_xy: tuple[float, float] | None = None
 
     def click(self, command: GazeClick, raw: str) -> DispatchResult:
         if self.targeting is not None:
@@ -97,12 +98,30 @@ class GazeActionExecutor:
             return str(label), cx, cy
         return None
 
+    def _spatial_anchor(self) -> tuple[float, float]:
+        """Best current region-relevance anchor: live gaze > live pointer > last action > fallback."""
+        if self.gaze.has_live_gaze:
+            gx, gy, _ = self.gaze.current_state()
+            return (float(gx), float(gy))
+        pos_fn = getattr(self.pointer, "current_position", None)
+        if callable(pos_fn):
+            try:
+                pos = pos_fn()
+                if pos is not None:
+                    return (float(pos[0]), float(pos[1]))
+            except Exception:
+                pass
+        if self._last_anchor_xy is not None:
+            return self._last_anchor_xy
+        gx, gy, _ = self.gaze.current_state()
+        return (float(gx), float(gy))
+
     def click_intent(self, intent: ClickIntent, raw: str) -> DispatchResult | None:
         if self.targeting is None:
             return None
-        gx, gy, _ = self.gaze.current_state()
+        ax, ay = self._spatial_anchor()
         request = TargetRequest(intent.action, intent.target_query)
-        ranked = self.targeting.resolve(request, (gx, gy), has_live_gaze=self.gaze.has_live_gaze)
+        ranked = self.targeting.resolve(request, (ax, ay), has_live_gaze=self.gaze.has_live_gaze)
         if not ranked:
             return DispatchResult(
                 "gaze_vlm_miss",
@@ -118,6 +137,7 @@ class GazeActionExecutor:
                 f"No UI target found for {intent.target_query!r}",
             )
         tx, ty, label = outcome
+        self._last_anchor_xy = (float(tx), float(ty))
         return DispatchResult(
             "gaze_vlm_click",
             raw,

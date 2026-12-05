@@ -15,6 +15,7 @@ from urllib.parse import quote_plus
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Protocol
 
+from keyless.config.vocabulary import DEFAULT_VOCABULARY
 from keyless.input.pointer import DryRunPointerBackend, PointerBackend
 from keyless.browser.bridge import BrowserBridge
 from keyless.routing.commands import (
@@ -80,43 +81,11 @@ ORDINAL_KEYS = {
     "eight": "8",
 }
 
-_APP_SEARCH_ALIASES = {
-    "vscode": "visual studio code",
-    "vs code": "visual studio code",
-    "code": "visual studio code",
-    "chrome": "google chrome",
-}
-
-_WEB_SHORTCUTS = {
-    "youtube": "https://www.youtube.com",
-    "youtube music": "https://music.youtube.com",
-    "gmail": "https://mail.google.com",
-    "mail": "https://mail.google.com",
-    "google": "https://www.google.com",
-    "github": "https://github.com",
-    "reddit": "https://www.reddit.com",
-    "x": "https://x.com",
-    "twitter": "https://x.com",
-    "gemini": "https://gemini.google.com",
-    "chatgpt": "https://chatgpt.com",
-    "claude": "https://claude.ai",
-    "notion": "https://www.notion.so",
-    "figma": "https://www.figma.com",
-    "linear": "https://linear.app",
-    "netflix": "https://www.netflix.com",
-    "wikipedia": "https://en.wikipedia.org",
-    "hacker news": "https://news.ycombinator.com",
-    "amazon": "https://www.amazon.com",
-    "linkedin": "https://www.linkedin.com",
-    "twitch": "https://www.twitch.tv",
-    "google calendar": "https://calendar.google.com",
-    "google docs": "https://docs.google.com",
-    "google drive": "https://drive.google.com",
-    "google maps": "https://maps.google.com",
-}
-
+_APP_SEARCH_ALIASES = DEFAULT_VOCABULARY.commands.app_aliases
+_WEB_SHORTCUTS = DEFAULT_VOCABULARY.commands.web_shortcuts
+_TLD_ALT = "|".join(sorted(DEFAULT_VOCABULARY.commands.valid_tlds))
 _DOMAIN_RE = re.compile(
-    r"^(?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|io|ai|dev|app|co|gg|tv|me|edu|gov|ca|uk|de|fr|jp|xyz|sh|so|cloud|tech|news|info|page|site|online|store|live|fm|to|ly|ch|nl|eu)(?:/[^\s]*)?$",
+    rf"^(?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:{_TLD_ALT})(?:/[^\s]*)?$",
     re.IGNORECASE,
 )
 

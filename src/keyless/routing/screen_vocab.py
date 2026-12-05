@@ -20,30 +20,10 @@ MAX_CHARS = 32
 MIN_ACRONYM_CHARS = 2
 MAX_ACRONYM_CHARS = 6
 
-_STOPLIST = frozenset(
-    {
-        "recent", "sidebar", "settings", "search", "home", "file", "edit", "view",
-        "window", "help", "new", "open", "save", "close", "share", "more", "today",
-        "back", "forward", "reload", "refresh", "tab", "tabs", "group", "part",
-        "chrome", "google", "safari", "firefox", "button", "menu", "panel", "page",
-        "link", "input", "field", "history", "bookmarks", "profiles", "downloads",
-        "info", "debug", "error", "warn", "todo", "fixme", "note", "trace",
-        "high", "memory", "usage", "address", "desktop", "window", "application",
-    }
-)
+from keyless.config.vocabulary import DEFAULT_VOCABULARY
 
-_COMMON_WORDS = frozenset(
-    {
-        "the", "and", "for", "that", "this", "with", "from", "have", "what", "when",
-        "where", "which", "there", "their", "about", "would", "could", "should",
-        "other", "after", "first", "never", "these", "those", "being", "under",
-        "click", "press", "type", "open", "close", "scroll", "start", "stop",
-        "hello", "world", "please", "thanks", "chapter", "computer", "framework",
-        "website", "video", "music", "email", "message", "notes", "folder",
-        "water", "house", "paper", "table", "light", "night", "right", "might",
-        "think", "thing", "going", "doing", "today", "tomorrow", "yesterday",
-    }
-)
+_STOPLIST = DEFAULT_VOCABULARY.screen.stoplist
+_COMMON_WORDS = DEFAULT_VOCABULARY.screen.common_words
 
 _UNIT_RE = re.compile(
     r"^\d+(?:\.\d+)?(?:fps|khz|mhz|ghz|px|kb|mb|gb|tb|ms|hz|db|kw|cm|mm|km|kg|mg|ml|ns|us|ps|s|x|p|m|g|h|w|v|k|b)$",

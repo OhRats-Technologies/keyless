@@ -13,18 +13,23 @@ from __future__ import annotations
 
 import re
 
-_HESITATIONS = ("umm", "uhh", "erm", "um", "uh", "er", "ah")
+from keyless.config.vocabulary import DEFAULT_VOCABULARY
+
+_FILLER_VOCAB = DEFAULT_VOCABULARY.filler
+_HESITATIONS = _FILLER_VOCAB.hesitations
+
+
+def _alt_pattern(phrases: tuple[str, ...]) -> str:
+    return "|".join(re.escape(p) for p in sorted(phrases, key=len, reverse=True))
+
 
 _LEADING_WRAPPERS_RE = re.compile(
-    r"^(?:(?:"
-    r"hey|hi|hello|okay|ok|alright|all right|so|well|like|just|actually|wait|"
-    r"please|can you|could you|would you|will you|go ahead and|try to"
-    r")(?:[\s,.:;!?]+|$))+",
+    rf"^(?:(?:{_alt_pattern(_FILLER_VOCAB.leading_wrappers)})(?:[\s,.:;!?]+|$))+",
     re.IGNORECASE,
 )
 
 _TRAILING_POLITENESS_RE = re.compile(
-    r"(?:[\s,]+(?:please|thanks|thank you|for me|right now))+[\s.!?]*$",
+    rf"(?:[\s,]+(?:{_alt_pattern(_FILLER_VOCAB.trailing_politeness)}))+[\s.!?]*$",
     re.IGNORECASE,
 )
 

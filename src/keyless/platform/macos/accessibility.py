@@ -501,13 +501,9 @@ class MacOSDesktopAccessibilityBridge:
     def _clean_app_query(app_query: str) -> str:
         import re
 
-        aliases = {
-            "chrome": "google chrome",
-            "vscode": "visual studio code",
-            "vs code": "visual studio code",
-            "code": "visual studio code",
-            "claw": "claude",
-        }
+        from keyless.config.vocabulary import DEFAULT_VOCABULARY
+
+        aliases = DEFAULT_VOCABULARY.commands.app_aliases
         cleaned = re.sub(
             r"\s+(?:desktop|app|application|window)(?:\s+(?:app|application|window))*$",
             "",

@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from typing import cast
 
+from keyless.config.vocabulary import DEFAULT_VOCABULARY
 from keyless.routing.filler import strip_command_wrappers, strip_hesitations
 from keyless.routing.commands import (
     GAZE_CLICK_WORDS,
@@ -230,19 +231,9 @@ def parse_voice_scroll_command(transcript: str) -> ScrollCommand | None:
     if cmd in ("auto scroll up", "keep scrolling up"):
         return ScrollCommand(direction="up", continuous="start", wheel_ticks=0)
 
-    if cmd in (
-        "scroll to top", "scroll to the top", "scroll to the top of the page",
-        "scroll all the way up", "all the way up", "go all the way up",
-        "scroll to the very top", "scroll top", "go to top", "go to the top",
-        "go to the top of the page", "top of page", "top of the page",
-    ):
+    if cmd in DEFAULT_VOCABULARY.commands.scroll_top_phrases:
         return ScrollCommand(direction="top", amount="large", wheel_ticks=80)
-    if cmd in (
-        "scroll to bottom", "scroll to the bottom", "scroll to the bottom of the page",
-        "scroll all the way down", "all the way down", "go all the way down",
-        "scroll to the very bottom", "scroll bottom", "go to bottom", "go to the bottom",
-        "go to the bottom of the page", "bottom of page", "bottom of the page",
-    ):
+    if cmd in DEFAULT_VOCABULARY.commands.scroll_bottom_phrases:
         return ScrollCommand(direction="bottom", amount="large", wheel_ticks=-80)
 
     if cmd in ("page down", "next page"):
@@ -332,8 +323,9 @@ def _parse_tab_or_window(norm: str, raw: str) -> Command | None:
     return None
 
 
+_TLD_ALT = "|".join(sorted(DEFAULT_VOCABULARY.commands.valid_tlds))
 _DOMAIN_TARGET_RE = re.compile(
-    r"^(?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|io|ai|dev|app|co|gg|tv|me|edu|gov|ca|uk|de|fr|jp|xyz|sh|so|cloud|tech|news|info|page|site|online|store|live|fm|to|ly|ch|nl|eu)(?:/[^\s]*)?$",
+    rf"^(?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:{_TLD_ALT})(?:/[^\s]*)?$",
     re.IGNORECASE,
 )
 _OPEN_CMD_RE = re.compile(
@@ -344,8 +336,13 @@ _SEARCH_CMD_RE = re.compile(
     r"^(?:search(?:\s+for)?|google|look\s+up)\s+(.+?)(?:\s+on\s+(google|youtube))?[.!?]*$",
     re.IGNORECASE,
 )
+_UI_VERBS_ALT = "|".join(DEFAULT_VOCABULARY.commands.ui_action_verbs)
+_UI_NOUNS_ALT = "|".join(
+    re.escape(n).replace(r"\ ", r"\s+")
+    for n in sorted(DEFAULT_VOCABULARY.commands.ui_action_nouns, key=len, reverse=True)
+)
 _UI_ACTION_VERB_RE = re.compile(
-    r"^(close|hide|show|toggle|collapse|expand|open)\s+(?:the\s+)?(sidebar|side\s+bar|menu|panel|drawer|settings|notifications|profile|inspector|console|search\s+bar|search\s+box|filters?|details?)(?:\s+(?:on|in)\s+.+)?[.!?]*$",
+    rf"^({_UI_VERBS_ALT})\s+(?:the\s+)?({_UI_NOUNS_ALT})(?:\s+(?:on|in)\s+.+)?[.!?]*$",
     re.IGNORECASE,
 )
 _HIT_KEY_RE = re.compile(
@@ -385,18 +382,7 @@ _NATURAL_KEY_ALIASES: dict[str, KeyAction] = {
     "switch to previous tab": KeyAction("prev_tab", keys=("LEFTCTRL", "LEFTSHIFT", "TAB")),
     "switch to the previous tab": KeyAction("prev_tab", keys=("LEFTCTRL", "LEFTSHIFT", "TAB")),
 }
-_KNOWN_APPS_AND_SITES = frozenset(
-    {
-        "youtube", "youtube music", "gmail", "mail", "google", "github", "reddit",
-        "x", "twitter", "gemini", "chatgpt", "claude", "notion", "figma", "linear",
-        "netflix", "wikipedia", "hacker news", "amazon", "linkedin", "twitch",
-        "google calendar", "google docs", "google drive", "google maps",
-        "chrome", "google chrome", "safari", "firefox", "arc", "brave",
-        "terminal", "iterm", "finder", "slack", "discord", "spotify", "notes",
-        "messages", "calendar", "vscode", "vs code", "visual studio code", "cursor",
-        "xcode", "system settings", "activity monitor", "preview",
-    }
-)
+_KNOWN_APPS_AND_SITES = DEFAULT_VOCABULARY.commands.known_apps_and_sites
 
 
 def parse_command(

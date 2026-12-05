@@ -26,6 +26,9 @@ class DryRunPointerBackend:
         self.hold_taps: list[tuple[str, str, int]] = []
         self.scrolls: list[tuple[int, int]] = []
 
+    def current_position(self) -> tuple[float, float] | None:
+        return self.last_abs
+
     def move_absolute(self, x: float, y: float) -> None:
         self.last_abs = (
             max(0.0, min(float(self.screen_width - 1), x)),
