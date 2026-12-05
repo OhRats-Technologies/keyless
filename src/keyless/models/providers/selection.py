@@ -17,6 +17,8 @@ from keyless.models.providers.base import (
     Role,
     check_provider_for_role,
 )
+from keyless.models.d1_system1 import find_d1_python
+from keyless.models.providers.mlx_vlm import MlxVlmProvider, resolve_local_mlx_model
 from keyless.models.providers.ollama import OllamaProvider
 from keyless.models.providers.openai_compat import OpenAICompatProvider
 from keyless.models.providers.secrets import resolve_api_key
@@ -40,7 +42,12 @@ class AcpSelection:
     reasoning_effort: str = ""
 
 
-ProviderSelection = OllamaSelection | OpenAICompatSelection | AcpSelection
+@dataclass(frozen=True)
+class MlxVlmSelection:
+    model_path: str
+
+
+ProviderSelection = OllamaSelection | OpenAICompatSelection | AcpSelection | MlxVlmSelection
 
 
 @dataclass(frozen=True)
@@ -72,9 +79,17 @@ def text_selection(
         backend = "gemini" if gemini_key_available else "ollama"
     if backend == "gemini":
         return OpenAICompatSelection(preset="gemini", model=config.gemini_model)
+    if backend == "mlx_vlm":
+        local_dir = resolve_local_mlx_model(config.llm_model)
+        if local_dir is not None and find_d1_python() is not None:
+            return MlxVlmSelection(model_path=str(local_dir))
     if backend in ("openai", "openai_compat"):
         preset = config.llm_preset or "openai"
         model = config.llm_model or ""
+        if preset == "lmstudio" and "mlx" in model.lower() and find_d1_python() is not None:
+            local_dir = resolve_local_mlx_model(model)
+            if local_dir is not None:
+                return MlxVlmSelection(model_path=str(local_dir))
         if preset == "ollama_openai" and not model:
             model = config.gaze_vlm_model or config.ollama_model or "gemma4:e4b"
         return OpenAICompatSelection(preset=preset, model=model)
@@ -89,7 +104,19 @@ def text_selection(
 
 def gaze_vlm_selection(config: AppConfig) -> ProviderSelection:
     backend = (config.gaze_vlm_provider or "auto").strip().lower()
+    if backend == "mlx_vlm":
+        local_dir = resolve_local_mlx_model(config.gaze_vlm_model)
+        if local_dir is not None and find_d1_python() is not None:
+            return MlxVlmSelection(model_path=str(local_dir))
     if backend in ("openai", "openai_compat"):
+        if (
+            config.gaze_vlm_preset == "lmstudio"
+            and "mlx" in (config.gaze_vlm_model or "").lower()
+            and find_d1_python() is not None
+        ):
+            local_dir = resolve_local_mlx_model(config.gaze_vlm_model)
+            if local_dir is not None:
+                return MlxVlmSelection(model_path=str(local_dir))
         return OpenAICompatSelection(preset=config.gaze_vlm_preset, model=config.gaze_vlm_model)
     if backend == "acp":
         return AcpSelection(
@@ -102,6 +129,8 @@ def gaze_vlm_selection(config: AppConfig) -> ProviderSelection:
 
 def build_provider(selection: ProviderSelection) -> Provider:
     """Build one provider from a typed selection; the only construction site."""
+    if isinstance(selection, MlxVlmSelection):
+        return MlxVlmProvider(selection.model_path)
     if isinstance(selection, OllamaSelection):
         return OllamaProvider(selection.model)
     if isinstance(selection, OpenAICompatSelection):

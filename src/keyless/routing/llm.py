@@ -31,14 +31,34 @@ class LLMAgent:
     def complete(self, system_prompt: str, user_prompt: str, json_mode: bool = False) -> str:
         return self.provider.complete(system_prompt, user_prompt, json=json_mode)
 
-    def answer_question(self, question: str, *, context: str = "") -> str:
+    def answer_question(
+        self,
+        question: str,
+        *,
+        context: str = "",
+        screenshot_png: bytes | None = None,
+    ) -> str:
         """Generate a concise spoken-friendly response for Keyless voice assistance."""
+        vision_note = (
+            "A current screenshot of the user's screen is attached; answer using what is visible when relevant. "
+            if screenshot_png
+            else ""
+        )
         system = (
-            "You are Keyless, a calm, concise hands-free voice and gaze assistant on Linux. "
-            "Answer in 1 to 3 clear spoken sentences using plain text with no markdown formatting, "
+            "You are Keyless, a calm, concise hands-free desktop voice assistant. "
+            + vision_note
+            + "Answer in 1 to 3 clear spoken sentences using plain text with no markdown formatting, "
             "no bullet lists, and no code fences."
         )
         user = f"Context:\n{context[:2000]}\n\nQuestion: {question}" if context else question
+        caps = getattr(self.provider, "capabilities", None)
+        if screenshot_png and caps is not None and getattr(caps, "image_input", False):
+            try:
+                return _strip_code_fences(
+                    self.provider.complete(system, user, json=False, images=[screenshot_png])
+                )
+            except Exception:
+                pass
         return _strip_code_fences(self.complete(system, user, json_mode=False))
 
     def generate_shell_command(

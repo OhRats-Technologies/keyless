@@ -398,9 +398,31 @@ class SideEffectExecutor:
                 "No AI assistant provider is configured.",
                 payload={"spoken": True},
             )
-        reply = self.llm_agent.answer_question(command.question)
+        screenshot: bytes | None = None
+        provider = getattr(self.llm_agent, "provider", None)
+        caps = getattr(provider, "capabilities", None)
+        if (
+            self.targeting is not None
+            and caps is not None
+            and getattr(caps, "image_input", False)
+            and hasattr(self.targeting, "capture_screenshot_png")
+        ):
+            screenshot = self.targeting.capture_screenshot_png()
+        if screenshot is not None:
+            reply = self.llm_agent.answer_question(
+                command.question, screenshot_png=screenshot
+            )
+        else:
+            reply = self.llm_agent.answer_question(command.question)
         return DispatchResult(
-            "assistant", raw, reply, payload={"reply": reply, "spoken": True}
+            "assistant",
+            raw,
+            reply,
+            payload={
+                "reply": reply,
+                "spoken": True,
+                "via": "llm_vision" if screenshot is not None else "llm",
+            },
         )
 
     def _browser_instruction(
