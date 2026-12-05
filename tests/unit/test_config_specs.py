@@ -246,7 +246,7 @@ def test_config_load_dump_round_trip(config: AppConfig) -> None:
         assert AppConfig.load(path) == config
 
 
-@given(st.text(alphabet=st.characters(blacklist_characters="\r"), max_size=400))
+@given(st.text(alphabet=st.characters(blacklist_characters="\r", blacklist_categories=("Cs",)), max_size=400))
 def test_migration_is_idempotent(content: str) -> None:
     with tempfile.TemporaryDirectory() as directory:
         paths = default_paths(env={HOME_ENV: directory}, platform_name="linux")
