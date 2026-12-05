@@ -97,6 +97,9 @@ class UnsupportedAccessibilityBridge:
     def invoke(self, node_id: str, action: str = "click") -> bool:
         raise _fail(self.os_name, "Accessibility")
 
+    def close(self) -> None:
+        return None
+
 
 class UnsupportedPermissionService:
     def __init__(self, os_name: str) -> None:

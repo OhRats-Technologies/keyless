@@ -6,6 +6,7 @@ import asyncio
 import json
 import logging
 import os
+import shutil
 import socket
 import time
 from dataclasses import dataclass
@@ -356,6 +357,17 @@ class PageObservation:
     text_excerpt: str
 
 
+def _prefer_system_chrome() -> bool:
+    """Use installed Google Chrome unless KEYLESS_BROWSER=firefox or Chrome is absent."""
+    pref = os.environ.get("KEYLESS_BROWSER", "").lower()
+    if pref == "firefox":
+        return False
+    has_chrome = Path("/Applications/Google Chrome.app").exists() or any(
+        shutil.which(n) for n in ("google-chrome", "google-chrome-stable")
+    )
+    return has_chrome
+
+
 class PlaywrightFirefoxSession:
     """Persistent, visible Playwright Firefox instance backed by cloned local Firefox stores."""
 
@@ -406,40 +418,46 @@ class PlaywrightFirefoxSession:
         else:
             self.profile_dir.mkdir(parents=True, exist_ok=True)
 
-        env = dict(os.environ)
-        env.setdefault("MOZ_ENABLE_WAYLAND", "1")
-
-        ext_dir = _resolve_firefox_extension_dir(self.extension_dir) if self.install_extension else None
-        rdp_port: int = _pick_free_localhost_port()
-        self._rdp_port = rdp_port
-        launch_args = ["--start-debugger-server", str(rdp_port)]
-        user_prefs: dict[str, Any] = {
-            # Restore open tabs and session cookies across browser restarts
-            "browser.startup.page": 3,
-            "browser.sessionstore.resume_from_crash": True,
-            # Keep audio/video natural for YouTube and media playback
-            "media.autoplay.default": 0,
-            "media.hardware-video-decoding.enabled": True,
-            "gfx.webrender.all": True,
-            # Avoid first-run nags and default-browser prompts
-            "browser.shell.checkDefaultBrowser": False,
-            "browser.aboutwelcome.enabled": False,
-            # Enable local RDP debugger for extension auto-install and native Split View commands
-            "devtools.debugger.remote-enabled": True,
-            "devtools.debugger.prompt-connection": False,
-            "devtools.chrome.enabled": True,
-            "xpinstall.signatures.required": False,
-        }
-
+        use_chrome = _prefer_system_chrome()
         self._pw = await async_playwright().start()
-        self._context = await self._pw.firefox.launch_persistent_context(
-            user_data_dir=str(self.profile_dir.resolve()),
-            headless=self.headless,
-            no_viewport=True,  # Normal resizable window; never locked to 1280x720
-            env=env,
-            args=launch_args,
-            firefox_user_prefs=user_prefs,
-        )
+        if use_chrome:
+            chrome_profile = self.profile_dir.parent / "playwright-chrome-profile"
+            chrome_profile.mkdir(parents=True, exist_ok=True)
+            self._rdp_port = None
+            ext_dir = None
+            self._context = await self._pw.chromium.launch_persistent_context(
+                user_data_dir=str(chrome_profile.resolve()),
+                channel="chrome",
+                headless=self.headless,
+                no_viewport=True,
+            )
+        else:
+            env = dict(os.environ)
+            env.setdefault("MOZ_ENABLE_WAYLAND", "1")
+            ext_dir = _resolve_firefox_extension_dir(self.extension_dir) if self.install_extension else None
+            rdp_port: int = _pick_free_localhost_port()
+            self._rdp_port = rdp_port
+            user_prefs: dict[str, Any] = {
+                "browser.startup.page": 3,
+                "browser.sessionstore.resume_from_crash": True,
+                "media.autoplay.default": 0,
+                "media.hardware-video-decoding.enabled": True,
+                "gfx.webrender.all": True,
+                "browser.shell.checkDefaultBrowser": False,
+                "browser.aboutwelcome.enabled": False,
+                "devtools.debugger.remote-enabled": True,
+                "devtools.debugger.prompt-connection": False,
+                "devtools.chrome.enabled": True,
+                "xpinstall.signatures.required": False,
+            }
+            self._context = await self._pw.firefox.launch_persistent_context(
+                user_data_dir=str(self.profile_dir.resolve()),
+                headless=self.headless,
+                no_viewport=True,  # Normal resizable window; never locked to 1280x720
+                env=env,
+                args=["--start-debugger-server", str(rdp_port)],
+                firefox_user_prefs=user_prefs,
+            )
         await self._context.add_init_script(
             """
             (() => {
@@ -451,9 +469,9 @@ class PlaywrightFirefoxSession:
         )
         self._context.on("page", self._on_new_page)
         self._context.on("close", self._on_context_close)
-        if ext_dir is not None and rdp_port is not None:
+        if ext_dir is not None and self._rdp_port is not None:
             self._installed_addon_id = await asyncio.to_thread(
-                _install_firefox_temp_addon, rdp_port, ext_dir
+                _install_firefox_temp_addon, self._rdp_port, ext_dir
             )
             if self._installed_addon_id:
                 logger.info(
