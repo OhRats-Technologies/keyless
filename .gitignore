@@ -20,3 +20,4 @@ wheels/
 
 # Lean build output
 proofs/lean/.lake/
+.venv-mlx/

@@ -51,7 +51,7 @@ def find_d1_python() -> Path | None:
 
     candidates = [
         Path.home() / "Library" / "Application Support" / "Keyless" / "runtimes" / "mlx" / "bin" / "python",
-        Path(__file__).resolve().parents[5] / ".venv-mlx" / "bin" / "python",
+        Path(__file__).resolve().parents[3] / ".venv-mlx" / "bin" / "python",
         Path(__file__).resolve().parents[4] / ".venv-mlx" / "bin" / "python",
     ]
     for cand in candidates:
