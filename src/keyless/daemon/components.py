@@ -20,7 +20,7 @@ from keyless.config import AppConfig, current_paths
 from keyless.config.paths import AppPaths
 from keyless.gaze import SharedMemoryGazeSource
 from keyless.input.pointer import DryRunPointerBackend
-from keyless.browser.bridge import FirefoxDOMBridge
+from keyless.browser.bridge import BrowserBridge
 from keyless.platform.base import DisplayLayout, PointerBackend
 from keyless.platform.router import create_pointer_backend, current_host, get_display_layout
 
@@ -190,10 +190,10 @@ def make_pointer_mode(overlay: object):  # type: ignore[no-untyped-def]
     return MacOSPointerVisibility(overlay)
 
 
-def make_firefox_bridge(config: AppConfig) -> FirefoxDOMBridge | None:
+def make_firefox_bridge(config: AppConfig) -> BrowserBridge | None:
     if not config.firefox_bridge_enabled:
         return None
-    return FirefoxDOMBridge(port=config.firefox_bridge_port)
+    return BrowserBridge(port=config.firefox_bridge_port)
 
 
 class Recording:
@@ -202,7 +202,7 @@ class Recording:
     def __init__(
         self,
         config: AppConfig,
-        bridge: FirefoxDOMBridge | None,
+        bridge: BrowserBridge | None,
         gaze_provider: Callable[[], tuple[float, float] | None],
         console: Console,
     ) -> None:
@@ -247,7 +247,7 @@ class Recording:
 
 def make_recording(
     config: AppConfig,
-    bridge: FirefoxDOMBridge | None,
+    bridge: BrowserBridge | None,
     gaze_provider: Callable[[], tuple[float, float] | None],
     console: Console,
 ) -> Recording | None:

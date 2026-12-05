@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from keyless.input.pointer import DryRunPointerBackend, PointerBackend
-from keyless.browser.bridge import FirefoxDOMBridge
+from keyless.browser.bridge import BrowserBridge
 from keyless.routing.browser_policy import BrowserVoicePolicy
 from keyless.routing.command_splitter import execute_compound_voice_commands
 from keyless.routing.commands import (
@@ -44,7 +44,7 @@ class VoiceCommandRouter:
         ]
         | None = None,
         on_before_click: Callable[[int, int], None] | None = None,
-        firefox_bridge: FirefoxDOMBridge | None = None,
+        firefox_bridge: BrowserBridge | None = None,
         browser_runtime: BrowserRuntime | None = None,
         executor: CommandExecutor | None = None,
     ) -> None:

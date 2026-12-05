@@ -11,7 +11,6 @@ import uuid
 from collections.abc import Callable
 from typing import Any, cast
 
-import ollama
 from websockets.asyncio.server import ServerConnection, serve
 
 from keyless.browser.bridge_protocol import (
@@ -37,35 +36,31 @@ from keyless.browser.bridge_protocol import (
     decode_event,
     encode_command,
 )
-from keyless.browser.dom_matching import (
-    match_dom_candidate,
+from keyless.browser.tab_matching import (
     resolve_tab,
     resolve_tab_url,
-    select_with_llm,
 )
 
 __all__ = [
     "DOMCandidate",
-    "FirefoxDOMBridge",
+    "BrowserBridge",
 ]
 
 logger = logging.getLogger(__name__)
 
 
-class FirefoxDOMBridge:
+class BrowserBridge:
     """Thread-safe WebSocket server communicating with the browser extension."""
 
     def __init__(
         self,
         host: str = "127.0.0.1",
         port: int = 8765,
-        ollama_client: Any | None = None,
         on_passive_click: Callable[[int, int], None] | None = None,
     ) -> None:
         self.host = host
         self.port = int(port)
         self.bound_port = self.port
-        self._ollama = ollama_client if ollama_client is not None else ollama
         self.on_passive_click = on_passive_click
         self._loop = asyncio.new_event_loop()
         self._clients: list[ServerConnection] = []
@@ -104,7 +99,7 @@ class FirefoxDOMBridge:
         try:
             self._loop.run_until_complete(self._serve())
         except Exception as exc:
-            logger.warning("FirefoxDOMBridge server stopped: %s", exc)
+            logger.warning("BrowserBridge server stopped: %s", exc)
             self._started.set()
         finally:
             self._loop.close()
@@ -345,28 +340,3 @@ class FirefoxDOMBridge:
         """Open a new tab (blank, URL, or search query) and focus its window."""
         resp = self._request_sync(NewTab(resolve_tab_url(query_or_url)), 0.4)
         return bool(resp is not None and resp.ok)
-
-    def match_voice_target_in_dom(
-        self,
-        target_query: str,
-        candidates: list[DOMCandidate],
-        use_llm_fallback: bool = True,
-        llm_model: str = "gemma4:e4b",
-    ) -> DOMCandidate | None:
-        """Match natural phrases like 'gemini ask question box' against DOM elements."""
-        if not use_llm_fallback:
-            return match_dom_candidate(target_query, candidates)
-
-        def fallback(query: str, cands: list[DOMCandidate]) -> DOMCandidate | None:
-            return select_with_llm(self._ollama, query, cands, llm_model)
-
-        return match_dom_candidate(target_query, candidates, fallback)
-
-    def _llm_select_dom_candidate(
-        self,
-        target_query: str,
-        candidates: list[DOMCandidate],
-        llm_model: str = "gemma4:e4b",
-    ) -> DOMCandidate | None:
-        """Text-only LLM fallback used by the tiered gaze clicker."""
-        return select_with_llm(self._ollama, target_query, candidates, llm_model)

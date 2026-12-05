@@ -12,7 +12,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Protocol
 
 from keyless.input.pointer import DryRunPointerBackend, PointerBackend
-from keyless.browser.bridge import FirefoxDOMBridge
+from keyless.browser.bridge import BrowserBridge
 from keyless.routing.commands import (
     KEY_BINDINGS,
     AmbiguousSwitch,
@@ -106,7 +106,7 @@ class SideEffectExecutor:
         ]
         | None = None,
         on_before_click: Callable[[int, int], None] | None = None,
-        firefox_bridge: FirefoxDOMBridge | None = None,
+        firefox_bridge: BrowserBridge | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.pointer = pointer

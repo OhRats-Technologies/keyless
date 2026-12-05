@@ -22,7 +22,7 @@ from keyless.voice.earcons import Earcon, Earcons
 from keyless.voice.pop_detector import PopTriggerStateMachine
 from keyless.voice.audio_io import UnifiedAudioService
 from keyless.config import AppConfig, current_paths
-from keyless.browser.bridge import FirefoxDOMBridge
+from keyless.browser.bridge import BrowserBridge
 from keyless.ipc.transcript import level_path_for, write_level, write_transcript
 from keyless.models.providers.selection import resolve_gaze_vlm_role, resolve_text_role
 from keyless.platform.base import DisplayLayout
@@ -145,7 +145,7 @@ class VoiceChain:
         hub: GazeHub,
         pointer: object,
         layout: DisplayLayout,
-        bridge: FirefoxDOMBridge | None,
+        bridge: BrowserBridge | None,
         recording: object | None,
         enable_vision: bool,
         dictate_unprefixed: bool,
@@ -466,7 +466,7 @@ def build_voice_runtime(
     hub: GazeHub,
     pointer: object,
     layout: DisplayLayout,
-    bridge: FirefoxDOMBridge | None,
+    bridge: BrowserBridge | None,
     recording: object | None,
     enable_vision: bool,
     dictate_unprefixed: bool,

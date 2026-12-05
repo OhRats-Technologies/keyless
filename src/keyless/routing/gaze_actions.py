@@ -19,7 +19,7 @@ from keyless.routing.parsing import parse_voice_click_command
 from keyless.targeting import RankedTarget, TargetRequest, Tier, dom_ref
 
 if TYPE_CHECKING:
-    from keyless.browser.bridge import FirefoxDOMBridge
+    from keyless.browser.bridge import BrowserBridge
     from keyless.targeting import TargetingService
 
 _EDITABLE_ROLES = frozenset({"textbox", "searchbox", "combobox", "input", "textarea"})
@@ -35,7 +35,7 @@ class GazeActionExecutor:
         *,
         gaze: GazeTracker,
         targeting: TargetingService | None,
-        firefox_bridge: FirefoxDOMBridge | None,
+        firefox_bridge: BrowserBridge | None,
         desktop_atspi: object | None,
         on_before_click: Callable[[int, int], None] | None,
     ) -> None:
