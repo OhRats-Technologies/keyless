@@ -311,3 +311,10 @@ svg [hidden], svg[hidden] { display: none; }
   .home-grid .chassis, .home-grid .oled { flex: 1 1 100%; }
 }
 html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; -webkit-text-size-adjust: 100%; }
+
+/* Errors float over the page instead of pushing the layout around. */
+.error-callout { position: fixed; right: 20px; bottom: 20px; z-index: 50; width: min(440px, calc(100vw - 40px)); max-height: 60vh; overflow: auto; margin: 0; padding: 14px 16px; border: 1px solid var(--or-negative); border-bottom-width: 2px; box-shadow: 0 18px 40px -12px rgba(0,0,0,.55); }
+.error-callout[hidden] { display: none; }
+.error-callout-head { flex-direction: column; align-items: stretch; gap: 8px; }
+.error-callout-head .row-gap { flex-wrap: wrap; }
+#error-body{white-space:pre-line}

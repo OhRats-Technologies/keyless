@@ -1,8 +1,11 @@
-"""Floating drag tile shown beside System Settings, like Hex's permission guide.
+"""Floating permission guide beside System Settings (port of Hex's permission_guide.m).
 
-Runs as its own accessory-app process (``python -m keyless.platform.macos.drag_guide``)
-so AppKit owns a main thread. The tile is a draggable file URL: drop it onto the
-Privacy list to add the app without hunting for it in a file picker.
+A helper accessory process (``python -m keyless.platform.macos.drag_guide``) shows a
+card pinned to the bottom-right of the System Settings window: one instruction line
+and a list-row tile (app icon + name) that is dragged straight into the Privacy list.
+The tile always represents the Keyless *app bundle*, never the Python interpreter.
+It hides while another app is in front, reopens the pane if Settings is closed, and
+quits once the tile is dropped or Settings goes away for good.
 """
 
 from __future__ import annotations
@@ -13,27 +16,44 @@ import sys
 from pathlib import Path
 
 _PIDFILE = Path(os.environ.get("TMPDIR", "/tmp")) / "keyless-drag-guide.pid"
+_BUNDLE_NAME = "Keyless.app"
+_LIST_NAMES = {
+    "input_monitoring": "Input Monitoring",
+    "accessibility": "Accessibility",
+    "screen_capture": "Screen & System Audio Recording",
+}
+_PANE_URLS = {
+    "input_monitoring": "Privacy_ListenEvent",
+    "accessibility": "Privacy_Accessibility",
+    "screen_capture": "Privacy_ScreenCapture",
+}
 
 
-def drag_target() -> Path:
-    """The thing macOS attributes permissions to: enclosing .app, else the real interpreter."""
+def drag_target() -> Path | None:
+    """The Keyless.app bundle to offer: the running bundle, else the installed one."""
     exe = Path(sys.executable).resolve()
     for parent in exe.parents:
-        if parent.suffix == ".app":
+        if parent.suffix == ".app" and parent.name == _BUNDLE_NAME:
             return parent
-    return exe
+    for base in (Path.home() / "Applications", Path("/Applications")):
+        candidate = base / _BUNDLE_NAME
+        if candidate.is_dir():
+            return candidate
+    return None
 
 
-def show_drag_guide(pane: str = "input_monitoring", step_name: str = "Input Monitoring") -> bool:
-    """Launch the helper unless one is already up. Returns True when a helper is running."""
+def show_drag_guide(step: str = "input_monitoring") -> bool:
+    """Launch the helper unless one is already up. False when no Keyless.app exists."""
+    target = drag_target()
+    if target is None:
+        return False
     try:
-        pid = int(_PIDFILE.read_text())
-        os.kill(pid, 0)
+        os.kill(int(_PIDFILE.read_text()), 0)
         return True
     except (OSError, ValueError):
         pass
     proc = subprocess.Popen(
-        [sys.executable, "-m", "keyless.platform.macos.drag_guide", str(drag_target()), step_name],
+        [sys.executable, "-m", "keyless.platform.macos.drag_guide", str(target), step],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         start_new_session=True,
     )
@@ -41,91 +61,161 @@ def show_drag_guide(pane: str = "input_monitoring", step_name: str = "Input Moni
     return True
 
 
-def _run(target: str, step_name: str) -> None:
+def _run(target: str, step: str) -> None:
+    import math
+
     import objc
     from AppKit import (
-        NSApplication, NSApplicationActivationPolicyAccessory, NSBackingStoreBuffered, NSColor,
-        NSDragOperationCopy, NSFont, NSImageView, NSMakeRect, NSPanel, NSPasteboardItem,
-        NSScreen, NSTextField, NSView, NSWindowStyleMaskBorderless, NSWorkspace,
-        NSDraggingItem, NSFloatingWindowLevel, NSTimer,
+        NSApplication, NSApplicationActivationPolicyAccessory, NSBackingStoreBuffered, NSBezierPath,
+        NSColor, NSCursor, NSDragOperationCopy, NSDraggingItem, NSFileManager, NSFloatingWindowLevel,
+        NSFont, NSFontAttributeName, NSForegroundColorAttributeName, NSMakeRect, NSMakeSize, NSPanel,
+        NSScreen, NSTextField, NSTimer, NSView, NSWindowCollectionBehaviorCanJoinAllSpaces,
+        NSWindowCollectionBehaviorFullScreenAuxiliary, NSWindowStyleMaskBorderless,
+        NSWindowStyleMaskNonactivatingPanel, NSWorkspace,
     )
     from Foundation import NSURL
-    from Quartz import CGWindowListCopyWindowInfo, kCGNullWindowID, kCGWindowListOptionOnScreenOnly
+    from Quartz import (
+        CGWindowListCopyWindowInfo, kCGNullWindowID, kCGWindowListExcludeDesktopElements,
+        kCGWindowListOptionOnScreenOnly,
+    )
+
+    url = NSURL.fileURLWithPath_(target)
+    name = NSFileManager.defaultManager().displayNameAtPath_(target)
+    if name.endswith(".app"):
+        name = name[:-4]
+    list_name = _LIST_NAMES.get(step, "Privacy")
+    icon = NSWorkspace.sharedWorkspace().iconForFile_(target)
+    icon.setSize_(NSMakeSize(32, 32))
+    panel_w, panel_h = 480, 116
+    state = {"seen": False, "dropped": False}
 
     class Tile(NSView):
-        def initWithFrame_(self, frame):
-            self = objc.super(Tile, self).initWithFrame_(frame)
-            icon = NSWorkspace.sharedWorkspace().iconForFile_(target)
-            iv = NSImageView.alloc().initWithFrame_(NSMakeRect(14, 40, 56, 56))
-            iv.setImage_(icon)
-            self.addSubview_(iv)
-            label = NSTextField.labelWithString_(Path(target).stem[:14])
-            label.setFrame_(NSMakeRect(0, 18, 84, 18))
-            label.setAlignment_(1)
-            label.setTextColor_(NSColor.whiteColor())
-            label.setFont_(NSFont.systemFontOfSize_(11))
-            self.addSubview_(label)
-            hint = NSTextField.labelWithString_("drag me into the list")
-            hint.setFrame_(NSMakeRect(0, 2, 84, 14))
-            hint.setAlignment_(1)
-            hint.setTextColor_(NSColor.colorWithWhite_alpha_(0.7, 1.0))
-            hint.setFont_(NSFont.systemFontOfSize_(9))
-            self.addSubview_(hint)
-            return self
+        def acceptsFirstMouse_(self, _event):
+            return True
+
+        def resetCursorRects(self):
+            self.addCursorRect_cursor_(self.bounds(), NSCursor.openHandCursor())
+
+        def drawRect_(self, _rect):
+            dark = "Dark" in str(self.effectiveAppearance().name())
+            bg = NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(self.bounds(), 8, 8)
+            NSColor.colorWithWhite_alpha_(0.18 if dark else 0.89, 1).setFill()
+            bg.fill()
+            NSColor.colorWithWhite_alpha_(1 if dark else 0, 0.10).setStroke()
+            bg.stroke()
+            icon.drawInRect_(NSMakeRect(10, 6, 32, 32))
+            attrs = {
+                NSFontAttributeName: NSFont.systemFontOfSize_weight_(13, 0.3),
+                NSForegroundColorAttributeName: NSColor.colorWithWhite_alpha_(0.94 if dark else 0.12, 1),
+            }
+            name_str = objc.lookUpClass("NSString").stringWithString_(name)
+            name_str.drawAtPoint_withAttributes_((52, 14), attrs)
 
         def mouseDown_(self, event):
-            pb = NSPasteboardItem.alloc().init()
-            pb.setString_forType_(NSURL.fileURLWithPath_(target).absoluteString(), "public.file-url")
-            item = NSDraggingItem.alloc().initWithPasteboardWriter_(pb)
-            item.setDraggingFrame_contents_(NSMakeRect(14, 40, 56, 56), NSWorkspace.sharedWorkspace().iconForFile_(target))
-            self.beginDraggingSessionWithItems_event_source_([item], event, self)
+            self._down = event
 
-        def draggingSession_sourceOperationMaskForDraggingContext_(self, session, ctx):
+        def mouseDragged_(self, event):
+            down = getattr(self, "_down", None)
+            if down is None:
+                return
+            dx = event.locationInWindow().x - down.locationInWindow().x
+            dy = event.locationInWindow().y - down.locationInWindow().y
+            if math.hypot(dx, dy) < 3:
+                return
+            item = NSDraggingItem.alloc().initWithPasteboardWriter_(url)
+            item.setDraggingFrame_contents_(self.bounds(), icon)
+            session = self.beginDraggingSessionWithItems_event_source_([item], down, self)
+            session.setAnimatesToStartingPositionsOnCancelOrFail_(True)
+            self._down = None
+
+        def draggingSession_sourceOperationMaskForDraggingContext_(self, _session, _ctx):
             return NSDragOperationCopy
 
-        def draggingSession_endedAtPoint_operation_(self, session, point, op):
-            if op:  # dropped successfully
-                NSApplication.sharedApplication().terminate_(None)
+        def draggingSession_endedAtPoint_operation_(self, _session, _point, op):
+            if op:
+                state["dropped"] = True
 
     app = NSApplication.sharedApplication()
     app.setActivationPolicy_(NSApplicationActivationPolicyAccessory)
-    screen = NSScreen.mainScreen().frame()
+
     panel = NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
-        NSMakeRect(screen.size.width / 2 - 42, 120, 84, 104), NSWindowStyleMaskBorderless, NSBackingStoreBuffered, False)
+        NSMakeRect(0, 0, panel_w, panel_h),
+        NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel,
+        NSBackingStoreBuffered, False,
+    )
+    panel.setFloatingPanel_(True)
     panel.setLevel_(NSFloatingWindowLevel)
-    panel.setBackgroundColor_(NSColor.colorWithWhite_alpha_(0.12, 0.95))
+    panel.setCollectionBehavior_(
+        NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary
+    )
     panel.setOpaque_(False)
-    panel.setMovableByWindowBackground_(False)
+    panel.setBackgroundColor_(NSColor.clearColor())
+    panel.setHasShadow_(True)
     panel.setHidesOnDeactivate_(False)
-    panel.setContentView_(Tile.alloc().initWithFrame_(NSMakeRect(0, 0, 84, 104)))
-    panel.orderFrontRegardless()
+    panel.setReleasedWhenClosed_(False)
 
-    def follow(_timer):
-        """Sit beside System Settings; close once it goes away."""
-        for w in CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID) or []:
-            if w.get("kCGWindowOwnerName") == "System Settings" and w.get("kCGWindowLayer") == 0:
-                b = w["kCGWindowBounds"]
-                x = b["X"] + b["Width"] + 12
-                if x + 84 > screen.size.width:
-                    x = b["X"] - 96
-                y = screen.size.height - (b["Y"] + b["Height"]) + 40
-                panel.setFrameOrigin_((x, max(y, 40)))
-                return
-        if getattr(follow, "seen", False):
+    content = NSView.alloc().initWithFrame_(NSMakeRect(0, 0, panel_w, panel_h))
+    content.setWantsLayer_(True)
+    layer = content.layer()
+    layer.setBackgroundColor_(NSColor.controlBackgroundColor().CGColor())
+    layer.setCornerRadius_(20)
+    layer.setBorderWidth_(1)
+    layer.setBorderColor_(NSColor.colorWithWhite_alpha_(0, 0.10).CGColor())
+
+    label = NSTextField.labelWithString_(f"↑  Drag {name} into the {list_name} list above")
+    label.setFrame_(NSMakeRect(18, 73, panel_w - 36, 24))
+    label.setFont_(NSFont.systemFontOfSize_weight_(13, 0.23))
+    label.setTextColor_(NSColor.labelColor())
+    content.addSubview_(label)
+    content.addSubview_(Tile.alloc().initWithFrame_(NSMakeRect(18, 17, panel_w - 36, 44)))
+    panel.setContentView_(content)
+
+    def settings_frame():
+        best = None
+        windows = CGWindowListCopyWindowInfo(
+            kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID
+        ) or []
+        for w in windows:
+            if w.get("kCGWindowOwnerName") not in ("System Settings", "System Preferences"):
+                continue
+            if w.get("kCGWindowLayer") != 0:
+                continue
+            b = w["kCGWindowBounds"]
+            if b["Width"] < 300 or b["Height"] < 200:
+                continue
+            if best is None or b["Width"] * b["Height"] > best["Width"] * best["Height"]:
+                best = b
+        return best
+
+    def settings_frontmost():
+        front = NSWorkspace.sharedWorkspace().frontmostApplication()
+        return front is not None and front.bundleIdentifier() == "com.apple.systempreferences"
+
+    def tick(_timer):
+        if state["dropped"]:
             app.terminate_(None)
+            return
+        b = settings_frame()
+        if b is None:
+            panel.orderOut_(None)
+            if state["seen"]:
+                app.terminate_(None)
+            return
+        state["seen"] = True
+        if not settings_frontmost():
+            panel.orderOut_(None)
+            return
+        primary_h = NSScreen.screens()[0].frame().size.height
+        left, bottom = b["X"], primary_h - b["Y"] - b["Height"]
+        x = left + b["Width"] - panel_w - 16
+        y = bottom + 16
+        panel.setFrameOrigin_((x, y))
+        panel.orderFrontRegardless()
 
-    follow.seen = False
-    def tick(t):
-        found = any(w.get("kCGWindowOwnerName") == "System Settings"
-                    for w in CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID) or [])
-        if found:
-            follow.seen = True
-        follow(t)
-
-    NSTimer.scheduledTimerWithTimeInterval_repeats_block_(0.4, True, tick)
+    NSTimer.scheduledTimerWithTimeInterval_repeats_block_(0.12, True, tick)
     NSTimer.scheduledTimerWithTimeInterval_repeats_block_(180.0, False, lambda _t: app.terminate_(None))
     app.run()
 
 
 if __name__ == "__main__":
-    _run(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else "Input Monitoring")
+    _run(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else "input_monitoring")

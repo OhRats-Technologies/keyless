@@ -92,7 +92,9 @@ function showError(title, message, { command = '', showGrant = false } = {}) {
   state.lastError = { title, message, command };
   document.getElementById('error-title').textContent = title;
   document.getElementById('error-body').textContent = message;
-  document.getElementById('error-grant-btn').hidden = !showGrant;
+  const grantBtn = document.getElementById('error-grant-btn');
+  grantBtn.hidden = !showGrant;
+  grantBtn.textContent = state.host === 'macos' ? 'Open System Settings' : 'Grant input access';
   const cmdWrap = document.getElementById('error-cmd-wrap');
   if (command) {
     document.getElementById('error-cmd-text').textContent = command;
@@ -1924,9 +1926,24 @@ async function toggleRecording() {
   } catch (err) {
     const p = err.payload || {};
     showError(p.needs_input_permission ? 'Global click capture is locked' : 'Recording failed', err.message, {
-      command: p.manual_command || '', showGrant: Boolean(p.needs_input_permission),
+      command: state.host === 'macos' ? '' : (p.manual_command || ''), showGrant: Boolean(p.needs_input_permission),
     });
   }
+}
+
+const PERMISSION_LABELS = {
+  camera: 'Camera', microphone: 'Microphone', input_monitoring: 'Input Monitoring',
+  accessibility: 'Accessibility', screen_capture: 'Screen Recording',
+};
+
+async function runStartupSelfTest() {
+  try {
+    const res = await api('/v1/permissions/setup');
+    const missing = (res.steps || []).filter((s) => s.state !== 'granted');
+    if (!missing.length) return;
+    const lines = missing.map((s) => `• ${PERMISSION_LABELS[s.id] || s.id}: ${s.state === 'denied' ? 'denied' : 'not asked yet'}`);
+    showError('Finish setup', `Keyless still needs:\n${lines.join('\n')}\nOpen Settings → Setup to grant them.`);
+  } catch (_err) { /* self-test is advisory */ }
 }
 
 async function requestInputPermission() {
@@ -2038,6 +2055,7 @@ function initEvents() {
     const next = viewFromHash();
     if (next.view !== state.view) setView(next.view, { settingsTab: next.settingsTab });
   });
+  runStartupSelfTest();
   connectStreams();
   initVoiceHud();
   if (await Onboarding.shouldAutoOpen()) onboarding.open('hello');
