@@ -11,7 +11,6 @@ import ctypes.util
 import threading
 
 from keyless.platform.base import NotSupportedError
-from keyless.input.synthetic_clicks import mark_synthetic_click
 
 _coregraphics = None
 _funcs: dict[str, object] = {}
@@ -135,7 +134,6 @@ class macOSPointerBackend:
             self.move_absolute(cx + ix, cy + iy)
 
     def click(self, button: int = 1) -> None:
-        mark_synthetic_click()
         btn = _kCGMouseButtonLeft if button == 1 else (_kCGMouseButtonRight if button == 2 else _kCGMouseButtonCenter)
         down = _kCGEventLeftMouseDown if btn == _kCGMouseButtonLeft else _kCGEventRightMouseDown
         up = _kCGEventLeftMouseUp if btn == _kCGMouseButtonLeft else _kCGEventRightMouseUp

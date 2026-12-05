@@ -166,7 +166,7 @@ def test_visibility_handoff_waits_until_the_daemon_applies_it() -> None:
         if tool == "set_agent_cursor_enabled"
     ]
     assert toggles[-1] is False
-    assert overlay._visible is False
+    assert overlay.visible is False
 
     overlay.set_visible(True)
     toggles = [
@@ -175,7 +175,7 @@ def test_visibility_handoff_waits_until_the_daemon_applies_it() -> None:
         if tool == "set_agent_cursor_enabled"
     ]
     assert toggles[-1] is True
-    assert overlay._visible is True
+    assert overlay.visible is True
     overlay.close()
 
 
@@ -205,9 +205,9 @@ def test_create_gaze_sink_keeps_system_pointer_when_overlay_is_off(monkeypatch) 
 def test_create_gaze_sink_disables_gaze_when_overlay_cannot_start(monkeypatch) -> None:
     action = _FakeAction()
     config = SimpleNamespace(gaze_cursor_control=True, gaze_cursor_overlay=True)
-    monkeypatch.setattr(agent_cursor.sys, "platform", "darwin")
+    monkeypatch.setattr(agent_cursor.sink.sys, "platform", "darwin")
     monkeypatch.setattr(
-        agent_cursor.AgentCursorOverlay,
+        agent_cursor.sink.AgentCursorOverlay,
         "available",
         staticmethod(lambda: (False, "missing")),
     )
@@ -227,8 +227,8 @@ def test_daemon_stays_internal_when_the_publisher_owns_the_eye_cursor(monkeypatc
     from keyless.platform.macos.gaze_cursor import claim_eye_cursor
 
     _isolate_cursor_lock(monkeypatch, tmp_path)
-    monkeypatch.setattr(agent_cursor.sys, "platform", "darwin")
-    monkeypatch.setattr(agent_cursor, "AgentCursorOverlay", _FakeOverlay)
+    monkeypatch.setattr(agent_cursor.sink.sys, "platform", "darwin")
+    monkeypatch.setattr(agent_cursor.sink, "AgentCursorOverlay", _FakeOverlay)
     owner = claim_eye_cursor(tmp_path)
     action = _FakeAction()
     config = SimpleNamespace(gaze_cursor_control=True, gaze_cursor_overlay=True)
@@ -241,8 +241,8 @@ def test_create_gaze_sink_routes_motion_to_overlay_and_actions_to_pointer(monkey
     _isolate_cursor_lock(monkeypatch, tmp_path)
     action = _FakeAction()
     config = SimpleNamespace(gaze_cursor_control=True, gaze_cursor_overlay=True)
-    monkeypatch.setattr(agent_cursor.sys, "platform", "darwin")
-    monkeypatch.setattr(agent_cursor, "AgentCursorOverlay", _FakeOverlay)
+    monkeypatch.setattr(agent_cursor.sink.sys, "platform", "darwin")
+    monkeypatch.setattr(agent_cursor.sink, "AgentCursorOverlay", _FakeOverlay)
 
     pointer, overlay, move = agent_cursor.create_gaze_sink(config, action, dry_run=False)
     assert move is True
@@ -270,3 +270,50 @@ def test_an_existing_sink_is_not_wrapped_twice(monkeypatch) -> None:
     assert pointer is sink
     assert overlay is None
     assert move is True
+
+
+def test_overlay_lifecycle_is_an_explicit_state_machine() -> None:
+    driver = _FakeDriver()
+    overlay = agent_cursor.AgentCursorOverlay(driver=driver)  # type: ignore[arg-type]
+    _wait_ready(overlay)
+    assert overlay.state is agent_cursor.OverlayState.READY
+    assert overlay.ready is True
+    overlay.close()
+    assert overlay.state is agent_cursor.OverlayState.CLOSED
+    assert overlay.ready is False
+
+
+def test_overlay_start_failure_lands_in_closed_not_ready() -> None:
+    class _BrokenDriver(_FakeDriver):
+        def start(self) -> _BrokenDriver:
+            raise RuntimeError("no driver")
+
+    overlay = agent_cursor.AgentCursorOverlay(driver=_BrokenDriver())  # type: ignore[arg-type]
+    deadline = time.monotonic() + 2.0
+    while overlay.state is agent_cursor.OverlayState.STARTING and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert overlay.state is agent_cursor.OverlayState.CLOSED
+    assert overlay.ready is False
+    assert overlay.error
+
+
+class _StrictAction:
+    """An action pointer that fails loudly if motion ever reaches it."""
+
+    def note_gaze_position(self, x: float, y: float) -> None:
+        pass
+
+    def move_absolute(self, x: float, y: float) -> None:
+        raise AssertionError("the real pointer was moved")
+
+    def move_relative(self, dx: float, dy: float) -> None:
+        raise AssertionError("the real pointer was moved")
+
+
+def test_gaze_motion_never_reaches_the_real_pointer() -> None:
+    fake = _FakeOverlay()
+    strict = _StrictAction()
+    sink = agent_cursor.AgentCursorSink(fake, strict)  # type: ignore[arg-type]
+    sink.move_absolute(10.0, 20.0)
+    sink.move_relative(1.0, 2.0)
+    assert fake.moves == [(10.0, 20.0)]

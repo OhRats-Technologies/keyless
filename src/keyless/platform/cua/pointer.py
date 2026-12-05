@@ -22,7 +22,6 @@ import logging
 import threading
 
 from keyless.input.keys import BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, canonical
-from keyless.input.synthetic_clicks import mark_synthetic_click
 from keyless.platform.cua.driver import CuaDriverError, CuaDriverManager
 
 logger = logging.getLogger(__name__)
@@ -141,7 +140,6 @@ class CuaDriverPointerBackend:
         self._native.move_relative(dx, dy)
 
     def click(self, button: int = BUTTON_LEFT) -> None:
-        mark_synthetic_click()
         if self._pos is not None:
             try:
                 x, y = self._screen_px()

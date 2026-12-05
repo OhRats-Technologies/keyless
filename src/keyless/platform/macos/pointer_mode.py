@@ -1,16 +1,16 @@
-"""Keep exactly one pointer visible: the real one while the mouse is in use,
-the eye cursor while the mouse rests.
+"""Keep exactly one cursor on screen: the hardware pointer while the mouse is
+in use, the cua eye overlay while the mouse rests.
 
-This module is deliberately independent of any gaze model. It only coordinates
-two already-rendered cursors:
+The cursor owner is one enum value, so "zero cursors" and "two cursors" are not
+representable as states. A handoff applies the two OS effects in the only order
+that keeps the wrong state off screen, and rolls back if the second effect
+fails. ``CursorState.DEGRADED`` is the sole non-settled value: it is reached
+only when an effect and its rollback both fail, and the next poll retries a
+return to the hardware pointer.
 
-* the hardware pointer, hidden with ``CGDisplayHideCursor`` while the eye
-  cursor owns the screen;
-* the cua-driver agent cursor, shown through its session API.
-
-Any physical movement or button press brings the hardware cursor back and
-hides the eye cursor. The handoff is synchronous, so a click never shows two
-arrows.
+This module is independent of any gaze model. It coordinates two already
+rendered cursors: the system pointer (``CGDisplayHideCursor``/``ShowCursor``)
+and the cua-driver agent cursor (``set_visible``).
 """
 
 from __future__ import annotations
@@ -20,12 +20,87 @@ import logging
 import math
 import threading
 import time
+from collections.abc import Callable
+from enum import Enum
 
 logger = logging.getLogger(__name__)
 
 
+class CursorState(Enum):
+    """Which cursor owns the screen. Visibility is derived, never stored twice."""
+
+    HARDWARE_VISIBLE = "hardware_visible"
+    EYE_OVERLAY = "eye_overlay"
+    # An OS effect and its rollback both failed: the on-screen result is
+    # unknown until the next poll reconciles to the hardware pointer.
+    DEGRADED = "degraded"
+
+    @property
+    def system_cursor_visible(self) -> bool:
+        return self is CursorState.HARDWARE_VISIBLE
+
+    @property
+    def eye_visible(self) -> bool:
+        return self is CursorState.EYE_OVERLAY
+
+    @property
+    def settled(self) -> bool:
+        return self is not CursorState.DEGRADED
+
+
+class CursorEvent(Enum):
+    START = "start"
+    STOP = "stop"
+    POLL = "poll"
+    USER_CLICK = "user_click"
+    USER_MOVE = "user_move"
+    ALLOW_EYE = "allow_eye"
+    DISALLOW_EYE = "disallow_eye"
+
+
+class CursorInvariantError(RuntimeError):
+    """A transition tried to show the eye overlay while it is unavailable."""
+
+
+def next_state(
+    state: CursorState,
+    event: CursorEvent,
+    *,
+    eye_ready: bool,
+    idle_elapsed: bool,
+) -> CursorState:
+    """The handoff transition table as a pure function.
+
+    ``eye_ready`` and ``idle_elapsed`` are inputs, not state: readiness comes
+    from the overlay and the idle timer from the clock, so the same table is
+    exhaustive and deterministic to test.
+    """
+    if state is CursorState.DEGRADED:
+        # Recovery is always safe: hide the overlay, then show the pointer.
+        return CursorState.HARDWARE_VISIBLE
+    if event in (
+        CursorEvent.STOP,
+        CursorEvent.USER_CLICK,
+        CursorEvent.USER_MOVE,
+        CursorEvent.DISALLOW_EYE,
+    ):
+        return CursorState.HARDWARE_VISIBLE
+    if event is CursorEvent.START:
+        return CursorState.EYE_OVERLAY if eye_ready else CursorState.HARDWARE_VISIBLE
+    if event is CursorEvent.POLL:
+        if not eye_ready:
+            return CursorState.HARDWARE_VISIBLE
+        if state is CursorState.HARDWARE_VISIBLE and idle_elapsed:
+            return CursorState.EYE_OVERLAY
+        return state
+    # ALLOW_EYE only grants availability; the idle poll performs the handoff.
+    if state is CursorState.EYE_OVERLAY and not eye_ready:
+        return CursorState.HARDWARE_VISIBLE
+    return state
+
+
 class MacOSPointerVisibility:
-    """Arbitrate between the hardware pointer and the cua eye cursor."""
+    """Threaded coordinator that drives the transition table against real effects."""
 
     def __init__(
         self,
@@ -34,46 +109,57 @@ class MacOSPointerVisibility:
         idle_switch_sec: float = 1.2,
         move_threshold_px: float = 2.0,
         poll_hz: float = 120.0,
-        read_button=None,  # type: ignore[no-untyped-def]
-        read_position=None,  # type: ignore[no-untyped-def]
-        hide_cursor=None,  # type: ignore[no-untyped-def]
-        show_cursor=None,  # type: ignore[no-untyped-def]
+        clock: Callable[[], float] = time.monotonic,
+        read_button: Callable[[], bool] | None = None,
+        read_position: Callable[[], tuple[float, float]] | None = None,
+        hide_cursor: Callable[[], None] | None = None,
+        show_cursor: Callable[[], None] | None = None,
     ) -> None:
         self._eye = eye_cursor
         self._idle_switch = float(idle_switch_sec)
         self._threshold = float(move_threshold_px)
         self._period = 1.0 / max(20.0, float(poll_hz))
+        self._clock = clock
         self._read_button = read_button or _left_button_down
         self._read_position = read_position or _cursor_point
         self._hide_cursor_fn = hide_cursor or _hide_cursor
         self._show_cursor_fn = show_cursor or _show_cursor
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._last_x: float | None = None
         self._last_y: float | None = None
-        self._last_activity = time.monotonic()
-        self._eye_visible = False
-        self._system_visible = True
+        self._last_activity = self._clock()
+        self._state = CursorState.HARDWARE_VISIBLE
         self._eye_allowed = True
+
+    @property
+    def state(self) -> CursorState:
+        with self._lock:
+            return self._state
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
             return
         self._stop.clear()
         with self._lock:
-            self._eye_visible = False
-            self._system_visible = True
+            # The overlay is created enabled and seeded on screen. Start from
+            # the hardware pointer and reconcile explicitly, so a start while
+            # the eye is disallowed hides the already-drawn overlay too.
+            self._state = CursorState.HARDWARE_VISIBLE
             # Treat startup as already idle: the eye cursor takes over as soon
             # as the overlay reports ready, without waiting out a fresh timer.
-            self._last_activity = time.monotonic() - self._idle_switch
+            now = self._clock()
+            self._last_activity = now - self._idle_switch
             try:
                 self._last_x, self._last_y = self._read_position()
             except Exception as exc:  # pragma: no cover - OS read guard
                 logger.debug("Pointer position unavailable at start: %s", exc)
                 self._last_x = self._last_y = None
             if self._eye_ready():
-                self._set_eye(True)
+                self._transition_locked(CursorEvent.START, now)
+            else:
+                self._set_overlay(False)
         self._thread = threading.Thread(
             target=self._loop, name="macos-pointer-mode", daemon=True
         )
@@ -86,94 +172,112 @@ class MacOSPointerVisibility:
         if thread is not None and thread.is_alive():
             thread.join(timeout=1.0)
         with self._lock:
-            self._set_eye(False)
+            self._transition_locked(CursorEvent.STOP, self._clock())
 
     def set_eye_allowed(self, allowed: bool) -> None:
-        """Gate the eye cursor (calibration stage up, face lost).
+        """Gate the eye cursor (face lost, overlay not ready).
 
-        Disallowing performs the same synchronous handoff as a click: the eye
-        cursor is confirmed off, then the hardware pointer returns, so there is
-        always exactly one cursor and never zero. Allowing lets the normal idle
-        rule bring the eye cursor back.
+        Disallowing performs the same synchronous handoff as a click, so exactly
+        one cursor stays on screen. Allowing lets the normal idle rule bring the
+        eye cursor back.
         """
         with self._lock:
-            if self._eye_allowed == bool(allowed):
+            allowed = bool(allowed)
+            if self._eye_allowed == allowed:
                 return
-            self._eye_allowed = bool(allowed)
-            if not allowed:
-                self._set_eye(False)
-
-    def force_eye_mode(self) -> None:
-        """A voice command just finished with the mouse: switch to the eye now."""
-        with self._lock:
-            self._last_activity = time.monotonic()
-            if self._eye_allowed:
-                self._set_eye(True)
+            self._eye_allowed = allowed
+            event = CursorEvent.ALLOW_EYE if allowed else CursorEvent.DISALLOW_EYE
+            self._transition_locked(event, self._clock())
 
     def poll_once(self, now: float) -> None:
         x, y = self._read_position()
         pressed = bool(self._read_button())
-        moved = False
-        if self._last_x is not None and self._last_y is not None:
-            moved = math.hypot(x - self._last_x, y - self._last_y) > self._threshold
+        moved = self._is_move(x, y)
         self._last_x, self._last_y = float(x), float(y)
-
         with self._lock:
             if pressed or moved:
                 self._last_activity = now
-                if self._eye_visible:
-                    self._set_eye(False)
-                return
-            if self._eye_visible or now - self._last_activity < self._idle_switch:
-                return
-            if self._eye_ready():
-                self._set_eye(True)
+                event = CursorEvent.USER_CLICK if pressed else CursorEvent.USER_MOVE
+            else:
+                event = CursorEvent.POLL
+            self._transition_locked(event, now)
+
+    def _is_move(self, x: float, y: float) -> bool:
+        if self._last_x is None or self._last_y is None:
+            return False
+        return math.hypot(x - self._last_x, y - self._last_y) > self._threshold
 
     def _eye_ready(self) -> bool:
         return self._eye_allowed and bool(getattr(self._eye, "ready", True))
 
+    def _transition_locked(self, event: CursorEvent, now: float) -> None:
+        eye_ready = self._eye_ready()
+        idle_elapsed = (now - self._last_activity) >= self._idle_switch
+        target = next_state(
+            self._state, event, eye_ready=eye_ready, idle_elapsed=idle_elapsed
+        )
+        if target is CursorState.EYE_OVERLAY and not eye_ready:
+            raise CursorInvariantError("eye overlay requested while unavailable")
+        self._apply_locked(target)
+
+    def _apply_locked(self, target: CursorState) -> None:
+        if target is self._state:
+            return
+        if target is CursorState.DEGRADED:
+            self._state = CursorState.DEGRADED
+            return
+        if target is CursorState.EYE_OVERLAY:
+            outcome = self._enter_eye()
+        else:
+            outcome = self._enter_hardware()
+        if outcome is True:
+            self._state = target
+        elif outcome is None:
+            self._state = CursorState.DEGRADED
+        # outcome False: the failed effect was rolled back, so the previous
+        # state still describes the screen; leave it to the next poll.
+
+    def _enter_eye(self) -> bool | None:
+        # Overlay first, then hide the pointer: a failure can only leave the
+        # pointer visible, never two cursors.
+        if not self._set_overlay(True):
+            return False
+        try:
+            self._hide_cursor_fn()
+        except Exception as exc:  # pragma: no cover - display guard
+            logger.warning("Could not hide the system cursor: %s", exc)
+            return False if self._set_overlay(False) else None
+        return True
+
+    def _enter_hardware(self) -> bool | None:
+        # Overlay off first, then show the pointer: a failure can only leave
+        # the overlay visible, never two cursors.
+        if not self._set_overlay(False):
+            return None
+        try:
+            self._show_cursor_fn()
+        except Exception as exc:  # pragma: no cover - display guard
+            logger.warning("Could not show the system cursor: %s", exc)
+            return False if self._set_overlay(True) else None
+        return True
+
+    def _set_overlay(self, visible: bool) -> bool:
+        try:
+            self._eye.set_visible(visible)  # type: ignore[attr-defined]
+            return True
+        except Exception as exc:  # pragma: no cover - overlay guard
+            logger.warning("Could not update the eye cursor: %s", exc)
+            return False
+
     def _loop(self) -> None:
         while not self._stop.is_set():
             try:
-                self.poll_once(time.monotonic())
+                self.poll_once(self._clock())
             except Exception as exc:  # pragma: no cover - OS polling guard
                 logger.debug("Pointer mode poll failed: %s", exc)
                 time.sleep(0.1)
                 continue
             time.sleep(self._period)
-
-    def _set_eye(self, visible: bool) -> None:
-        if visible == self._eye_visible:
-            return
-        if visible:
-            # The overlay is enabled and re-seeded before the hardware cursor
-            # disappears, so there is never a frame with no cursor.
-            self._eye.set_visible(True)  # type: ignore[attr-defined]
-            self._hide_system_cursor()
-        else:
-            # The overlay is confirmed off before the hardware cursor returns,
-            # so there is never a frame with two cursors.
-            self._eye.set_visible(False)  # type: ignore[attr-defined]
-            self._show_system_cursor()
-        self._eye_visible = visible
-
-    def _hide_system_cursor(self) -> None:
-        if not self._system_visible:
-            return
-        try:
-            self._hide_cursor_fn()
-            self._system_visible = False
-        except Exception as exc:  # pragma: no cover - display guard
-            logger.debug("Could not hide the system cursor: %s", exc)
-
-    def _show_system_cursor(self) -> None:
-        if self._system_visible:
-            return
-        try:
-            self._show_cursor_fn()
-            self._system_visible = True
-        except Exception as exc:  # pragma: no cover - display guard
-            logger.debug("Could not show the system cursor: %s", exc)
 
 
 def _display_id() -> int:
@@ -241,4 +345,10 @@ def _cursor_point() -> tuple[float, float]:
         release(event)
 
 
-__all__ = ["MacOSPointerVisibility"]
+__all__ = [
+    "CursorEvent",
+    "CursorInvariantError",
+    "CursorState",
+    "MacOSPointerVisibility",
+    "next_state",
+]
