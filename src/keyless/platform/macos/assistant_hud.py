@@ -184,6 +184,7 @@ def _run_panel(data_dir: Path, parent_pid: int) -> None:
         NSWindowCollectionBehaviorCanJoinAllSpaces,
         NSWindowCollectionBehaviorFullScreenAuxiliary,
         NSWindowCollectionBehaviorStationary,
+        NSWindowSharingNone,
         NSWindowStyleMaskBorderless,
         NSWindowStyleMaskNonactivatingPanel,
     )
@@ -226,11 +227,14 @@ def _run_panel(data_dir: Path, parent_pid: int) -> None:
             bounds = self.bounds()
             w, h = bounds.size.width, bounds.size.height
 
+            NSColor.clearColor().setFill()
+            NSBezierPath.fillRect_(bounds)
+
             # Dark frosted capsule background
             bg = NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
                 NSMakeRect(2, 2, w - 4, h - 4), 16, 16
             )
-            NSColor.colorWithRed_green_blue_alpha_(0.05, 0.065, 0.06, 0.92).setFill()
+            NSColor.colorWithRed_green_blue_alpha_(0.05, 0.065, 0.06, 0.97).setFill()
             bg.fill()
             NSColor.colorWithWhite_alpha_(1.0, 0.14).setStroke()
             bg.setLineWidth_(1.0)
@@ -326,6 +330,9 @@ def _run_panel(data_dir: Path, parent_pid: int) -> None:
     panel.setBackgroundColor_(NSColor.clearColor())
     panel.setIgnoresMouseEvents_(True)
     panel.setHidesOnDeactivate_(False)
+    # Exclude the HUD from screen capture (Quartz / screencapture / ScreenCaptureKit)
+    # so OCR and visual grounding can never read or click Keyless's own overlay.
+    panel.setSharingType_(NSWindowSharingNone)
     panel.setCollectionBehavior_(
         NSWindowCollectionBehaviorCanJoinAllSpaces
         | NSWindowCollectionBehaviorFullScreenAuxiliary
