@@ -1,47 +1,40 @@
-"""Thread-safe sync bridge around PlaywrightSession and VoiceBrowserAgent."""
+"""Thread-safe sync bridge around a BrowserSurface and VoiceBrowserAgent."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
 import threading
-from pathlib import Path
 from typing import Any
 
-from keyless.browser.agent import PlannerFn, SpeakFn, VoiceBrowserAgent
-from keyless.browser.session import PlaywrightSession
+from keyless.browser.agent import PlannerFn, SpeakFn, StatusFn, VoiceBrowserAgent
+from keyless.browser.surface import BrowserSurface
 
 logger = logging.getLogger(__name__)
 
 
 class BrowserRuntime:
-    """Runs the Playwright browser + VoiceBrowserAgent on a dedicated background asyncio thread."""
+    """Runs the browser agent on a dedicated background asyncio thread."""
 
     def __init__(
         self,
         planner: PlannerFn,
         speak: SpeakFn | None = None,
         *,
-        profile_dir: Path | None = None,
-        auto_seed_on_first_run: bool = True,
-        session: PlaywrightSession | None = None,
+        session: BrowserSurface,
+        on_status: StatusFn | None = None,
     ) -> None:
         self._loop = asyncio.new_event_loop()
         self._thread = threading.Thread(
             target=self._loop.run_forever,
             daemon=True,
-            name="keyless-playwright",
+            name="keyless-browser",
         )
         self._thread.start()
-        self.session = (
-            session
-            if session is not None
-            else PlaywrightSession(
-                profile_dir=profile_dir,
-                auto_seed_on_first_run=auto_seed_on_first_run,
-            )
+        self.session = session
+        self.agent = VoiceBrowserAgent(
+            self.session, planner=planner, speak=speak, on_status=on_status
         )
-        self.agent = VoiceBrowserAgent(self.session, planner=planner, speak=speak)
         self._loop_task: asyncio.Task[Any] | None = None
 
     def scroll_at_gaze(
@@ -88,14 +81,10 @@ class BrowserRuntime:
             elif action_name == "switch_tab":
                 await self.session.switch_tab(int(arg))
             elif action_name == "reload":
-                p = await self.session.get_active_page()
-                await p.reload(wait_until="domcontentloaded")
+                await self.session.reload()
             elif action_name == "media_key":
                 # Works on YouTube/Twitch/HTML5 video: 'k' (play/pause), 'f' (fullscreen), 'm' (mute)
-                p = await self.session.get_active_page()
-                await p.keyboard.press(str(arg))
-            elif action_name == "split_view":
-                return await self.session.split_view(str(arg or "add"))
+                await self.session.press_key(str(arg))
             else:
                 return False
             return True
@@ -108,6 +97,7 @@ class BrowserRuntime:
 
     def submit_goal(self, transcript: str) -> None:
         """Start an agentic browsing goal asynchronously (non-blocking so barge-in works)."""
+
         def _on_done(task: asyncio.Task[Any]) -> None:
             if task.cancelled():
                 return
@@ -126,6 +116,10 @@ class BrowserRuntime:
 
         self._loop.call_soon_threadsafe(_start_on_loop)
 
+    def steer(self, instruction: str) -> bool:
+        """Add a follow-up instruction to the running goal (False when idle)."""
+        return self.agent.steer(instruction)
+
     def cancel(self) -> None:
         def _cancel_on_loop() -> None:
             self.agent.cancel()
@@ -133,9 +127,6 @@ class BrowserRuntime:
                 self._loop_task.cancel()
 
         self._loop.call_soon_threadsafe(_cancel_on_loop)
-
-    def confirm(self, approved: bool) -> None:
-        self._loop.call_soon_threadsafe(self.agent.resolve_confirmation, approved)
 
     def shutdown(self) -> None:
         try:

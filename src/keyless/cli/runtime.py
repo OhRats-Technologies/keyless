@@ -29,7 +29,6 @@ def apply_runtime_overrides(
     eye_mouse: bool | None = None,
     firefox_port: int | None = None,
     no_firefox_bridge: bool = False,
-    no_playwright_browser: bool = False,
     pop_peak: float | None = None,
     pop_rms: float | None = None,
 ) -> AppConfig:
@@ -67,6 +66,4 @@ def apply_runtime_overrides(
         cfg.always_on_voice = False
     if no_firefox_bridge:
         cfg.firefox_bridge_enabled = False
-    if no_playwright_browser:
-        cfg.playwright_browser_enabled = False
     return cfg

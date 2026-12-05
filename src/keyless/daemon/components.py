@@ -10,10 +10,13 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from rich.console import Console
 
+from keyless.browser.bridge_protocol import AgentStatus
+from keyless.browser.bridge_surface import BridgeSurface
 from keyless.browser.planner import ProviderEndpoint, build_browser_planner
 from keyless.browser.runtime import BrowserRuntime
 from keyless.config import AppConfig, current_paths
@@ -133,8 +136,15 @@ def create_browser_runtime(
     text_provider: object | None = None,
     vision_provider: object | None = None,
     speak: Callable[[str], object] | None = None,
-) -> BrowserRuntime:
-    """Build a BrowserRuntime wired to keyless's resolved text and vision providers."""
+    bridge: BrowserBridge | None = None,
+    assistant_path: Path | None = None,
+) -> BrowserRuntime | None:
+    """Build a BrowserRuntime wired to keyless's resolved text and vision providers.
+
+    The WebExtension DOM bridge is the only browser surface: it drives the
+    user's own Chrome. With no bridge there is no browser runtime. Stop from
+    the in-page panel cancels the active goal.
+    """
     resolved_text = (
         text_provider
         if text_provider is not None
@@ -157,10 +167,43 @@ def create_browser_runtime(
         text_provider=resolved_text,
         vision_provider=resolved_vision,
     )
-    return BrowserRuntime(
-        planner=planner,
-        speak=speak,
-        auto_seed_on_first_run=config.playwright_auto_seed_firefox,
+    if bridge is None:
+        return None
+
+    def push_status(state: str, goal: str, steps: list[dict[str, Any]]) -> None:
+        bridge.push_agent_status(AgentStatus(state=state, goal=goal, steps=steps))  # type: ignore[arg-type]
+        if assistant_path is not None:
+            _publish_agent_to_hud(assistant_path, state, goal, steps)
+
+    runtime = BrowserRuntime(
+        planner=planner, speak=speak, session=BridgeSurface(bridge), on_status=push_status
+    )
+    bridge.on_agent_stop = runtime.cancel
+    return runtime
+
+
+_HUD_PHASE = {"running": "acting", "done": "responding", "failed": "error", "stopped": "responding"}
+
+
+def _publish_agent_to_hud(
+    path: Path, state: str, goal: str, steps: list[dict[str, Any]]
+) -> None:
+    """Show the browser agent in the desktop HUD, the one computer-wide overlay."""
+    from keyless.ipc.transcript import write_assistant_state
+
+    phase = _HUD_PHASE.get(state)
+    if phase is None:
+        return
+    last = steps[-1] if steps else {}
+    step_line = " ".join(part for part in (last.get("label"), last.get("detail")) if part)
+    done = state != "running"
+    write_assistant_state(
+        path,
+        phase=phase,
+        transcript=goal,
+        reasoning=("Browser agent" if done else f"Browser agent - step {max(1, len(steps))}"),
+        response=("Stopped." if state == "stopped" else step_line or "Starting"),
+        action="" if done else "browser",
     )
 
 

@@ -123,9 +123,17 @@ def resolve_tab(tabs: list[TabInfo], target: str) -> TabInfo | None:
 
     best_score = 0.0
     chosen: TabInfo | None = None
+    squashed = re.sub(r"[^a-z0-9]", "", clean)
     for t in tabs:
         hay = f"{t.title} {t.url}".lower()
+        # Speech splits or pluralises names ("open codes" for "OpenCode").
+        compact = re.sub(r"[^a-z0-9]", "", hay)
+        joined = max(
+            (100.0 for q in {squashed, squashed.rstrip("s")} if len(q) >= 4 and q in compact),
+            default=0.0,
+        )
         sim = max(
+            joined,
             fuzz.token_set_ratio(clean, hay),
             fuzz.partial_ratio(clean, t.title.lower()) if t.title else 0.0,
             fuzz.partial_ratio(clean, t.url.lower()) if t.url else 0.0,

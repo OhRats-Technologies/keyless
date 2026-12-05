@@ -264,9 +264,8 @@ def prompt_accessibility_trust() -> bool | None:
 
 # --- Eye-tracking setup steps (onboarding) -----------------------------------
 #
-# One grant per onboarding screen. Accessibility covers both synthetic input
-# and the event taps that voice actions need, so Input Monitoring is never an
-# onboarding step (AGENTS permissions rule).
+# One grant per onboarding screen. Input Monitoring is not an onboarding step;
+# the settings surface requests it only for listen-only event taps.
 EYE_SETUP_STEPS = ("camera", "microphone", "accessibility", "screen_capture")
 
 # Explicit, non-onboarding grants the settings surface may still request. A

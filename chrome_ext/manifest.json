@@ -3,7 +3,7 @@
   "name": "Keyless Accessibility & DOM Bridge",
   "version": "1.1.0",
   "description": "Cross-browser accessibility, zero-cursor scroll, and tab bridge for Keyless.",
-  "permissions": ["tabs", "activeTab", "scripting", "alarms"],
+  "permissions": ["tabs", "activeTab", "scripting", "alarms", "storage"],
   "host_permissions": ["<all_urls>"],
   "action": {
     "default_title": "Keyless DOM Bridge",

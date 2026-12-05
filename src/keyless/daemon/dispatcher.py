@@ -13,6 +13,7 @@ from rich.console import Console
 from keyless.config import AppConfig
 from keyless.core.history import ActionRecord, HistoryStore
 from keyless.ipc.transcript import write_assistant_state
+from keyless.models.reasoning import TAP, TOOLS, Thought, ToolCall
 from keyless.routing.dispatcher import VoiceCommandRouter
 
 if TYPE_CHECKING:
@@ -78,6 +79,69 @@ class VoiceDispatcher:
         self.recording = recording
         self.speak_replies = speak_replies
         self.speaker: WoofSpeaker | None = None
+        self._turn_transcript = ""
+        self._collecting = False
+        self._thoughts: dict[int, Thought] = {}
+        self._last_hud_write = 0.0
+        self._agent_row: int | None = None
+        self._agent_thoughts: list[dict[str, object]] = []
+        self._agent_calls: list[dict[str, object]] = []
+        TAP.subscribe(self._on_thought)
+        TOOLS.subscribe(self._on_tool_call)
+
+    def _on_thought(self, thought: Thought) -> None:
+        """Mirror live model reasoning to the HUD and keep it for the history record."""
+        if self._collecting:
+            self._thoughts[thought.stream_id] = thought
+        elif thought.done and self._agent_row is not None and self.history is not None:
+            # The browser agent plans after the turn returned: attach its reasoning to that row.
+            self._agent_thoughts.append(self._thought_json(thought))
+            try:
+                self.history.merge_details(self._agent_row, {"thoughts": self._agent_thoughts})
+            except sqlite3.Error:
+                pass
+        now = time.monotonic()
+        if not thought.done and now - self._last_hud_write < 0.12:
+            return
+        self._last_hud_write = now
+        self._publish_hud(
+            phase="thinking",
+            transcript=self._turn_transcript,
+            reasoning=thought.text,
+            model=thought.model,
+        )
+
+    def _on_tool_call(self, call: ToolCall) -> None:
+        """Record each browser-agent tool call (with its reasoning) on the history row."""
+        self._agent_calls.append(
+            {
+                "n": call.n,
+                "tool": call.tool,
+                "target": call.target,
+                "outcome": call.outcome,
+                "ok": call.ok,
+                "thought": call.thought,
+                "model": call.model,
+                "think_s": round(call.think_s, 2),
+                "run_s": round(call.run_s, 2),
+            }
+        )
+        self._flush_calls()
+
+    def _flush_calls(self) -> None:
+        if self._agent_row is None or self.history is None:
+            return
+        try:
+            self.history.merge_details(self._agent_row, {"calls": list(self._agent_calls)})
+        except sqlite3.Error:
+            pass
+
+    @staticmethod
+    def _thought_json(t: Thought) -> dict[str, object]:
+        return {"model": t.model, "seconds": round(t.seconds, 1), "text": t.text[:6000]}
+
+    def _thought_details(self) -> list[dict[str, object]]:
+        return [self._thought_json(t) for t in self._thoughts.values() if t.done]
 
     def pop(self, message: str) -> None:
         self.console.print(f"[green]{message}[/green]")
@@ -93,6 +157,7 @@ class VoiceDispatcher:
         action: str = "",
         target: str = "",
         coords: tuple[int, int] | None = None,
+        model: str = "",
     ) -> None:
         if self.assistant_path is None:
             return
@@ -105,6 +170,7 @@ class VoiceDispatcher:
             action=action,
             target=target,
             coords=coords,
+            model=model,
         )
 
     def handle(
@@ -112,6 +178,20 @@ class VoiceDispatcher:
     ) -> object | None:
         started = time.monotonic()
         clean = transcript.strip()
+        self._turn_transcript = clean
+        self._thoughts = {}
+        self._agent_row = None
+        self._agent_thoughts = []
+        self._agent_calls = []
+        self._collecting = True
+        try:
+            return self._handle(transcript, clean, started, accepted=accepted, record=record)
+        finally:
+            self._collecting = False
+
+    def _handle(
+        self, transcript: str, clean: str, started: float, *, accepted: bool, record: bool
+    ) -> object | None:
         if clean:
             self._publish_hud(
                 phase="thinking",
@@ -133,7 +213,7 @@ class VoiceDispatcher:
         self.console.print(f"  -> [bold]{result.route}[/bold]: {result.detail}")
         if result.route not in ("empty", "ignored"):
             payload = result.payload if isinstance(getattr(result, "payload", None), dict) else {}
-            failed = result.route in ("error", "unmatched", "gaze_vlm_miss", "os_window_miss")
+            failed = result.route in ("error", "unmatched", "gaze_vlm_miss", "os_window_miss", "tab_miss")
             tier = str(payload.get("via") or payload.get("tier") or "")
             if not tier:
                 if result.route in ("assistant", "terminal", "browser_agent"):
@@ -157,7 +237,10 @@ class VoiceDispatcher:
                     for s in payload["steps"]
                     if isinstance(s, dict)
                 ]
-            self._log(
+            thoughts = self._thought_details()
+            if thoughts:
+                details["thoughts"] = thoughts
+            row_id = self._log(
                 transcript,
                 result.route,
                 result.detail,
@@ -167,6 +250,9 @@ class VoiceDispatcher:
                 target=target,
                 details=details or None,
             )
+            if result.route == "browser_agent":
+                self._agent_row = row_id
+                self._flush_calls()
             coords: tuple[int, int] | None = None
             if payload.get("x") is not None and payload.get("y") is not None:
                 try:
@@ -219,9 +305,9 @@ class VoiceDispatcher:
         tier: str = "",
         target: str = "",
         details: dict[str, object] | None = None,
-    ) -> None:
+    ) -> int | None:
         if self.history is None:
-            return
+            return None
         record = ActionRecord(
             transcript=transcript.strip(),
             route=route,
@@ -233,9 +319,10 @@ class VoiceDispatcher:
             details=details,
         )
         try:
-            self.history.add(record)
+            return self.history.add(record)
         except sqlite3.Error as exc:
             self.console.print(f"[yellow]Activity not saved: {exc}[/yellow]")
+            return None
 
     def speak_result(self, result: object) -> None:
         if self.speaker is None or not self.speak_replies:

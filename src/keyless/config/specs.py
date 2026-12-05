@@ -32,7 +32,7 @@ _CAMERA_BACKENDS = ("v4l2", "pipewire")
 _ACTION_BACKENDS = ("native", "cua")
 _STT_QUANTIZATIONS = ("int8",)
 _STT_PROVIDERS = ("auto", "cpu", "cuda")
-_STT_MODELS = ("parakeet-tdt-0.6b-v3",)
+_STT_MODELS = ("parakeet-unified-en-0.6b",)
 # evdev key codes users actually reach for; the picker stores the code name.
 _PTT_KEYS = (
     "KEY_RIGHTCTRL",
@@ -179,12 +179,12 @@ SETTING_SPECS: tuple[SettingSpec, ...] = (
     _text("cam2_by_id", DEFAULT_CAM2_ID, "Secondary camera", "The optional second camera.", "Cameras", control="camera", apply="restart"),
     _bool("cam_auto_exposure", True, "Automatic exposure", "Adapt to room light.", "Cameras", apply="restart"),
     # --- Voice & audio -------------------------------------------------
-    _select("ptt_hotkey", "KEY_RIGHTCTRL", "Push-to-talk key", "Hold to speak.", "Voice & audio", _PTT_KEYS),
-    _select("stt_model_id", "parakeet-tdt-0.6b-v3", "Speech model", "Offline speech model.", "Voice & audio", _STT_MODELS, apply="restart", hidden=True),
+    _select("ptt_hotkey", "KEY_RIGHTALT", "Push-to-talk key", "Hold to speak.", "Voice & audio", _PTT_KEYS),
+    _select("stt_model_id", "parakeet-unified-en-0.6b", "Speech model", "Offline speech model.", "Voice & audio", _STT_MODELS, apply="restart", hidden=True),
     _select("stt_quantization", "int8", "Speech precision", "Precision of the speech model.", "Voice & audio", _STT_QUANTIZATIONS, apply="restart", hidden=True),
     _select("stt_provider", "auto", "Speech device", "Compute for speech.", "Voice & audio", _STT_PROVIDERS, apply="restart", hidden=True),
     SettingSpec("audio_device", "int_or_str_or_none", None, "Microphone", "Input for speech.", "Voice & audio", "microphone"),
-    _bool("always_on_voice", True, "Always-on voice", "Listen without holding the key.", "Voice & audio"),
+    _bool("always_on_voice", False, "Always-on voice", "Listen without holding the key.", "Voice & audio"),
     _bool("enable_pop_click", False, "Mouth-pop clicks", "A mouth pop counts as a click.", "Voice & audio"),
     _bool("require_command_prefix", True, "Require command prefix", "Ignore speech that does not start with a command.", "Voice & audio"),
     _bool("sound_effects", True, "Click sounds", "A click when listening starts and stops.", "Voice & audio"),
@@ -238,8 +238,6 @@ SETTING_SPECS: tuple[SettingSpec, ...] = (
     _float("gaze_keyword_threshold", 82.0, "Gaze keyword threshold", "Score needed to ground a keyword.", "Advanced", minimum=0.0, maximum=100.0, apply="restart"),
     _bool("firefox_bridge_enabled", True, "Browser extension bridge", "Local WebSocket bridge for Chrome and Firefox extensions.", "Advanced", apply="restart"),
     _int("firefox_bridge_port", 8765, "Firefox bridge port", "Loopback port.", "Advanced", minimum=1, maximum=65535, apply="restart"),
-    _bool("playwright_browser_enabled", False, "Browser agent", "Visible browser agent for spoken tasks.", "Advanced", apply="restart"),
-    _bool("playwright_auto_seed_firefox", True, "Seed browser profile", "Copy your Firefox profile on first run.", "Advanced"),
 )
 
 _BY_KEY: dict[str, SettingSpec] = {spec.key: spec for spec in SETTING_SPECS}

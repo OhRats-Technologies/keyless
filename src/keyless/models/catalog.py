@@ -10,12 +10,13 @@ from dataclasses import dataclass
 
 HF_BASE = "https://huggingface.co"
 
+PARAKEET_UNIFIED_ID = "parakeet-unified-en-0.6b"
 PARAKEET_TDT_V3_ID = "parakeet-tdt-0.6b-v3"
 UNDERDOG_WOOF_ID = "underdog-woof"
 
 # Retired STT assets. Listed so config migration and the model store can
 # recognise and remove them; they are not downloadable.
-LEGACY_STT_ASSET_IDS = ("parakeet-unified-en-0.6b", "parakeet-tdt-0.6b-v2")
+LEGACY_STT_ASSET_IDS = ("parakeet-tdt-0.6b-v2",)
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,8 @@ class ModelFile:
     bytes: int
     sha256: str
     remote_name: str | None = None
+    repo: str | None = None
+    revision: str | None = None
 
 
 @dataclass(frozen=True)
@@ -44,7 +47,58 @@ class ModelAsset:
 
     def url(self, file: ModelFile) -> str:
         remote = file.remote_name or file.name
-        return f"{HF_BASE}/{self.repo}/resolve/{self.revision}/{remote}"
+        repo = file.repo or self.repo
+        revision = file.revision or self.revision
+        return f"{HF_BASE}/{repo}/resolve/{revision}/{remote}"
+
+
+PARAKEET_UNIFIED = ModelAsset(
+    id=PARAKEET_UNIFIED_ID,
+    display_name="Parakeet Unified English 0.6B (int8)",
+    engine="onnx-asr",
+    quantization="int8",
+    revision="09e9060322d99c5f070010724786e6ee090fd51d",
+    repo="bobNight/parakeet-unified-en-0.6b-onnx",
+    license="CC-BY-4.0",
+    attribution=(
+        "NVIDIA Parakeet Unified English 0.6B (CC-BY-4.0); ONNX encoder/decoder "
+        "by bobNight; tokenizer by eschmidbauer; NeMo preprocessor by istupakov"
+    ),
+    files=(
+        ModelFile(
+            name="encoder-model.int8.onnx",
+            bytes=42606669,
+            sha256="c81adfab77634e00c1668a221a14f244c5fb3409e7c14eeebaf6ac963425910f",
+            remote_name="encoder.int8.onnx",
+        ),
+        ModelFile(
+            name="encoder.int8.onnx.data",
+            bytes=611491584,
+            sha256="3d54dd04646c15677bd2844a84df3770b12cc1ce183481f7b6e0def31c92114a",
+        ),
+        ModelFile(
+            name="decoder_joint-model.int8.onnx",
+            bytes=8995064,
+            sha256="7f76ad5f35035f25630075699c6c942a2c0c05ff42cb398f966f3c256d148e1e",
+            remote_name="decoder_joint.int8.onnx",
+        ),
+        ModelFile(
+            name="tokenizer.model",
+            bytes=251056,
+            sha256="07d4e5a63840a53ab2d4d106d2874768143fb3fbdd47938b3910d2da05bfb0a9",
+            remote_name="onnx_int8/tokenizer.model",
+            repo="eschmidbauer/parakeet-unified-en-0.6b-onnx",
+            revision="7a16ff98b72e5b0beba6f182a5357c704d977b15",
+        ),
+        ModelFile(
+            name="nemo128.onnx",
+            bytes=139764,
+            sha256="a9fde1486ebfcc08f328d75ad4610c67835fea58c73ba57e3209a6f6cf019e9f",
+            repo="istupakov/parakeet-tdt-0.6b-v3-onnx",
+            revision="8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce",
+        ),
+    ),
+)
 
 
 PARAKEET_TDT_0_6B_V3 = ModelAsset(
@@ -149,11 +203,13 @@ UNDERDOG_WOOF = ModelAsset(
 )
 
 ASSETS: dict[str, ModelAsset] = {
+    PARAKEET_UNIFIED.id: PARAKEET_UNIFIED,
     PARAKEET_TDT_0_6B_V3.id: PARAKEET_TDT_0_6B_V3,
     UNDERDOG_WOOF.id: UNDERDOG_WOOF,
 }
 
-DEFAULT_STT_ASSET_ID = PARAKEET_TDT_0_6B_V3.id
+# New installs (and the v3 upgrade) start on English-only Unified.
+DEFAULT_STT_ASSET_ID = PARAKEET_UNIFIED.id
 DEFAULT_TTS_ASSET_ID = UNDERDOG_WOOF.id
 
 

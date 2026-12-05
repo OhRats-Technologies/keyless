@@ -615,6 +615,205 @@ function renderEyes(root, ctx) {
   paint();
 }
 
+// ts/activity-trace.ts
+var esc2 = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+function engineLabel(item) {
+  const tier = item.tier.toLowerCase();
+  const route = item.route.toLowerCase();
+  if (tier === "d1_system1")
+    return "d1 System-1";
+  if (tier === "llm_vision")
+    return "Screenshot LLM";
+  if (tier === "vlm" || route === "gaze_vlm_click")
+    return "Vision";
+  if (tier === "llm" || ["assistant", "terminal", "browser_agent"].includes(route))
+    return "LLM";
+  if (route === "dictation")
+    return "Dictation";
+  if (route === "deterministic" || tier === "direct")
+    return "Direct action";
+  return route ? route.replace(/_/g, " ") : "Keyless";
+}
+function thoughtsOf(item) {
+  const raw = item.details?.["thoughts"];
+  if (!Array.isArray(raw))
+    return [];
+  return raw.map((t) => {
+    const rec = t;
+    return {
+      model: String(rec["model"] ?? ""),
+      seconds: Number(rec["seconds"] ?? 0),
+      text: String(rec["text"] ?? "")
+    };
+  });
+}
+function stepsOf(item) {
+  const raw = item.details?.["steps"];
+  if (!Array.isArray(raw))
+    return [];
+  return raw.map((s) => {
+    const rec = s;
+    return { route: String(rec["route"] ?? ""), detail: String(rec["detail"] ?? "") };
+  });
+}
+function callsOf(item) {
+  const raw = item.details?.["calls"];
+  if (!Array.isArray(raw))
+    return [];
+  return raw.map((c) => {
+    const r = c;
+    return {
+      n: Number(r["n"] ?? 0),
+      tool: String(r["tool"] ?? ""),
+      target: String(r["target"] ?? ""),
+      outcome: String(r["outcome"] ?? ""),
+      ok: r["ok"] !== false,
+      thought: String(r["thought"] ?? ""),
+      model: String(r["model"] ?? ""),
+      thinkS: Number(r["think_s"] ?? 0),
+      runS: Number(r["run_s"] ?? 0)
+    };
+  });
+}
+var secs = (s) => s < 10 ? s.toFixed(2) : s.toFixed(1);
+function clock(iso) {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+}
+function dayLabel(iso) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime()))
+    return "";
+  const today = new Date;
+  const yesterday = new Date(today.getTime() - 86400000);
+  if (date.toDateString() === today.toDateString())
+    return "Today";
+  if (date.toDateString() === yesterday.toDateString())
+    return "Yesterday";
+  return date.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
+}
+function chips(item) {
+  const d = item.details ?? {};
+  const out = [];
+  const target = String(d["target"] ?? item.target ?? "").trim();
+  if (target)
+    out.push(`Target: ${target}`);
+  const command = String(d["command"] ?? "").trim();
+  if (command)
+    out.push(`Command: ${command}`);
+  const x = Number(d["x"]);
+  const y = Number(d["y"]);
+  if (d["x"] !== undefined && d["y"] !== undefined && Number.isFinite(x) && Number.isFinite(y)) {
+    out.push(`At ${Math.round(x)}, ${Math.round(y)}`);
+  }
+  const ms = item.latency_ms;
+  if (ms > 0)
+    out.push(ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms)} ms`);
+  return out.map((c) => `<span class="tr-chip">${esc2(c)}</span>`).join("");
+}
+var openAttr = (view2, key) => view2.open.has(key) ? " open" : "";
+function thinkBlock(id, n, thought, view2) {
+  const secs2 = thought.seconds > 0 ? thought.seconds.toFixed(thought.seconds < 10 ? 2 : 1) : "";
+  const label = secs2 ? `Thought for ${secs2} seconds` : "Thought";
+  const key = `r${id}.${n}`;
+  return `<div class="tr-think-wrap">
+    ${thought.model ? `<span class="tr-model">${esc2(thought.model)}</span>` : ""}
+    <details class="tr-think" data-key="${key}"${openAttr(view2, key)}>
+      <summary>${esc2(label)}</summary>
+      <pre class="tr-think-body">${esc2(thought.text)}</pre>
+    </details>
+  </div>`;
+}
+function agentTrace(id, calls, view2) {
+  const parts = [];
+  let answer = "";
+  let lastModel = "";
+  for (const c of calls) {
+    if (c.model && c.model !== lastModel) {
+      lastModel = c.model;
+      parts.push(`<span class="tr-model">${esc2(c.model)}</span>`);
+    }
+    if (c.thought) {
+      const key2 = `r${id}.${c.n}t`;
+      const label = c.thinkS > 0 ? `Thought for ${secs(c.thinkS)} seconds` : "Thought";
+      parts.push(`<details class="tr-think" data-key="${key2}"${openAttr(view2, key2)}>
+        <summary>${esc2(label)}</summary><pre class="tr-think-body">${esc2(c.thought)}</pre></details>`);
+    }
+    if (c.tool === "done") {
+      answer = c.outcome;
+      continue;
+    }
+    const key = `r${id}.${c.n}c`;
+    const run = c.runS > 0 ? `${secs(c.runS)} s` : "";
+    parts.push(`<details class="tr-call${c.ok ? "" : " tr-call-bad"}" data-key="${key}"${openAttr(view2, key)}>
+      <summary>
+        <span class="tr-call-tool">${esc2(c.tool)}</span>
+        ${c.target ? `<span class="tr-pill">${esc2(c.target)}</span>` : ""}
+        ${run ? `<span class="tr-call-time">${esc2(run)}</span>` : ""}
+      </summary>
+      <pre class="tr-think-body">${esc2(c.outcome)}</pre></details>`);
+  }
+  return { body: parts.join(""), answer };
+}
+function turn(item, view2) {
+  const said = item.transcript.trim() || item.route.replace(/_/g, " ");
+  const reply = (callsOf(item).find((c) => c.tool === "done")?.outcome ?? item.result).trim();
+  const failed = !item.success;
+  const steps = stepsOf(item);
+  const stepList = steps.length ? `<ol class="tr-steps">${steps.map((s) => `<li><span class="tr-step-route">${esc2(s.route.replace(/_/g, " "))}</span><span>${esc2(s.detail)}</span></li>`).join("")}</ol>` : "";
+  const calls = callsOf(item);
+  const agent = calls.length ? agentTrace(item.id, calls, view2) : null;
+  const thoughts = agent ? agent.body : thoughtsOf(item).map((t, n) => thinkBlock(item.id, n, t, view2)).join("");
+  const key = `t${item.id}`;
+  const status = failed ? `<span class="tr-status tr-bad" title="Failed">${icon("alert")}</span>` : `<span class="tr-status tr-ok" title="Done">${icon("check")}</span>`;
+  const reasoned = thoughtsOf(item).length > 0 || calls.some((c) => c.thought);
+  return `<li class="tr-item">
+    <details class="tr-turn${failed ? " tr-failed" : ""}" data-key="${key}"${openAttr(view2, key)}>
+      <summary>
+        ${status}
+        <span class="tr-text">
+          <span class="tr-said">${esc2(said)}</span>
+          ${reply ? `<span class="tr-peek">${esc2(reply)}</span>` : ""}
+        </span>
+        <span class="tr-tags">${reasoned ? '<span class="tr-engine">Reasoned</span>' : ""}<span class="tr-engine">${esc2(engineLabel(item))}</span><time class="tr-time">${esc2(clock(item.created_at))}</time></span>
+      </summary>
+      <div class="tr-detail">
+        ${thoughts}
+        ${stepList}
+        ${reply ? `<div class="tr-bubble">${esc2(reply)}</div>` : ""}
+        <div class="tr-chips">${chips(item)}</div>
+      </div>
+    </details>
+  </li>`;
+}
+function renderTrace(items, view2) {
+  let day = "";
+  const parts = [];
+  for (const item of items.slice(0, view2.limit)) {
+    const label = dayLabel(item.created_at);
+    if (label && label !== day) {
+      day = label;
+      parts.push(`<li class="tr-day" role="separator"><span>${esc2(label)}</span></li>`);
+    }
+    parts.push(turn(item, view2));
+  }
+  const more = items.length - view2.limit;
+  const footer = more > 0 ? `<li class="tr-more"><button type="button" class="btn-ghost" data-trace-more>Show ${Math.min(more, 25)} earlier</button></li>` : "";
+  return `<ol class="trace" aria-label="Activity trace">${parts.join("")}${footer}</ol>`;
+}
+function bindTrace(root, open, onMore) {
+  root.querySelectorAll("details[data-key]").forEach((el) => {
+    el.addEventListener("toggle", () => {
+      const key = el.dataset["key"] ?? "";
+      if (el.open)
+        open.add(key);
+      else
+        open.delete(key);
+    });
+  });
+  root.querySelector("[data-trace-more]")?.addEventListener("click", onMore);
+}
+
 // ts/live.ts
 function liveSource(url, attach) {
   let delay = 1000;
@@ -638,7 +837,7 @@ function liveSource(url, attach) {
 var DISMISS_KEY = "keyless.onboard.dismissed";
 var POLL_MS = 2000;
 var REDUCED = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-function esc2(value) {
+function esc3(value) {
   return String(value).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);
 }
 function errorText(payload, status) {
@@ -718,7 +917,7 @@ class Onboarding {
     this.root.setAttribute("aria-label", "Set up Keyless");
     this.root.innerHTML = `
       <div class="ob-top">
-        <div class="ob-pips" aria-hidden="true">${doc.steps.map((step) => `<i data-step="${esc2(step.id)}"></i>`).join("")}</div>
+        <div class="ob-pips" aria-hidden="true">${doc.steps.map((step) => `<i data-step="${esc3(step.id)}"></i>`).join("")}</div>
         <button class="ob-close" type="button" aria-label="Close">Not now</button>
       </div>
       <div class="ob-stage"></div>`;
@@ -806,13 +1005,13 @@ class Onboarding {
     const stepAccent = step.kind !== "permissions" || !restart && rowActions.length === 0;
     return `
       ${visual}
-      <h1 class="ob-title">${esc2(step.title)}</h1>
-      <p class="ob-sub">${esc2(step.body)}</p>
+      <h1 class="ob-title">${esc3(step.title)}</h1>
+      <p class="ob-sub">${esc3(step.body)}</p>
       ${step.kind === "permissions" ? this._rowsHtml(rows) : ""}
-      ${this.error ? `<p class="ob-note" role="alert">${esc2(this.error)}</p>` : ""}
+      ${this.error ? `<p class="ob-note" role="alert">${esc3(this.error)}</p>` : ""}
       ${restart ? '<button class="ob-btn ob-primary ob-restart" type="button" data-ob-restart>Restart Keyless to apply</button>' : ""}
       <div class="ob-actions">
-        <button class="ob-btn ${stepAccent ? "ob-primary" : "ob-ghost"}" type="button" data-ob-advance>${esc2(step.primary)}</button>
+        <button class="ob-btn ${stepAccent ? "ob-primary" : "ob-ghost"}" type="button" data-ob-advance>${esc3(step.primary)}</button>
       </div>`;
   }
   _rowsHtml(rows) {
@@ -823,10 +1022,10 @@ class Onboarding {
     return `<div class="ob-rows">${rows.map((row) => {
       const granted = row.state === "granted";
       const accent = !restart && !granted && row === firstAction;
-      const action = granted ? `<span class="ob-row-state">${row.needs_restart ? "Allowed, needs restart" : "Allowed"}</span>` : `<button class="ob-row-action${accent ? " is-primary" : ""}" type="button" data-ob-allow="${esc2(row.id)}">${row.state === "denied" ? "Open Settings" : "Allow"}</button>`;
+      const action = granted ? `<span class="ob-row-state">${row.needs_restart ? "Allowed, needs restart" : "Allowed"}</span>` : `<button class="ob-row-action${accent ? " is-primary" : ""}" type="button" data-ob-allow="${esc3(row.id)}">${row.state === "denied" ? "Open Settings" : "Allow"}</button>`;
       return `<div class="ob-row${granted ? " is-granted" : ""}">
         <span class="ob-dot" aria-hidden="true"></span>
-        <span class="ob-row-text"><strong>${esc2(row.title || row.id)}</strong><small>${esc2(row.detail || "")}</small></span>
+        <span class="ob-row-text"><strong>${esc3(row.title || row.id)}</strong><small>${esc3(row.detail || "")}</small></span>
         ${action}</div>`;
     }).join("")}</div>`;
   }
@@ -1347,7 +1546,8 @@ var state = {
   note: "",
   commands: null,
   setupPoll: null,
-  expandedActivity: new Set,
+  activityOpen: new Set,
+  activityLimit: 25,
   activityTimer: null
 };
 function payloadError(payload, status) {
@@ -1384,7 +1584,7 @@ function byId(id) {
 function query3(root, selector) {
   return root.querySelector(selector);
 }
-function esc3(value) {
+function esc4(value) {
   return String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 }
 function isViewKind(value) {
@@ -1492,7 +1692,7 @@ var VOICE_COPY = {
     dot: "err",
     chip: "Needs attention",
     button: "Press to start listening.",
-    body: (detail) => esc3(detail || "Open Settings, then More settings, for details.")
+    body: (detail) => esc4(detail || "Open Settings, then More settings, for details.")
   },
   stopped: {
     dot: "",
@@ -1641,7 +1841,7 @@ function ledRing(lit, pulse) {
   return `<svg viewBox="0 0 260 260" aria-hidden="true">${out}</svg>`;
 }
 function micSvg(off) {
-  return `<svg class="mic-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>${off ? '<path d="M4 4l16 16"/>' : ""}</svg>`;
+  return `<svg class="mic-glyph${off ? " off" : ""}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path class="mic-slash" pathLength="1" d="M4 4l16 16"/></svg>`;
 }
 function eyesGlyph(on, seen) {
   if (!on)
@@ -1750,6 +1950,7 @@ function renderHome(root) {
   const eyesOn = Boolean(gaze?.running);
   const seen = eyesOn && Boolean(prediction?.face_detected);
   const glyph = eyesGlyph(eyesOn, seen);
+  const kept = root.querySelector("#home-primary");
   root.innerHTML = `
     <div class="home-grid">
       <section class="chassis" aria-label="Voice">
@@ -1777,9 +1978,23 @@ function renderHome(root) {
       </section>
     </div>
     `;
-  query3(root, "#home-primary")?.addEventListener("click", () => {
-    toggleListening();
-  });
+  let primary = query3(root, "#home-primary");
+  if (primary && kept) {
+    const next = primary;
+    next.replaceWith(kept);
+    kept.offsetWidth;
+    kept.className = next.className;
+    kept.title = next.title;
+    kept.setAttribute("aria-label", next.getAttribute("aria-label") ?? "");
+    kept.querySelector("svg")?.setAttribute("class", next.querySelector("svg")?.getAttribute("class") ?? "");
+    primary = kept;
+  }
+  if (primary && !primary.dataset.bound) {
+    primary.dataset.bound = "1";
+    primary.addEventListener("click", () => {
+      toggleListening();
+    });
+  }
   query3(root, "#home-eyes")?.addEventListener("change", () => {
     toggleEyes();
   });
@@ -1886,10 +2101,10 @@ function renderSessions(root) {
         </div>
         <div class="list-scroll">
           ${state.sessions.map((session) => `
-            <button class="list-item ${session.session_id === selectedId ? "selected" : ""}" data-sid="${esc3(session.session_id)}" type="button">
-              <strong style="font-family:var(--or-font-mono);font-size:0.76rem;">${esc3(session.session_id.slice(0, 14))}</strong>
+            <button class="list-item ${session.session_id === selectedId ? "selected" : ""}" data-sid="${esc4(session.session_id)}" type="button">
+              <strong style="font-family:var(--or-font-mono);font-size:0.76rem;">${esc4(session.session_id.slice(0, 14))}</strong>
               <span class="telemetry">${session.click_count} clicks (${session.recall != null ? `${Math.round(session.recall * 100)}%` : "--"})</span>
-              <span class="telemetry">${esc3(session.apps.slice(0, 2).join(", ") || "no apps")}</span>
+              <span class="telemetry">${esc4(session.apps.slice(0, 2).join(", ") || "no apps")}</span>
             </button>
           `).join("") || '<span class="muted" style="padding:12px;">No sessions</span>'}
         </div>
@@ -1897,7 +2112,7 @@ function renderSessions(root) {
       <div class="sessions-col" style="background:var(--or-bg);">
         <div class="viewport-bar">
           <strong>Inspector</strong>
-          <span class="telemetry">${activeRow ? `#${activeRow.idx} | ${esc3(screen.app ?? "unknown")} | ${(screen.candidates ?? []).length} boxes` : "No event"}</span>
+          <span class="telemetry">${activeRow ? `#${activeRow.idx} | ${esc4(screen.app ?? "unknown")} | ${(screen.candidates ?? []).length} boxes` : "No event"}</span>
         </div>
         <div class="viewport-stage">
           <div class="viewport-canvas-wrap"><canvas id="session-canvas" style="cursor:crosshair;"></canvas></div>
@@ -1926,12 +2141,12 @@ function renderSessions(root) {
     const it = row.ev.interaction ?? {};
     const tag = it.accepted === true ? "OK" : it.accepted === false ? "REJ" : "NEW";
     const hit = it.kind === "click" ? row.covered ? " [HIT]" : " [MISS]" : "";
-    return `<button class="list-item ${pos === position ? "selected" : ""}" data-pos="${pos}" type="button"><span class="telemetry">#${String(row.idx).padStart(3, "0")} ${esc3(it.kind ?? "frame")} ${tag}${hit}</span></button>`;
+    return `<button class="list-item ${pos === position ? "selected" : ""}" data-pos="${pos}" type="button"><span class="telemetry">#${String(row.idx).padStart(3, "0")} ${esc4(it.kind ?? "frame")} ${tag}${hit}</span></button>`;
   }).join("") || '<span class="muted" style="padding:12px;">No events</span>'}
         </div>
         <div class="panel-section" style="border-top:1px solid var(--or-border-soft);padding:14px;">
-          <div class="telemetry">Target: ${esc3(interaction.target ?? "none")}</div>
-          <div class="telemetry">Accepted: ${esc3(String(interaction.accepted))}</div>
+          <div class="telemetry">Target: ${esc4(interaction.target ?? "none")}</div>
+          <div class="telemetry">Accepted: ${esc4(String(interaction.accepted))}</div>
           <div class="row-gap">
             <button id="ev-accept-btn" class="btn btn-sm" type="button" ${activeRow ? "" : "disabled"}>Accept (A)</button>
             <button id="ev-reject-btn" class="btn btn-sm" type="button" ${activeRow ? "" : "disabled"}>Reject (R)</button>
@@ -2165,115 +2380,9 @@ function renderCommandsPane() {
   }
   return state.commands.map((cat) => `
       <section class="settings-card">
-        <h2 class="h-serif">${esc3(cat.title)}</h2>
-        ${(cat.commands || []).map((cmd) => `<div class="field-row"><div class="field-label"><strong>${esc3(cmd.phrase)}</strong><small>${esc3(cmd.description || "")}</small></div></div>`).join("")}
+        <h2 class="h-serif">${esc4(cat.title)}</h2>
+        ${(cat.commands || []).map((cmd) => `<div class="field-row"><div class="field-label"><strong>${esc4(cmd.phrase)}</strong><small>${esc4(cmd.description || "")}</small></div></div>`).join("")}
       </section>`).join("");
-}
-function activityOutcome(item) {
-  if (!item.success)
-    return { name: "alert", label: "Failed", color: "var(--or-negative)" };
-  if (item.route === "undo" || /^undo\b/i.test(item.transcript)) {
-    return { name: "undo", label: "Undone", color: "var(--or-warning)" };
-  }
-  return { name: "check", label: "Done", color: "var(--or-positive)" };
-}
-function activityKind(item) {
-  const tier = String(item.tier || "").toLowerCase();
-  const route = String(item.route || "").toLowerCase();
-  if (tier === "d1_system1")
-    return "d1 System-1";
-  if (tier === "llm_vision")
-    return "Screenshot LLM";
-  if (tier === "llm" || route === "assistant" || route === "terminal" || route === "browser_agent")
-    return "LLM";
-  if (tier === "vlm" || route === "gaze_vlm_click")
-    return "Vision";
-  if (route === "gaze_vlm_miss")
-    return "No target";
-  if (route === "unmatched")
-    return "Unmatched";
-  if (route === "dictation")
-    return "Dictation";
-  if (route === "deterministic" || tier === "direct")
-    return "Action";
-  return route ? route.replace(/_/g, " ") : "";
-}
-function activityTime(iso) {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
-}
-function activityBreakdown(item) {
-  const d = item.details && typeof item.details === "object" ? item.details : {};
-  const rows = [];
-  const route = String(item.route || "").trim();
-  const tier = String(d["via"] ?? item.tier ?? "").trim();
-  const intent = String(d["intent"] ?? "").trim();
-  const target = String(d["target"] ?? item.target ?? "").trim();
-  const action = String(d["action"] ?? "").trim();
-  const command = String(d["command"] ?? "").trim();
-  const rawX = d["x"];
-  const rawY = d["y"];
-  const hasCoords = rawX !== undefined && rawY !== undefined && Number.isFinite(Number(rawX)) && Number.isFinite(Number(rawY));
-  const res = String(item.result || "").trim();
-  const ms = Number(item.latency_ms || 0);
-  rows.push(["Path", activityKind(item) || route || "Action"]);
-  if (route)
-    rows.push(["Route", route]);
-  if (tier && tier !== route)
-    rows.push(["Engine", tier]);
-  if (intent)
-    rows.push(["LLM intent", intent]);
-  if (target)
-    rows.push(["Target", target]);
-  if (action)
-    rows.push(["Action", action]);
-  if (hasCoords)
-    rows.push(["Coordinates", `(${Math.round(Number(rawX))}, ${Math.round(Number(rawY))})`]);
-  if (command)
-    rows.push(["Command", command]);
-  if (res)
-    rows.push([item.success === false ? "Error" : "Outcome", res]);
-  if (ms > 0)
-    rows.push(["Latency", ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${Math.round(ms)}ms`]);
-  const steps = d["steps"];
-  if (Array.isArray(steps) && steps.length) {
-    const joined = steps.map((s) => {
-      const rec = s;
-      return `${String(rec["route"] ?? "")}: ${String(rec["detail"] ?? "")}`;
-    }).join(" -> ");
-    rows.push(["Steps", joined]);
-  }
-  return `
-    <dl class="act-breakdown">
-      ${rows.map(([k, v]) => `<dt>${esc3(k)}</dt><dd>${esc3(v)}</dd>`).join("")}
-    </dl>
-  `;
-}
-function activityRow(item) {
-  const id = String(item.id || item.created_at || "");
-  const open = state.expandedActivity.has(id);
-  const outcome = activityOutcome(item);
-  const heard = item.transcript.trim() || item.result.trim();
-  const kind = activityKind(item);
-  const res = item.result.trim();
-  const ms = Number(item.latency_ms || 0);
-  const timing = ms >= 100 ? `${(ms / 1000).toFixed(1)}s` : "";
-  const parts = [];
-  if (kind)
-    parts.push(kind);
-  if (res && res !== heard)
-    parts.push(res);
-  if (timing)
-    parts.push(timing);
-  const detail = parts.length ? `<br><span class="n">${esc3(parts.join(" - "))}</span>` : "";
-  return `<li class="act-item ${open ? "open" : ""}">
-    <button class="act-head" type="button" data-act-id="${esc3(id)}" aria-expanded="${open}">
-      <span role="img" aria-label="${outcome.label}" title="${outcome.label}" style="display:inline-flex;color:${outcome.color}">${icon(outcome.name)}</span>
-      <span class="m" style="flex:1 1 120px;min-width:0">${esc3(heard)}${detail}</span>
-      <time class="t" datetime="${esc3(item.created_at)}">${esc3(activityTime(item.created_at))}</time>
-    </button>
-    ${open ? activityBreakdown(item) : ""}
-  </li>`;
 }
 function watchActivity() {
   if (state.activityTimer !== null)
@@ -2283,6 +2392,7 @@ function watchActivity() {
       if (state.activityTimer !== null) {
         clearInterval(state.activityTimer);
         state.activityTimer = null;
+        state.activityLimit = 25;
       }
       return;
     }
@@ -2303,27 +2413,21 @@ function renderActivity(root) {
   const items = state.history;
   root.innerHTML = `
     <section class="oled" aria-label="Activity">
-      ${items.length ? `<ul class="log" aria-label="Recent actions">${items.map(activityRow).join("")}</ul>` : '<div class="muted" style="padding:48px 0;text-align:center">No activity yet</div>'}
+      ${items.length ? renderTrace(items, { open: state.activityOpen, limit: state.activityLimit }) : '<div class="muted" style="padding:48px 0;text-align:center">No activity yet</div>'}
     </section>
   `;
-  root.querySelectorAll("[data-act-id]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const id = btn.dataset.actId ?? "";
-      if (state.expandedActivity.has(id))
-        state.expandedActivity.delete(id);
-      else
-        state.expandedActivity.add(id);
-      renderActivity(root);
-    });
+  bindTrace(root, state.activityOpen, () => {
+    state.activityLimit += 25;
+    renderView();
   });
   watchActivity();
 }
 function setRow(label, help, control) {
-  return `<div class="field-row"${help ? ` title="${esc3(help)}"` : ""}><div class="field-label"><strong>${esc3(label)}</strong></div>${control}</div>`;
+  return `<div class="field-row"${help ? ` title="${esc4(help)}"` : ""}><div class="field-label"><strong>${esc4(label)}</strong></div>${control}</div>`;
 }
 function setSwitch(key, label) {
   const on = Boolean(state.config[key]);
-  return `<label class="sw" title="${esc3(label)}"><input type="checkbox" role="switch" aria-label="${esc3(label)}" data-setting-key="${esc3(key)}" data-setting-type="bool" ${on ? "checked" : ""}><span class="trk"></span></label>`;
+  return `<label class="sw" title="${esc4(label)}"><input type="checkbox" role="switch" aria-label="${esc4(label)}" data-setting-key="${esc4(key)}" data-setting-type="bool" ${on ? "checked" : ""}><span class="trk"></span></label>`;
 }
 function keyLabel(code) {
   const raw = String(code).replace(/^KEY_/, "").replace(/_/g, " ").toLowerCase();
@@ -2378,15 +2482,15 @@ function renderLlmSettingsPane() {
   } else if (models.length > 0 && models.length <= 40) {
     modelControl = `
       <select id="llm-model-select" aria-label="Model" style="min-width:240px;">
-        <option value="">Default${opts?.current_model ? ` (${esc3(opts.current_model)})` : ""}</option>
-        ${models.map((m) => `<option value="${esc3(m.value)}" ${m.value === curModel ? "selected" : ""}>${esc3(m.name)}</option>`).join("")}
+        <option value="">Default${opts?.current_model ? ` (${esc4(opts.current_model)})` : ""}</option>
+        ${models.map((m) => `<option value="${esc4(m.value)}" ${m.value === curModel ? "selected" : ""}>${esc4(m.name)}</option>`).join("")}
       </select>
     `;
   } else {
     modelControl = `
-      <input id="llm-model-select" list="llm-model-datalist" type="text" aria-label="Model" placeholder="Search models" value="${esc3(curModel)}" style="min-width:280px;">
+      <input id="llm-model-select" list="llm-model-datalist" type="text" aria-label="Model" placeholder="Search models" value="${esc4(curModel)}" style="min-width:280px;">
       <datalist id="llm-model-datalist">
-        ${models.map((m) => `<option value="${esc3(m.value)}">${esc3(m.name)}</option>`).join("")}
+        ${models.map((m) => `<option value="${esc4(m.value)}">${esc4(m.name)}</option>`).join("")}
       </datalist>
     `;
   }
@@ -2399,12 +2503,12 @@ function renderLlmSettingsPane() {
           <small>Best available provider.</small>
         </button>
         ${providers.map((p) => `
-          <button class="provider-card ${p.id === llm.active_id ? "selected" : ""}" data-llm-select="${esc3(p.id)}" type="button">
+          <button class="provider-card ${p.id === llm.active_id ? "selected" : ""}" data-llm-select="${esc4(p.id)}" type="button">
             <div class="provider-card-head">
-              <strong>${esc3(p.name)}</strong>
+              <strong>${esc4(p.name)}</strong>
               ${p.ready ? `<span class="setup-ok" title="Ready" aria-label="Ready">${icon("check")}</span>` : ""}
             </div>
-            <small>${esc3(p.description)}</small>
+            <small>${esc4(p.description)}</small>
           </button>
         `).join("")}
       </div>
@@ -2415,13 +2519,13 @@ function renderLlmSettingsPane() {
           <button id="llm-refresh-models" class="icon-key" type="button" aria-label="Refresh models" title="Refresh models" ${state.llmOptionsLoading ? 'disabled aria-busy="true"' : ""}>${icon("reset")}</button>
         </div>
       </div>
-      ${opts?.error ? `<p class="telemetry">${esc3(opts.error)}</p>` : ""}
+      ${opts?.error ? `<p class="telemetry">${esc4(opts.error)}</p>` : ""}
       <div class="field-row" title="Deeper reasoning is slower.">
         <div class="field-label"><strong>Reasoning effort</strong></div>
         <div class="seg-group">
           ${efforts.map((ef) => `
-            <button class="seg-btn ${ef.value === curEffort ? "active" : ""}" data-llm-effort="${esc3(ef.value)}" type="button" aria-pressed="${ef.value === curEffort}">
-              ${esc3(ef.name)}
+            <button class="seg-btn ${ef.value === curEffort ? "active" : ""}" data-llm-effort="${esc4(ef.value)}" type="button" aria-pressed="${ef.value === curEffort}">
+              ${esc4(ef.name)}
             </button>
           `).join("")}
         </div>
@@ -2433,7 +2537,7 @@ function renderSettings(root, pane) {
   const tab = pane.tab;
   const tabsHtml = `
     <div class="seg-group" role="tablist" aria-label="Settings sections" style="align-self:flex-start">
-      ${SETTINGS_TABS.map((t) => `<button class="seg-btn ${tab === t.id ? "active" : ""}" role="tab" aria-selected="${tab === t.id}" data-set-tab="${esc3(t.id)}" type="button">${esc3(t.label)}</button>`).join("")}
+      ${SETTINGS_TABS.map((t) => `<button class="seg-btn ${tab === t.id ? "active" : ""}" role="tab" aria-selected="${tab === t.id}" data-set-tab="${esc4(t.id)}" type="button">${esc4(t.label)}</button>`).join("")}
     </div>
   `;
   let bodyHtml = "";
@@ -2445,7 +2549,7 @@ function renderSettings(root, pane) {
     const always = Boolean(state.config["always_on_voice"]);
     const ptt = state.schema.find((s) => s.key === "ptt_hotkey");
     const pttVal = state.config["ptt_hotkey"] !== undefined ? state.config["ptt_hotkey"] : ptt?.default;
-    const pttControl = ptt && ptt.options && ptt.options.length ? `<select data-setting-key="ptt_hotkey" data-setting-type="str" aria-label="Key to hold">${ptt.options.map((o) => `<option value="${esc3(o)}" ${o === pttVal ? "selected" : ""}>${esc3(keyLabel(o))}</option>`).join("")}</select>` : "";
+    const pttControl = ptt && ptt.options && ptt.options.length ? `<select data-setting-key="ptt_hotkey" data-setting-type="str" aria-label="Key to hold">${ptt.options.map((o) => `<option value="${esc4(o)}" ${o === pttVal ? "selected" : ""}>${esc4(keyLabel(o))}</option>`).join("")}</select>` : "";
     const model = state.models;
     bodyHtml = `
       <section class="settings-card">
@@ -2458,7 +2562,7 @@ function renderSettings(root, pane) {
       </section>
       <section class="settings-card">
         <h2 class="h-serif">Speech</h2>
-        <div class="field-row" title="${esc3(model?.name || "Parakeet TDT 0.6B v3")}">
+        <div class="field-row" title="${esc4(model?.name || "Parakeet TDT 0.6B v3")}">
           <div class="field-label"><strong>Speech model</strong></div>
           ${model?.ready ? `<span class="setup-ok" title="Ready" aria-label="Ready">${icon("check")}</span>` : '<button id="set-dl-model" class="btn btn-sm" type="button">Download</button>'}
         </div>
@@ -2467,7 +2571,7 @@ function renderSettings(root, pane) {
         <h2 class="h-serif">Privacy</h2>
         ${setRow("Save clicks", "Stores click positions and screen outlines on this computer.", setSwitch("gaze_collect_enabled", "Save clicks to improve accuracy"))}
         ${setRow("History", "Removes every action from Activity. This cannot be undone.", state.deleteState === "confirm" ? '<span class="row-gap"><button id="set-del-yes" class="btn btn-danger btn-sm" type="button">Delete</button><button id="set-del-no" class="key" type="button">Cancel</button></span>' : '<button id="set-del" class="key" type="button">Delete</button>')}
-        ${state.note ? `<p class="telemetry" style="margin:4px 0 0">${esc3(state.note)}</p>` : ""}
+        ${state.note ? `<p class="telemetry" style="margin:4px 0 0">${esc4(state.note)}</p>` : ""}
       </section>
     `;
   }
@@ -2676,7 +2780,7 @@ function gatePreviewHtml(step, needsRestart) {
       <div class="gate-prompt-card">
         <div class="gate-prompt-ic">${icon(info[3])}</div>
         <div class="gate-prompt-copy">
-          <strong>${esc3(promptTitle)}</strong>
+          <strong>${esc4(promptTitle)}</strong>
           <p>Grant access in Privacy &amp; Security settings, located in System Settings.</p>
           <div class="gate-prompt-actions">
             <span class="gate-chip">Open System Settings</span>
@@ -2685,7 +2789,7 @@ function gatePreviewHtml(step, needsRestart) {
         </div>
       </div>
       <div class="gate-settings-card">
-        <div class="gate-settings-head">${esc3(paneTitle)}</div>
+        <div class="gate-settings-head">${esc4(paneTitle)}</div>
         <div class="gate-settings-row is-muted"><span>Other apps</span><span class="gate-mini-sw"></span></div>
         <div class="gate-settings-row is-active"><strong>Keyless</strong><span class="gate-mini-sw on"></span></div>
         <div class="gate-settings-row is-muted"><span>Other apps</span><span class="gate-mini-sw"></span></div>
@@ -2732,11 +2836,11 @@ function renderPermissionGate(steps) {
     const ready = s.state === "granted" && !s.needs_restart;
     const isCurrent = active !== undefined && active.id === s.id;
     return `
-        <button class="gate-row ${isCurrent ? "is-current" : ""} ${ready ? "is-ready" : ""}" type="button" data-gate-step="${esc3(s.id)}">
+        <button class="gate-row ${isCurrent ? "is-current" : ""} ${ready ? "is-ready" : ""}" type="button" data-gate-step="${esc4(s.id)}">
           <span class="gate-row-ic">${icon(info[3])}</span>
           <span class="gate-row-copy">
-            <strong>${esc3(info[0])}</strong>
-            <small>${esc3(info[1])}</small>
+            <strong>${esc4(info[0])}</strong>
+            <small>${esc4(info[1])}</small>
           </span>
           <span class="gate-pill ${ready ? "on" : ""}" aria-label="${ready ? "Allowed" : "Required"}"></span>
         </button>
@@ -2747,7 +2851,7 @@ function renderPermissionGate(steps) {
       <section class="gate-left">
         <h1 class="gate-title">Let's get you set up</h1>
         <div class="gate-rows">${rowsHtml}</div>
-        <button id="gate-primary" class="gate-primary" type="button">${esc3(primaryLabel)}</button>
+        <button id="gate-primary" class="gate-primary" type="button">${esc4(primaryLabel)}</button>
       </section>
       <section class="gate-right" aria-hidden="true">
         ${gatePreviewHtml(active, restart)}

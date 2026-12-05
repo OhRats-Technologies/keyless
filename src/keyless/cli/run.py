@@ -48,7 +48,6 @@ def run_all(
     ),
     firefox_port: int | None = typer.Option(None, help="Browser DOM WebSocket bridge port (default 8765)"),
     no_firefox_bridge: bool = typer.Option(False, help="Disable Tier-0 browser WebSocket DOM bridge"),
-    no_playwright_browser: bool = typer.Option(False, help="Disable Playwright voice browser agent"),
     pop_peak: float | None = typer.Option(None, help="Pop detector peak threshold"),
     pop_rms: float | None = typer.Option(None, help="Pop detector RMS threshold"),
     dictate_unprefixed: bool = typer.Option(False, help="Type unprefixed speech directly"),
@@ -84,7 +83,6 @@ def run_all(
         eye_mouse=eye_mouse,
         firefox_port=firefox_port,
         no_firefox_bridge=no_firefox_bridge,
-        no_playwright_browser=no_playwright_browser,
         pop_peak=pop_peak,
         pop_rms=pop_rms,
     )

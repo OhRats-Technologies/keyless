@@ -11,9 +11,9 @@ description: >-
 
 # macOS permissions / TCC flow
 
-Required: camera, microphone, Accessibility. Optional: Screen Recording. Never
-ask for Input Monitoring: Accessibility grants the event access our hotkeys
-need. Open one Settings pane at a time (parallel panes steal focus from each
+Required: camera, microphone, Accessibility. Optional: Screen Recording.
+Input Monitoring is only needed for listen-only event taps (passive click
+capture), so request it when that feature is on. Open one Settings pane at a time (parallel panes steal focus from each
 other). TCC caches grants per process, so a grant flipped in System Settings
 needs an app restart to apply.
 
@@ -28,7 +28,8 @@ with `tccutil reset <service> party.ohrats.Keyless`.
 (`renderSetupCard` in `src/keyless/web/static/`) with one row per missing
 grant. Rules:
 
-- Input Monitoring is filtered out on macOS (Accessibility covers it).
+- The setup card leaves Input Monitoring out; the feature that needs it
+  (passive click capture) requests it explicitly.
 - One accent button per card: the first missing row, or "Restart Keyless to
   apply" when any row has `needs_restart`. Others are ghost buttons.
 - Never tell the user to restart in prose. `needs_restart` is computed by

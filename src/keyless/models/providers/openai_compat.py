@@ -8,6 +8,7 @@ from typing import Sequence
 
 import httpx
 
+from keyless.models.reasoning import TAP, ThoughtStream, split_think
 from keyless.models.providers.base import (
     BaseProvider,
     ProviderCapabilities,
@@ -21,6 +22,35 @@ from keyless.models.providers.secrets import Secret, resolve_api_key
 logger = logging.getLogger(__name__)
 
 _TIMEOUT = httpx.Timeout(5.0, read=60.0)
+
+
+def _delta_text(value: object) -> str:
+    if isinstance(value, list):
+        return "".join(str(p.get("text", "")) for p in value if isinstance(p, dict))
+    return str(value or "")
+
+
+def _read_stream(response: httpx.Response, thought: ThoughtStream, name: str) -> str:
+    """Accumulate SSE deltas; reasoning goes to the tap, the answer is returned."""
+    import json as jsonlib
+
+    content = ""
+    reasoning = ""
+    for line in response.iter_lines():
+        if not line.startswith("data:"):
+            continue
+        data = line[5:].strip()
+        if data == "[DONE]":
+            break
+        try:
+            delta = jsonlib.loads(data)["choices"][0].get("delta") or {}
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            raise ProviderError(f"{name} returned an unexpected response.") from exc
+        content += _delta_text(delta.get("content"))
+        reasoning += _delta_text(delta.get("reasoning_content") or delta.get("reasoning"))
+        inline, _ = split_think(content)
+        thought.update("\n\n".join(p for p in (reasoning.strip(), inline) if p))
+    return split_think(content)[1]
 
 
 def _image_part(data: bytes) -> dict[str, object]:
@@ -141,6 +171,7 @@ class OpenAICompatProvider(BaseProvider):
         payload: dict[str, object] = {
             "model": self.model,
             "temperature": 0.1,
+            "stream": True,
             "messages": [
                 {"role": "system", "content": system},
                 {"role": "user", "content": user_content},
@@ -148,27 +179,24 @@ class OpenAICompatProvider(BaseProvider):
         }
         if json:
             payload["response_format"] = {"type": "json_object"}
+        thought = TAP.open(self.model)
         try:
             with self._client() as client:
-                response = client.post(f"{self.base_url}/chat/completions", json=payload)
+                with client.stream(
+                    "POST", f"{self.base_url}/chat/completions", json=payload
+                ) as response:
+                    if response.status_code in (401, 403):
+                        raise ProviderError(f"{self.display_name} rejected the API key.")
+                    if response.status_code >= 400:
+                        body = response.read().decode("utf-8", "replace")[:200]
+                        raise ProviderError(
+                            f"{self.display_name} returned HTTP {response.status_code}: {body}"
+                        )
+                    return _read_stream(response, thought, self.display_name)
         except httpx.HTTPError as exc:
             raise ProviderError(f"{self.display_name} request failed: {type(exc).__name__}") from exc
-        if response.status_code in (401, 403):
-            raise ProviderError(f"{self.display_name} rejected the API key.")
-        if response.status_code >= 400:
-            raise ProviderError(
-                f"{self.display_name} returned HTTP {response.status_code}: {response.text[:200]}"
-            )
-        try:
-            data = response.json()
-            content = data["choices"][0]["message"]["content"]
-        except (ValueError, KeyError, IndexError, TypeError) as exc:
-            raise ProviderError(f"{self.display_name} returned an unexpected response.") from exc
-        if isinstance(content, list):
-            content = "".join(
-                str(part.get("text", "")) for part in content if isinstance(part, dict)
-            )
-        return str(content).strip()
+        finally:
+            thought.close()
 
     def warm(self) -> None:
         # A cheap status probe is the useful warm-up for HTTP providers.

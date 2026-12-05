@@ -5,6 +5,7 @@ interface WebExtTab {
   windowId?: number;
   index: number;
   active: boolean;
+  status?: string;
   title?: string;
   url?: string;
 }
@@ -18,6 +19,11 @@ interface WebExtTabQuery {
 interface WebExtTabsApi {
   query(queryInfo: WebExtTabQuery): Promise<WebExtTab[]>;
   update(tabId: number, props: { active?: boolean; url?: string }): Promise<WebExtTab>;
+  get(tabId: number): Promise<WebExtTab>;
+  goBack(tabId: number): Promise<void>;
+  goForward(tabId: number): Promise<void>;
+  reload(tabId: number): Promise<void>;
+  captureVisibleTab(windowId: number, options: { format: 'jpeg' | 'png'; quality?: number }): Promise<string>;
   create(props: { url?: string; active?: boolean }): Promise<WebExtTab>;
   remove(tabIds: number | number[]): Promise<void>;
   sendMessage<T = unknown>(tabId: number, message: unknown): Promise<T>;
@@ -58,7 +64,15 @@ interface WebExtRuntimeApi {
   sendMessage(message: unknown): Promise<unknown>;
 }
 
+interface WebExtStorageApi {
+  local: {
+    get(keys: string | string[]): Promise<Record<string, unknown>>;
+    set(items: Record<string, unknown>): Promise<void>;
+  };
+}
+
 interface WebExtBrowserApi {
+  storage?: WebExtStorageApi;
   tabs: WebExtTabsApi;
   windows: WebExtWindowsApi;
   runtime: WebExtRuntimeApi;

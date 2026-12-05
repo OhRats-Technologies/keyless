@@ -41,17 +41,21 @@ FACE_LANDMARKER_URL = (
 # Retired STT assets (see models.catalog). Their on-disk config values are
 # replaced with the current defaults at load time so the app never points at
 # a model it no longer ships.
-_RETIRED_STT_MODEL_IDS = frozenset(
-    {"parakeet-unified-en-0.6b", "parakeet-tdt-0.6b-v2"}
-)
+_RETIRED_STT_MODEL_IDS = frozenset({"parakeet-tdt-0.6b-v2"})
+
+# Models replaced by an upgrade. Their files stay on disk (reversible), but the
+# selection moves to the English-only default.
+_UPGRADED_STT_MODEL_IDS = {"parakeet-tdt-0.6b-v3": "parakeet-unified-en-0.6b"}
 
 
 def _normalize_retired_stt(data: dict) -> None:
-    if data.get("stt_model_id") not in _RETIRED_STT_MODEL_IDS:
-        return
-    data["stt_model_id"] = AppConfig.__dataclass_fields__["stt_model_id"].default
-    data["stt_quantization"] = "int8"
-    data["stt_provider"] = "auto"
+    model = data.get("stt_model_id")
+    if model in _RETIRED_STT_MODEL_IDS:
+        data["stt_model_id"] = AppConfig.__dataclass_fields__["stt_model_id"].default
+        data["stt_quantization"] = "int8"
+        data["stt_provider"] = "auto"
+    elif model in _UPGRADED_STT_MODEL_IDS:
+        data["stt_model_id"] = _UPGRADED_STT_MODEL_IDS[model]
 
 
 @dataclass
@@ -80,9 +84,9 @@ class AppConfig:
     blink_threshold: float = 0.55
     use_gpu: bool = True
     # Phase 2: audio pop-click, speech-to-text, and LLM routing
-    ptt_hotkey: str = "KEY_RIGHTCTRL"
+    ptt_hotkey: str = "KEY_RIGHTALT"
     # D10: Parakeet is the only STT engine.
-    stt_model_id: str = "parakeet-tdt-0.6b-v3"
+    stt_model_id: str = "parakeet-unified-en-0.6b"
     # Pinned to the model asset; not user-configurable.
     stt_quantization: str = "int8"
     # auto = CUDA when the pinned runtime exposes it, otherwise CPU.
@@ -121,13 +125,11 @@ class AppConfig:
     gaze_crop_w: int = 680
     gaze_crop_h: int = 480
     gaze_keyword_threshold: float = 82.0
-    always_on_voice: bool = True
+    always_on_voice: bool = False
     enable_pop_click: bool = False
     require_command_prefix: bool = True
     firefox_bridge_enabled: bool = True
     firefox_bridge_port: int = 8765
-    playwright_browser_enabled: bool = False
-    playwright_auto_seed_firefox: bool = True
     # Phase 4: Local Underdog-Woof TTS & t3code-style update checks
     tts_enabled: bool = False
     sound_effects: bool = True

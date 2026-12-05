@@ -32,6 +32,9 @@ def _load_png(path: Path):  # type: ignore[no-untyped-def]
         raise RuntimeError(f"Could not decode screencapture output: {exc}") from exc
 
 
+HUD_WINDOW_TITLE = "Keyless HUD"
+
+
 class macOSScreenSource:
     def __init__(self) -> None:
         self._tmp = Path(tempfile.gettempdir()) / "keyless-screencap.png"
@@ -41,13 +44,34 @@ class macOSScreenSource:
 
         return PermissionState.UNKNOWN
 
+    @staticmethod
+    def _without_hud(Quartz):  # type: ignore[no-untyped-def]
+        """Composite every on-screen window except Keyless's own HUD (visible to the user's
+        screenshots, never to the agent). Returns None when the HUD is not on screen."""
+        info = Quartz.CGWindowListCopyWindowInfo(
+            Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID
+        )
+        ids, hud = [], False
+        for w in info or ():
+            if w.get(Quartz.kCGWindowName) == HUD_WINDOW_TITLE:
+                hud = True
+            else:
+                ids.append(w[Quartz.kCGWindowNumber])
+        if not hud:
+            return None
+        return Quartz.CGWindowListCreateImageFromArray(
+            Quartz.CGRectInfinite, ids, Quartz.kCGWindowImageDefault
+        )
+
     def _capture_quartz(self):  # type: ignore[no-untyped-def]
-        """Fast (~22ms) in-memory Retina capture via Quartz CGDisplayCreateImage."""
+        """Fast (~22ms) in-memory Retina capture; the Keyless HUD is left out."""
         try:
             import Quartz  # type: ignore[import-not-found]
             import numpy as np
 
-            img = Quartz.CGDisplayCreateImage(Quartz.CGMainDisplayID())
+            img = self._without_hud(Quartz)
+            if img is None:
+                img = Quartz.CGDisplayCreateImage(Quartz.CGMainDisplayID())
             if img is None:
                 return None
             w = int(Quartz.CGImageGetWidth(img))

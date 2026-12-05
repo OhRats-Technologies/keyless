@@ -1,6 +1,6 @@
 """Native macOS floating desktop HUD (NSPanel) for live voice + LLM feedback.
 
-Renders a non-activating, click-through dark glass overlay near the top-center
+Renders a non-activating, draggable glass overlay near the top-center
 of the primary display across all Spaces and full-screen apps. Shows:
 - Live microphone activity meter + partial/final transcript.
 - Cluely-style LLM reasoning/action badge and response card.
@@ -16,10 +16,13 @@ import math
 import os
 import subprocess
 import sys
+import textwrap
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from keyless.platform.macos.screen import HUD_WINDOW_TITLE
 
 _PHASE_LABELS = {
     "thinking": "Thinking",
@@ -39,6 +42,8 @@ class HudViewState:
     badge: str
     reasoning: str
     response: str
+    model: str = ""
+    thought_lines: tuple[str, ...] = ()
 
 
 def _read_json(path: Path) -> dict[str, Any] | None:
@@ -80,6 +85,8 @@ def compute_hud_state(
     phase = ""
     reasoning = ""
     response = ""
+    model = ""
+    thought_lines: tuple[str, ...] = ()
     asst = _read_json(data_dir / "assistant.json")
     if asst is not None:
         raw_phase = str(asst.get("phase", "")).strip().lower()
@@ -89,8 +96,15 @@ def compute_hud_state(
             phase = raw_phase
             reasoning = str(asst.get("reasoning", "")).strip()
             response = str(asst.get("response", "")).strip()
+            model = str(asst.get("model", "")).strip()
             if not response and phase == "thinking":
                 response = str(asst.get("transcript", "")).strip() or "Working on it..."
+
+    if phase == "thinking" and len(reasoning) > 48:
+        # Live reasoning stream: show the freshest words under a "Thinking..." label.
+        thought_lines = tuple(textwrap.wrap(" ".join(reasoning.split()), 54)[-4:])
+        response = ""
+        reasoning = "Thinking..."
 
     loud = rms > 0.012
     visible = bool(loud or transcript or phase)
@@ -104,6 +118,8 @@ def compute_hud_state(
         badge=badge,
         reasoning=reasoning,
         response=response,
+        model=model,
+        thought_lines=thought_lines,
     )
 
 
@@ -206,6 +222,7 @@ def _run_panel(data_dir: Path, parent_pid: int) -> None:
         "phase_t": 0.0,
         "visible": False,
         "height": pill_h,
+        "placed": False,
     }
 
     def _badge_colors(phase: str):
@@ -239,9 +256,10 @@ def _run_panel(data_dir: Path, parent_pid: int) -> None:
             bg = NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
                 NSMakeRect(0.5, 0.5, w - 1.0, h - 1.0), 18.0, 18.0
             )
-            NSColor.colorWithRed_green_blue_alpha_(0.04, 0.055, 0.05, 0.34).setFill()
+            # Only a faint tint: the blur behind the panel is the glass.
+            NSColor.colorWithRed_green_blue_alpha_(0.04, 0.055, 0.05, 0.10).setFill()
             bg.fill()
-            NSColor.colorWithWhite_alpha_(1.0, 0.22).setStroke()
+            NSColor.colorWithWhite_alpha_(1.0, 0.28).setStroke()
             bg.setLineWidth_(1.0)
             bg.stroke()
 
@@ -298,7 +316,46 @@ def _run_panel(data_dir: Path, parent_pid: int) -> None:
                     },
                 )
 
-                if hud.reasoning:
+                if hud.thought_lines:
+                    # LM Studio-style box: chevron + label + model, then lines fading upward.
+                    cx, cy = 16.0 + badge_w + 12.0, pill_h + 14.0
+                    chev = NSBezierPath.bezierPath()
+                    chev.moveToPoint_((cx, cy))
+                    chev.lineToPoint_((cx + 5.0, cy + 4.0))
+                    chev.lineToPoint_((cx, cy + 8.0))
+                    NSColor.colorWithWhite_alpha_(0.75, 1.0).setStroke()
+                    chev.setLineWidth_(1.5)
+                    chev.stroke()
+                    NSString.stringWithString_("Thinking...").drawInRect_withAttributes_(
+                        NSMakeRect(cx + 12.0, pill_h + 12.0, 90.0, 18.0),
+                        {
+                            NSFontAttributeName: NSFont.systemFontOfSize_weight_(12.0, 0.3),
+                            NSForegroundColorAttributeName: NSColor.colorWithWhite_alpha_(0.9, 1.0),
+                        },
+                    )
+                    if hud.model:
+                        NSString.stringWithString_(hud.model[-26:]).drawInRect_withAttributes_(
+                            NSMakeRect(cx + 100.0, pill_h + 13.0, w - cx - 116.0, 16.0),
+                            {
+                                NSFontAttributeName: NSFont.monospacedSystemFontOfSize_weight_(10.5, 0.0),
+                                NSForegroundColorAttributeName: NSColor.colorWithWhite_alpha_(0.55, 1.0),
+                            },
+                        )
+                    n = len(hud.thought_lines)
+                    NSColor.colorWithWhite_alpha_(1.0, 0.06).setFill()
+                    NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
+                        NSMakeRect(12.0, pill_h + 38.0, w - 24.0, n * 17.0 + 12.0), 8.0, 8.0
+                    ).fill()
+                    for i, text in enumerate(hud.thought_lines):
+                        fade = 0.18 + 0.82 * (i + 1) / n
+                        NSString.stringWithString_(text).drawInRect_withAttributes_(
+                            NSMakeRect(20.0, pill_h + 44.0 + i * 17.0, w - 40.0, 16.0),
+                            {
+                                NSFontAttributeName: NSFont.monospacedSystemFontOfSize_weight_(11.0, 0.0),
+                                NSForegroundColorAttributeName: NSColor.colorWithWhite_alpha_(0.92, fade),
+                            },
+                        )
+                elif hud.reasoning:
                     NSString.stringWithString_(hud.reasoning[:72]).drawInRect_withAttributes_(
                         NSMakeRect(16.0 + badge_w + 10.0, pill_h + 12.0, w - badge_w - 42.0, 18.0),
                         {
@@ -333,11 +390,12 @@ def _run_panel(data_dir: Path, parent_pid: int) -> None:
     panel.setOpaque_(False)
     panel.setHasShadow_(True)
     panel.setBackgroundColor_(NSColor.clearColor())
-    panel.setIgnoresMouseEvents_(True)
+    panel.setIgnoresMouseEvents_(False)
+    panel.setMovableByWindowBackground_(True)
     panel.setHidesOnDeactivate_(False)
-    # Exclude the HUD from screen capture (Quartz / screencapture / ScreenCaptureKit)
-    # so OCR and visual grounding can never read or click Keyless's own overlay.
-    panel.setSharingType_(NSWindowSharingNone)
+    # Visible to the user's own screenshots; Keyless's capture path leaves this window out by
+    # its title (platform/macos/screen.py) so the agent never sees its own overlay.
+    panel.setTitle_(HUD_WINDOW_TITLE)
     panel.setCollectionBehavior_(
         NSWindowCollectionBehaviorCanJoinAllSpaces
         | NSWindowCollectionBehaviorFullScreenAuxiliary
@@ -346,18 +404,25 @@ def _run_panel(data_dir: Path, parent_pid: int) -> None:
 
     panel.setAppearance_(NSAppearance.appearanceNamed_(NSAppearanceNameVibrantDark))
 
-    glass = NSVisualEffectView.alloc().initWithFrame_(NSMakeRect(0, 0, panel_w, pill_h))
-    glass.setMaterial_(NSVisualEffectMaterialHUDWindow)
-    glass.setBlendingMode_(NSVisualEffectBlendingModeBehindWindow)
-    glass.setState_(NSVisualEffectStateActive)
-    glass.setWantsLayer_(True)
-    if glass.layer() is not None:
-        glass.layer().setCornerRadius_(18.0)
-        glass.layer().setMasksToBounds_(True)
-
     view = HudCanvas.alloc().initWithFrame_(NSMakeRect(0, 0, panel_w, pill_h))
     view.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable)
-    glass.addSubview_(view)
+    try:
+        # macOS 26+: real Liquid Glass.
+        glass = objc.lookUpClass("NSGlassEffectView").alloc().initWithFrame_(
+            NSMakeRect(0, 0, panel_w, pill_h)
+        )
+        glass.setCornerRadius_(18.0)
+        glass.setContentView_(view)
+    except Exception:
+        glass = NSVisualEffectView.alloc().initWithFrame_(NSMakeRect(0, 0, panel_w, pill_h))
+        glass.setMaterial_(NSVisualEffectMaterialHUDWindow)
+        glass.setBlendingMode_(NSVisualEffectBlendingModeBehindWindow)
+        glass.setState_(NSVisualEffectStateActive)
+        glass.setWantsLayer_(True)
+        if glass.layer() is not None:
+            glass.layer().setCornerRadius_(18.0)
+            glass.layer().setMasksToBounds_(True)
+        glass.addSubview_(view)
     panel.setContentView_(glass)
 
     def _position_panel(height: float) -> None:
@@ -365,8 +430,15 @@ def _run_panel(data_dir: Path, parent_pid: int) -> None:
         if screen is None:
             return
         vf = screen.visibleFrame()
-        x = vf.origin.x + (vf.size.width - panel_w) * 0.5
-        y = vf.origin.y + vf.size.height - height - 14.0
+        if state_box["placed"]:
+            # Keep wherever the user dragged it: grow downward from the current top edge.
+            cur = panel.frame()
+            x = cur.origin.x
+            y = cur.origin.y + cur.size.height - height
+        else:
+            x = vf.origin.x + (vf.size.width - panel_w) * 0.5
+            y = vf.origin.y + vf.size.height - height - 14.0
+            state_box["placed"] = True
         panel.setFrame_display_(NSMakeRect(x, y, panel_w, height), True)
         glass.setFrame_(NSMakeRect(0, 0, panel_w, height))
         view.setFrame_(NSMakeRect(0, 0, panel_w, height))
@@ -382,8 +454,11 @@ def _run_panel(data_dir: Path, parent_pid: int) -> None:
             state_box["phase_t"] += 0.05
 
             if hud.visible:
-                lines = max(1, min(4, math.ceil(len(hud.response) / 58))) if hud.response else 0
-                target_h = pill_h + (44.0 + lines * 19.0 if hud.phase else 0.0)
+                if hud.thought_lines:
+                    target_h = pill_h + 52.0 + len(hud.thought_lines) * 17.0
+                else:
+                    lines = max(1, min(4, math.ceil(len(hud.response) / 58))) if hud.response else 0
+                    target_h = pill_h + (44.0 + lines * 19.0 if hud.phase else 0.0)
                 if not state_box["visible"] or abs(target_h - state_box["height"]) > 1.0:
                     state_box["height"] = target_h
                     _position_panel(target_h)

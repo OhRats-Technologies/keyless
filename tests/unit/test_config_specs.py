@@ -232,9 +232,16 @@ def test_retired_stt_defaults_migrate_only_for_retired_models() -> None:
     assert retired.stt_quantization == "int8"
     assert retired.stt_provider == "auto"
 
-    current = AppConfig.from_mapping(
+    upgraded = AppConfig.from_mapping(
         {"stt_model_id": "parakeet-tdt-0.6b-v3", "stt_provider": "cpu"}
     )
+    assert upgraded.stt_model_id == default.stt_model_id
+    assert upgraded.stt_provider == "cpu"
+
+    current = AppConfig.from_mapping(
+        {"stt_model_id": "parakeet-unified-en-0.6b", "stt_provider": "cpu"}
+    )
+    assert current.stt_model_id == "parakeet-unified-en-0.6b"
     assert current.stt_provider == "cpu"
 
 

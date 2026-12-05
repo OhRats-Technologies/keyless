@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Sequence
 
 from keyless.models.d1_system1 import find_d1_python
+from keyless.models.reasoning import TAP
 from keyless.models.providers.base import (
     BaseProvider,
     LatencyClass,
@@ -169,7 +170,7 @@ class MlxVlmProvider(BaseProvider):
             "system": system,
             "user": user,
             "images_b64": [base64.b64encode(img).decode("ascii") for img in images],
-            "max_tokens": 256 if not json else 192,
+            "max_tokens": 8192,
             "temperature": 0.0 if json else 0.1,
             "enable_thinking": self.enable_thinking,
         }
@@ -196,6 +197,9 @@ class MlxVlmProvider(BaseProvider):
             raise ProviderError(f"Invalid MLX-VLM worker response: {exc}") from exc
         if not resp.get("ok"):
             raise ProviderError(str(resp.get("error", "MLX-VLM completion failed.")))
+        stream = TAP.open(self.model)
+        stream.update(str(resp.get("reasoning", "")))
+        stream.close()
         return str(resp.get("content", "")).strip()
 
     def close(self) -> None:

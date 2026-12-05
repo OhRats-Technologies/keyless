@@ -6,12 +6,28 @@
   const tabCount = document.getElementById('tabCount');
   const scrollTopBtn = document.getElementById('scrollTop');
 
+  const agentCard = document.getElementById('agent');
+  const agentGoal = document.getElementById('agentGoal');
+  const agentStep = document.getElementById('agentStep');
+  const agentStop = document.getElementById('agentStop');
+
+  function renderAgent(agent) {
+    const running = Boolean(agent && agent.state === 'running');
+    if (agentCard) agentCard.hidden = !running;
+    if (!running) return;
+    if (agentGoal) agentGoal.textContent = agent.goal || 'Working';
+    const steps = Array.isArray(agent.steps) ? agent.steps : [];
+    const last = steps[steps.length - 1];
+    if (agentStep) agentStep.textContent = last ? [last.label, last.detail].filter(Boolean).join(' ') : 'Starting';
+  }
+
   let wsConnected = false;
   try {
     if (api && api.runtime && api.runtime.sendMessage) {
       const resp = await api.runtime.sendMessage({ type: 'get_bridge_status' });
       if (resp && typeof resp === 'object' && 'connected' in resp) {
         wsConnected = Boolean(resp.connected);
+        renderAgent(resp.agent);
       }
     }
   } catch {
@@ -29,6 +45,15 @@
   } catch {
     // Ignore tab query errors on restricted pages.
   }
+
+  agentStop?.addEventListener('click', async () => {
+    try {
+      await api.runtime.sendMessage({ type: 'agent_stop' });
+    } catch {
+      // Stop is idempotent; the daemon may already be idle.
+    }
+    if (agentCard) agentCard.hidden = true;
+  });
 
   scrollTopBtn?.addEventListener('click', async () => {
     try {

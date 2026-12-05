@@ -44,7 +44,6 @@ LAYOUT = _layout()
 def _config(**overrides: object) -> AppConfig:
     values = dict(
         firefox_bridge_enabled=False,
-        playwright_browser_enabled=False,
         gaze_collect_enabled=False,
         tts_enabled=False,
         gaze_vlm_enabled=False,
@@ -97,10 +96,12 @@ class FakeBridge:
         self.stopped = 0
         self.is_connected = False
         self.bound_port = 8765
+        self.port = 8765
         self.frames: list[tuple[float, float, int, int, int, int]] = []
 
-    def start(self) -> None:
+    def start(self) -> bool:
         self.started = True
+        return True
 
     def stop(self) -> None:
         self.stopped += 1

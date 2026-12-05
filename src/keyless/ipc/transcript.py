@@ -196,6 +196,7 @@ def write_assistant_state(
     action: str = "",
     target: str = "",
     coords: tuple[int, int] | None = None,
+    model: str = "",
 ) -> AssistantState | None:
     previous = read_assistant_state(path)
     state = AssistantState(
@@ -220,6 +221,7 @@ def write_assistant_state(
                     "reasoning": state.reasoning,
                     "response": state.response,
                     "action": state.action,
+                    "model": model,
                     "target": state.target,
                     "coords": list(state.coords) if state.coords is not None else None,
                     "seq": state.seq,

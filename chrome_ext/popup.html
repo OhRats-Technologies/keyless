@@ -88,6 +88,10 @@
         cursor: pointer;
       }
       button:hover, a.btn:hover { background: #2c323c; }
+      #agent[hidden] { display: none; }
+      .goal { margin-bottom: 4px; font-weight: 500; }
+      .step { color: var(--muted); margin-bottom: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      button.stop { flex: none; width: 100%; border-color: rgba(239, 68, 68, 0.5); }
     </style>
   </head>
   <body>
@@ -100,6 +104,11 @@
       <div class="row"><span class="label">Control UI</span><span class="val">127.0.0.1:8766</span></div>
       <div class="row"><span class="label">Active Tab</span><span id="tabTitle" class="val">-</span></div>
       <div class="row"><span class="label">Open Tabs</span><span id="tabCount" class="val">-</span></div>
+    </div>
+    <div id="agent" class="card" hidden>
+      <div id="agentGoal" class="goal"></div>
+      <div id="agentStep" class="step"></div>
+      <button id="agentStop" class="stop" type="button">Stop agent</button>
     </div>
     <div class="actions">
       <a class="btn" href="http://127.0.0.1:8766" target="_blank" rel="noreferrer">Open UI</a>

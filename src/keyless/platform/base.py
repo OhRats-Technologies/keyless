@@ -33,9 +33,9 @@ class CameraPermissionDeniedError(RuntimeError):
 class Permission(str, Enum):
     """The OS privacy grants Keyless can ask for.
 
-    Accessibility is the only input-related grant: it also authorises the event
-    taps and synthetic input that would otherwise need Input Monitoring. There
-    is deliberately no ``INPUT_MONITORING`` member.
+    Accessibility authorises synthetic input and app control. Listen-only
+    event taps use Input Monitoring, which the permissions module probes
+    separately rather than listing here.
     """
 
     ACCESSIBILITY = "accessibility"

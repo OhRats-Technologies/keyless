@@ -21,6 +21,8 @@ from keyless.browser.bridge_protocol import (
     DOMCandidate,
     DomAction,
     ExecuteDomAction,
+    AgentStatus,
+    AgentStop,
     ExecuteMediaAction,
     GazeUpdate,
     GetActiveTab,
@@ -58,11 +60,14 @@ class BrowserBridge:
         host: str = "127.0.0.1",
         port: int = 8765,
         on_passive_click: Callable[[int, int], None] | None = None,
+        on_agent_stop: Callable[[], None] | None = None,
     ) -> None:
         self.host = host
         self.port = int(port)
         self.bound_port = self.port
+        self.is_bound = False
         self.on_passive_click = on_passive_click
+        self.on_agent_stop = on_agent_stop
         self._loop = asyncio.new_event_loop()
         self._clients: list[ServerConnection] = []
         self._pending_reqs: dict[str, asyncio.Future[CommandResponse]] = {}
@@ -75,12 +80,14 @@ class BrowserBridge:
             daemon=True,
         )
 
-    def start(self) -> None:
+    def start(self) -> bool:
+        """Start serving; True only when the socket is actually bound."""
         if self._thread.is_alive():
-            return
+            return self.is_bound
         self._started.clear()
         self._thread.start()
         self._started.wait(timeout=2.0)
+        return self.is_bound
 
     def stop(self) -> None:
         if not self._thread.is_alive():
@@ -110,6 +117,7 @@ class BrowserBridge:
         async with serve(self._handler, self.host, self.port) as server:
             if server.sockets:
                 self.bound_port = int(server.sockets[0].getsockname()[1])
+                self.is_bound = True
             self._started.set()
             await self._stop_future
 
@@ -128,6 +136,12 @@ class BrowserBridge:
                             self.on_passive_click(event.screen_x, event.screen_y)
                         except Exception as exc:
                             logger.debug("passive click callback failed: %s", exc)
+                elif isinstance(event, AgentStop):
+                    if self.on_agent_stop is not None:
+                        try:
+                            self.on_agent_stop()
+                        except Exception as exc:
+                            logger.debug("agent stop callback failed: %s", exc)
                 elif isinstance(event, CommandResponse):
                     fut = self._pending_reqs.pop(event.req_id, None)
                     if fut is not None and not fut.done():
@@ -186,6 +200,27 @@ class BrowserBridge:
         if resp is None or not resp.ok or resp.data is None:
             return None
         return resp.data
+
+    def request(self, command: BridgeCommand, timeout: float = 2.0) -> dict[str, Any]:
+        """Run an agent command and return its typed result; never raises.
+
+        The result always carries ``outcome`` (ok, unchanged, stale_ref, not_found,
+        failed, timeout) so callers branch on it instead of parsing errors.
+        """
+        resp = self._request_sync(command, timeout=timeout)
+        if resp is None:
+            outcome = "failed" if not self.is_connected else "timeout"
+            return {"outcome": outcome, "detail": "extension not reachable"}
+        data = dict(resp.data or {})
+        if not resp.ok:
+            data.setdefault("outcome", "failed")
+            data.setdefault("detail", resp.error or "")
+        data.setdefault("outcome", "ok")
+        return data
+
+    def push_agent_status(self, status: AgentStatus) -> None:
+        """Fire-and-forget update for the in-page agent panel."""
+        self._notify(status)
 
     def broadcast_gaze(
         self,

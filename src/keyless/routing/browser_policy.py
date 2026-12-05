@@ -1,7 +1,7 @@
 """Browser-runtime policy for voice transcripts.
 
 This layer decides whether an utterance belongs to the Playwright Firefox agent
-(confirmation, barge-in, gaze scrolling, deterministic reflexes, agentic goals)
+(barge-in, gaze scrolling, deterministic reflexes, agentic goals)
 and hands the side effect to the runtime. Everything else falls through to the
 pure parser and executor.
 """
@@ -18,14 +18,11 @@ if TYPE_CHECKING:
     from keyless.routing.gaze_tracker import GazeTracker
     from keyless.targeting import TargetingService
 
-_CONFIRM_YES = {"confirm", "yes", "approve", "do it", "go ahead", "proceed", "send it"}
-_CONFIRM_NO = {"cancel", "no", "stop", "abort", "never mind", "dont", "don't"}
 _BARGE_IN_STOP = {"stop", "cancel", "abort", "stop browsing", "never mind", "halt"}
 
 _EXPLICIT_BROWSE_PREFIXES = (
     "browse ",
     "browser ",
-    "playwright ",
     "search ",
     "google ",
     "look up ",
@@ -215,14 +212,6 @@ class BrowserVoicePolicy:
         if not cmd:
             return None
 
-        if runtime.agent.awaiting_confirmation:
-            if cmd in _CONFIRM_YES or norm in _CONFIRM_YES:
-                runtime.confirm(True)
-                return DispatchResult("browser_confirm", raw, "Confirmed browser action")
-            if cmd in _CONFIRM_NO or norm in _CONFIRM_NO:
-                runtime.confirm(False)
-                return DispatchResult("browser_confirm", raw, "Cancelled browser action")
-
         if runtime.agent.is_running and (
             cmd in _BARGE_IN_STOP
             or norm in _BARGE_IN_STOP
@@ -231,7 +220,10 @@ class BrowserVoicePolicy:
             runtime.cancel()
             return DispatchResult("browser_cancel", raw, "Cancelled active browser task")
 
-        in_browser = self._is_playwright_firefox_focused()
+        if runtime.agent.is_running and runtime.steer(raw):
+            return DispatchResult("browser_steer", raw, f"Added to the current goal: {raw}")
+
+        in_browser = self._browser_window_focused()
         if in_browser:
             self._sync_active_tab(runtime)
 
@@ -270,7 +262,7 @@ class BrowserVoicePolicy:
 
         return None
 
-    def _is_playwright_firefox_focused(self) -> bool:
+    def _browser_window_focused(self) -> bool:
         if self.runtime is None or not self.runtime.session.is_running:
             return False
         if self.targeting is not None:

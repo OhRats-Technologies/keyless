@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections.abc import Callable
 from enum import Enum
 
@@ -112,10 +113,41 @@ def render(kind: Earcon) -> np.ndarray:
 Player = Callable[[np.ndarray, int], None]
 
 
-def _sounddevice_player(samples: np.ndarray, rate: int) -> None:
-    import sounddevice as sd
+class _OpenStreamPlayer:
+    """One output stream kept open for the process lifetime.
 
-    sd.play(samples, samplerate=rate, blocking=False)
+    ``sd.play`` opens the device on every call (tens to hundreds of ms on macOS);
+    here a trigger only swaps a pointer the audio callback reads, so latency is
+    one audio block.
+    """
+
+    def __init__(self) -> None:
+        self._stream = None
+        self._lock = threading.Lock()
+        self._samples = np.zeros(0, dtype=np.float32)
+        self._pos = 0
+
+    def _callback(self, outdata, frames, _time, _status) -> None:  # type: ignore[no-untyped-def]
+        samples, pos = self._samples, self._pos
+        chunk = samples[pos : pos + frames]
+        outdata[: chunk.size, 0] = chunk
+        outdata[chunk.size :, 0] = 0.0
+        self._pos = pos + frames
+
+    def _open(self) -> None:
+        import sounddevice as sd
+
+        self._stream = sd.OutputStream(
+            samplerate=SAMPLE_RATE, channels=1, dtype="float32", latency="low",
+            callback=self._callback,
+        )
+        self._stream.start()
+
+    def __call__(self, samples: np.ndarray, rate: int) -> None:
+        with self._lock:
+            if self._stream is None:
+                self._open()
+            self._samples, self._pos = samples, 0
 
 
 class Earcons:
@@ -126,11 +158,13 @@ class Earcons:
         *,
         enabled: Callable[[], bool],
         volume: float = 0.5,
-        player: Player = _sounddevice_player,
+        player: Player | None = None,
     ) -> None:
         self._enabled = enabled
         self._volume = max(0.0, min(1.0, volume))
-        self._player = player
+        self._player = player or _OpenStreamPlayer()
+        self._enabled_at = float("-inf")
+        self._enabled_now = False
         self._cache: dict[Earcon, np.ndarray] = {}
         self._lock = threading.Lock()
 
@@ -143,9 +177,21 @@ class Earcons:
     def prerender(self) -> None:
         for kind in Earcon:
             self._samples(kind)
+        if isinstance(self._player, _OpenStreamPlayer):
+            try:
+                self._player(np.zeros(1, dtype=np.float32), SAMPLE_RATE)  # open the device now
+            except Exception as exc:
+                logger.debug("earcon device not opened: %s", exc)
+
+    def _is_enabled(self) -> bool:
+        now = time.monotonic()
+        if now - self._enabled_at >= 1.0:  # the setting is a file read; not on the hot path
+            self._enabled_at = now
+            self._enabled_now = bool(self._enabled())
+        return self._enabled_now
 
     def play(self, kind: Earcon) -> None:
-        if not self._enabled():
+        if not self._is_enabled():
             return
         try:
             self._player(self._samples(kind), SAMPLE_RATE)

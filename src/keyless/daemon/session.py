@@ -51,6 +51,8 @@ class _Bridge(_Stoppable, Protocol):
     @property
     def bound_port(self) -> int: ...
 
+    def start(self) -> bool: ...
+
 
 @dataclass
 class DaemonFactories:
@@ -171,11 +173,16 @@ class DaemonSession:
         self.lifecycle.apply(DaemonEvent.START)
         if self._bridge is not None:
             self._register(self._bridge.stop)
-            self._bridge.start()
-            self.console.print(
-                "[green]Browser bridge listening on "
-                f"ws://127.0.0.1:{self._bridge.bound_port}[/green]"
-            )
+            if self._bridge.start():
+                self.console.print(
+                    "[green]Browser bridge listening on "
+                    f"ws://127.0.0.1:{self._bridge.bound_port}[/green]"
+                )
+            else:
+                self.console.print(
+                    f"[yellow]Browser bridge port {self._bridge.port} is busy; "
+                    "another Keyless process owns it.[/yellow]"
+                )
         if self._pointer_mode is not None:
             self._register(self._pointer_mode.stop)
             self._pointer_mode.start()

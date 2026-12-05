@@ -6,7 +6,6 @@ import typer
 
 from keyless.cli import (
     audio,
-    browser,
     commands,
     doctor,
     gaze,
@@ -35,7 +34,6 @@ serve.register(app)
 doctor.register(app)
 commands.register(app)
 update.register(app)
-browser.register(app)
 providers.register(app)
 models.register(app)
 gaze.register(app)

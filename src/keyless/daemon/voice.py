@@ -216,12 +216,14 @@ class VoiceChain:
                 name="mlx-vlm-warmup",
                 daemon=True,
             ).start()
-        if self.config.playwright_browser_enabled:
+        if self.bridge is not None:
             self._browser_runtime = create_browser_runtime(
                 self.config,
                 text_provider=text_role.provider,
                 vision_provider=browser_vision,
                 speak=self._speak_browser,
+                bridge=self.bridge,
+                assistant_path=assistant_path_for(current_paths().transcript_path),
             )
         router = VoiceCommandRouter(
             pointer=self.pointer,
@@ -288,7 +290,7 @@ class VoiceChain:
                     self._native_hud = hud
             except Exception:
                 pass
-        self._earcons.play(Earcon.START)
+        self._earcons.play(Earcon.STOP)  # mic enabled: the key-release sound
         return True
 
     def _start_tts(self) -> None:
@@ -416,9 +418,43 @@ class VoiceChain:
             self._audio_svc.end_ptt()
 
         if current_host() == "macos":
-            # No macOS PTT tap yet; voice runs always-on.
+            from keyless.platform.macos.hotkeys import QuartzHotkeyMonitor, resolve_ptt_keycode
+
+            key, keycode = resolve_ptt_keycode(self.config.ptt_hotkey)
+            if keycode is None:
+                self.console.print(
+                    f"[yellow]No macOS keycode for {self.config.ptt_hotkey}; "
+                    "using always-on voice.[/yellow]"
+                )
+                self._audio_svc = None
+                self._start_always_on()
+                return
+            if key != self.config.ptt_hotkey.strip().upper():
+                self.console.print(
+                    f"[yellow]{self.config.ptt_hotkey} types text; using {key} for push-to-talk.[/yellow]"
+                )
+            from keyless.platform.macos.permissions import check_permission
+
+            if getattr(check_permission("accessibility").state, "value", "") != "granted":
+                self.console.print(
+                    "[yellow]Push-to-talk needs Accessibility; grant it in System Settings, "
+                    "or keep always-on voice on.[/yellow]"
+                )
+                self._audio_svc = None
+                self._start_always_on()
+                return
+            self._ptt = QuartzHotkeyMonitor(keycode, on_ptt_press, on_ptt_release)
+            if not self._ptt.start():
+                self.console.print(
+                    "[yellow]Push-to-talk needs Input Monitoring; grant it in System Settings "
+                    "(Privacy & Security > Input Monitoring), or keep always-on voice on.[/yellow]"
+                )
+                self._audio_svc = None
+                self._start_always_on()
+                return
             self.console.print(
-                "[yellow]PTT hotkey is not available on macOS; using always-on voice.[/yellow]"
+                f"PTT={key} | Pop(peak>={self.config.pop_min_peak:.2f}, "
+                f"rms>={self.config.pop_min_rms:.3f})"
             )
         else:
             from keyless.platform.linux.hotkeys import EvdevHotkeyMonitor, resolve_hotkey_code
@@ -443,7 +479,7 @@ class VoiceChain:
         self._audio_svc.start()
 
     def stop(self) -> None:
-        self._earcons.play(Earcon.STOP)
+        self._earcons.play(Earcon.START)  # mic disabled: the key-press sound
         if self._event_stop is not None:
             self._event_stop.set()
         if self._event_thread is not None and self._event_thread.is_alive():

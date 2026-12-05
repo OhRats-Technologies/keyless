@@ -162,7 +162,6 @@ _VALID_COMMAND_PREFIXES = (
     "bash",
     "browser",
     "browse",
-    "playwright",
     "firefox",
     "web",
     "search",
@@ -232,7 +231,6 @@ _ACTION_KEYWORDS = frozenset(
         "youtube",
         "search",
         "find",
-        "playwright",
     }
 )
 

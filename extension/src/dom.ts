@@ -21,12 +21,25 @@ const OVERLAY_SELECTOR =
 
 const MAX_CANDIDATES = 220;
 
+// Refs are stable for an element's lifetime: the same element keeps its id across
+// scans, and an id whose element is gone or disconnected resolves to null (stale).
 let nextDomId = 1;
-const elementRegistry = new Map<number, Element>();
+const elementRegistry = new Map<number, WeakRef<Element>>();
+const idByElement = new WeakMap<Element, number>();
+
+export function refFor(el: Element): number {
+  let id = idByElement.get(el);
+  if (id === undefined) {
+    id = nextDomId++;
+    idByElement.set(el, id);
+    elementRegistry.set(id, new WeakRef(el));
+  }
+  return id;
+}
 
 export function getRegisteredElement(domId: number): Element | null {
-  const el = elementRegistry.get(domId) ?? null;
-  if (el && !el.isConnected) {
+  const el = elementRegistry.get(domId)?.deref() ?? null;
+  if (!el || !el.isConnected) {
     elementRegistry.delete(domId);
     return null;
   }
@@ -47,7 +60,7 @@ export function screenToViewport(screenX: number, screenY: number): { vx: number
   return { vx: screenX - originX, vy: screenY - originY };
 }
 
-function isEditableElement(el: Element): boolean {
+export function isEditableElement(el: Element): boolean {
   const tag = el.tagName.toLowerCase();
   if (tag === 'textarea' || tag === 'select') return true;
   if (tag === 'input') {
@@ -74,7 +87,7 @@ function isInteractive(el: Element): boolean {
   return false;
 }
 
-function isVisible(el: Element): DOMRect | null {
+export function isVisible(el: Element): DOMRect | null {
   if (el.getAttribute('aria-hidden') === 'true') return null;
   if (el instanceof HTMLElement && el.hidden) return null;
   const rect = el.getBoundingClientRect();
@@ -108,7 +121,7 @@ function resolveAriaLabelledBy(el: Element): string {
   return parts.join(' ').trim();
 }
 
-function extractLabels(el: Element): {
+export function extractLabels(el: Element): {
   primary: string;
   visible: string;
   aria: string;
@@ -143,7 +156,7 @@ function extractLabels(el: Element): {
   };
 }
 
-function collectRoots(): ParentNode[] {
+export function collectRoots(): ParentNode[] {
   const roots: ParentNode[] = [];
   const seen = new Set<ParentNode>();
   // 1. Open overlays/menus/dialogs first so dropdown items always win budget.
@@ -159,7 +172,7 @@ function collectRoots(): ParentNode[] {
   return roots;
 }
 
-function walkElements(root: ParentNode, out: Element[], seen: Set<Element>, maxCount: number): void {
+export function walkElements(root: ParentNode, out: Element[], seen: Set<Element>, maxCount: number): void {
   const stack: Node[] = [];
   const pushChildren = (node: ParentNode): void => {
     const kids = node.children;
@@ -193,9 +206,6 @@ function walkElements(root: ParentNode, out: Element[], seen: Set<Element>, maxC
 }
 
 export function scanDomCandidates(gazeX: number, gazeY: number): DomCandidateWire[] {
-  elementRegistry.clear();
-  nextDomId = 1;
-
   const elements: Element[] = [];
   const seen = new Set<Element>();
   for (const root of collectRoots()) {
@@ -219,8 +229,7 @@ export function scanDomCandidates(gazeX: number, gazeY: number): DomCandidateWir
     const screenY = Math.round(originY + rect.top + rect.height * 0.5);
     const dist = Math.round(Math.hypot(screenX - gazeX, screenY - gazeY) * 10) / 10;
 
-    const domId = nextDomId++;
-    elementRegistry.set(domId, el);
+    const domId = refFor(el);
     const tag = el.tagName.toLowerCase();
     const role = (el.getAttribute('role') || (editable ? 'textbox' : tag)).toLowerCase();
 

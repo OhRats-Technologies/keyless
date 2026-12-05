@@ -14,6 +14,7 @@ from typing import Any, Literal
 from pydantic import ValidationError
 
 from keyless.browser.agent import AgentAction, PlannerFn
+from keyless.models.reasoning import TAP, split_think
 
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL | re.IGNORECASE)
 _CODE_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORECASE)
@@ -41,6 +42,15 @@ def _extract_json_payload(raw_text: str) -> str:
     if start != -1 and end != -1 and end > start:
         return cleaned[start : end + 1]
     return cleaned
+
+
+def _publish_reasoning(model: str, content: str, side_channel: str) -> str:
+    """Send thinking text (separate field or inline tags) to the tap; return raw content."""
+    inline, _ = split_think(content)
+    stream = TAP.open(model)
+    stream.update("\n\n".join(p for p in (side_channel.strip(), inline) if p))
+    stream.close()
+    return content
 
 
 def _post_json(
@@ -73,14 +83,17 @@ def _call_ollama_sync(
         "think": False,
         "format": schema,
         "keep_alive": -1,
-        "options": {"temperature": 0.0, "num_predict": 320, "draft_num_predict": 0},
+        "options": {"temperature": 0.0, "num_predict": -1, "draft_num_predict": 0},
         "messages": [
             {"role": "system", "content": system_prompt},
             user_msg,
         ],
     }
     data = _post_json(url, payload, {"Content-Type": "application/json"}, ep.timeout_sec)
-    return str(data.get("message", {}).get("content", ""))
+    message = data.get("message", {})
+    return _publish_reasoning(
+        ep.model, str(message.get("content", "")), str(message.get("thinking") or "")
+    )
 
 
 def _call_openai_compat_sync(
@@ -112,7 +125,6 @@ def _call_openai_compat_sync(
     base_payload: dict[str, Any] = {
         "model": ep.model,
         "temperature": 0.0,
-        "max_tokens": 320,
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_content},
@@ -142,30 +154,38 @@ def _call_openai_compat_sync(
     choices = data.get("choices") or []
     if not choices:
         raise RuntimeError(f"Empty choices returned from {url}")
-    content = choices[0].get("message", {}).get("content", "")
+    message = choices[0].get("message", {})
+    content = message.get("content", "")
     if isinstance(content, list):
-        return "".join(part.get("text", "") for part in content if isinstance(part, dict))
-    return str(content)
+        content = "".join(part.get("text", "") for part in content if isinstance(part, dict))
+    side = str(message.get("reasoning_content") or message.get("reasoning") or "")
+    return _publish_reasoning(ep.model, str(content), side)
 
 
 def build_browser_planner(
-    text_provider: ProviderEndpoint,
-    vision_provider: ProviderEndpoint | None = None,
+    text_provider: Any,
+    vision_provider: Any | None = None,
 ) -> PlannerFn:
     """Create an async `PlannerFn` backed by the configured chat-completions endpoint.
 
     Pass `vision_provider` (e.g. local Ollama `gemma4:e4b`) if `text_provider` is text-only
     so `inspect_visual` steps automatically route to a vision-capable model.
+    Either may also be a local provider object exposing `complete()` (e.g. MLX-VLM).
     """
     vision_endpoint = vision_provider if vision_provider is not None else text_provider
     schema = AgentAction.model_json_schema()
 
     async def _invoke(
-        endpoint: ProviderEndpoint,
+        endpoint: Any,
         system_prompt: str,
         user_prompt: str,
         image_bytes: bytes | None,
     ) -> str:
+        if not isinstance(endpoint, ProviderEndpoint):
+            images = (image_bytes,) if image_bytes is not None else ()
+            return await asyncio.to_thread(
+                endpoint.complete, system_prompt, user_prompt, json=True, images=images
+            )
         call = _call_ollama_sync if endpoint.kind == "ollama" else _call_openai_compat_sync
         return await asyncio.to_thread(call, endpoint, system_prompt, user_prompt, image_bytes, schema)
 
@@ -192,4 +212,5 @@ def build_browser_planner(
                     text="I had trouble reading the page. Please try rephrasing that.",
                 )
 
+    plan.model_name = str(getattr(text_provider, "model", "") or type(text_provider).__name__)  # type: ignore[attr-defined]
     return plan

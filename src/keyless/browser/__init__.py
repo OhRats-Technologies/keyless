@@ -1,1 +1,1 @@
-"""Visible persistent Playwright browser agent with passive gaze-region scrolling."""
+"""Browser control through the user's own Chrome (WebExtension bridge)."""

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import types
 from collections.abc import Mapping
-from dataclasses import MISSING, dataclass, fields
+from dataclasses import MISSING, dataclass, field, fields
 from typing import Any, Literal, Union, cast, get_args, get_origin, get_type_hints
 
 
@@ -84,6 +84,7 @@ class ExecuteDomAction:
     action: DomAction = "click"
     text: str = ""
     press_enter: bool = False
+    tab_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -130,6 +131,103 @@ class CloseTab:
     tab_id: int | None = None
 
 
+HistoryDirection = Literal["back", "forward", "reload"]
+AgentState = Literal["running", "done", "stopped", "failed", "idle"]
+
+# Typed outcomes of agent-surface commands, reported in ``data["outcome"]``.
+OUTCOMES = ("ok", "unchanged", "stale_ref", "not_found", "failed", "timeout")
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    max_items: int = 120
+    tab_id: int | None = None
+
+
+@dataclass(frozen=True)
+class ReadText:
+    ref: int | None = None
+    tab_id: int | None = None
+
+
+@dataclass(frozen=True)
+class Find:
+    query: str
+    tab_id: int | None = None
+
+
+@dataclass(frozen=True)
+class Screenshot:
+    tab_id: int | None = None
+
+
+@dataclass(frozen=True)
+class ScrollTo:
+    ref: int
+    tab_id: int | None = None
+
+
+@dataclass(frozen=True)
+class ScrollBy:
+    dy: int
+    tab_id: int | None = None
+
+
+@dataclass(frozen=True)
+class SelectOption:
+    ref: int
+    option: str
+    tab_id: int | None = None
+
+
+@dataclass(frozen=True)
+class SetChecked:
+    ref: int
+    checked: bool = True
+    tab_id: int | None = None
+
+
+@dataclass(frozen=True)
+class PressKey:
+    key: str
+    tab_id: int | None = None
+
+
+@dataclass(frozen=True)
+class Drag:
+    from_ref: int
+    to_ref: int
+    tab_id: int | None = None
+
+
+@dataclass(frozen=True)
+class Navigate:
+    url: str
+    tab_id: int | None = None
+
+
+@dataclass(frozen=True)
+class History:
+    direction: HistoryDirection
+    tab_id: int | None = None
+
+
+@dataclass(frozen=True)
+class WaitFor:
+    text: str = ""
+    timeout_ms: int = 5000
+    tab_id: int | None = None
+
+
+@dataclass(frozen=True)
+class AgentStatus:
+    """Pushed to the extension so the agent panel can show what the agent is doing."""
+
+    state: AgentState
+    goal: str = ""
+    steps: list[dict[str, Any]] = field(default_factory=list)
+
+
 BridgeCommand = Union[
     GazeUpdate,
     PointerAnchor,
@@ -143,6 +241,20 @@ BridgeCommand = Union[
     SwitchTabId,
     NewTab,
     CloseTab,
+    Snapshot,
+    ReadText,
+    Find,
+    Screenshot,
+    ScrollTo,
+    ScrollBy,
+    SelectOption,
+    SetChecked,
+    PressKey,
+    Drag,
+    Navigate,
+    History,
+    WaitFor,
+    AgentStatus,
 ]
 
 
@@ -160,7 +272,12 @@ class PassiveMouseClick:
     screen_y: int
 
 
-BridgeEvent = CommandResponse | PassiveMouseClick
+@dataclass(frozen=True)
+class AgentStop:
+    """The user pressed Stop on the agent panel or popup."""
+
+
+BridgeEvent = CommandResponse | PassiveMouseClick | AgentStop
 
 _WIRE_TYPE: dict[type, str] = {
     GazeUpdate: "gaze_update",
@@ -175,6 +292,20 @@ _WIRE_TYPE: dict[type, str] = {
     SwitchTabId: "switch_tab",
     NewTab: "new_tab",
     CloseTab: "close_tab",
+    Snapshot: "snapshot",
+    ReadText: "read_text",
+    Find: "find",
+    Screenshot: "screenshot",
+    ScrollTo: "scroll_to",
+    ScrollBy: "scroll_by",
+    SelectOption: "select_option",
+    SetChecked: "set_checked",
+    PressKey: "press_key",
+    Drag: "drag",
+    Navigate: "navigate",
+    History: "history",
+    WaitFor: "wait_for",
+    AgentStatus: "agent_status",
 }
 _BY_WIRE_TYPE: dict[str, type] = {
     wire: cls
@@ -188,15 +319,15 @@ def encode_command(command: BridgeCommand, req_id: str | None = None) -> dict[st
     kind = _WIRE_TYPE.get(type(command))
     if kind is None:
         raise BridgeProtocolError(f"not a bridge command: {command!r}")
-    if req_id is not None and isinstance(command, (GazeUpdate, PointerAnchor)):
+    if req_id is not None and isinstance(command, (GazeUpdate, PointerAnchor, AgentStatus)):
         raise BridgeProtocolError(f"{type(command).__name__} never carries a req_id")
     payload: dict[str, Any] = {"type": kind}
-    for field in fields(command):
-        value = getattr(command, field.name)
+    for spec in fields(command):
+        value = getattr(command, spec.name)
         if isinstance(value, float):
             value = round(value, 1)
         if value is not None:
-            payload[field.name] = value
+            payload[spec.name] = value
     if req_id is not None:
         payload["req_id"] = req_id
     return payload
@@ -216,14 +347,14 @@ def decode_command(payload: Mapping[str, Any]) -> BridgeCommand:
 def _build(cls: type, payload: Mapping[str, Any]) -> Any:
     hints = get_type_hints(cls)
     kwargs: dict[str, Any] = {}
-    for field in fields(cls):
-        if field.name not in payload:
-            if field.default is MISSING and field.default_factory is MISSING:
+    for spec in fields(cls):
+        if spec.name not in payload:
+            if spec.default is MISSING and spec.default_factory is MISSING:
                 raise BridgeProtocolError(
-                    f"missing {field.name!r} in {payload.get('type')!r} message"
+                    f"missing {spec.name!r} in {payload.get('type')!r} message"
                 )
             continue
-        kwargs[field.name] = _coerce(payload[field.name], hints[field.name], field.name)
+        kwargs[spec.name] = _coerce(payload[spec.name], hints[spec.name], spec.name)
     return cls(**kwargs)
 
 
@@ -239,6 +370,8 @@ def _coerce(value: Any, hint: Any, name: str) -> Any:
         if value is None:
             return None
         return _coerce(value, inner[0], name)
+    if origin is list:
+        return list(value)
     if hint is float:
         return float(value)
     if hint is int:
@@ -258,6 +391,8 @@ def encode_event(event: BridgeEvent) -> dict[str, Any]:
                 "screen_x": event.screen_x,
                 "screen_y": event.screen_y,
             }
+        case AgentStop():
+            return {"type": "agent_stop"}
         case CommandResponse():
             payload: dict[str, Any] = {"req_id": event.req_id, "ok": event.ok}
             if event.data is not None:
@@ -270,6 +405,8 @@ def encode_event(event: BridgeEvent) -> dict[str, Any]:
 
 
 def decode_event(payload: Mapping[str, Any]) -> BridgeEvent | None:
+    if payload.get("type") == "agent_stop":
+        return AgentStop()
     if payload.get("type") == "passive_mouse_click":
         try:
             return PassiveMouseClick(

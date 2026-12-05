@@ -104,11 +104,31 @@
   ext.runtime?.onMessage?.addListener((raw, _sender, sendResponse) => {
     if (raw && typeof raw === "object" && raw.type === "get_bridge_status") {
       const connected = Boolean(socket && socket.readyState === WebSocket.OPEN);
-      sendResponse({ connected, wsUrl: WS_URL });
+      sendResponse({ connected, wsUrl: WS_URL, agent: agentStatus });
+      return true;
+    }
+    const type = raw && typeof raw === "object" ? raw.type : undefined;
+    if (type === "agent_stop") {
+      sendJson({ type: "agent_stop" });
+      sendResponse({ ok: true });
       return true;
     }
     return false;
   });
+  var agentStatus = null;
+  async function waitTabComplete(tabId, limitMs = 15000) {
+    const started = Date.now();
+    await new Promise((r) => setTimeout(r, 150));
+    while (Date.now() - started < limitMs) {
+      const tab = await ext.tabs.get(tabId).catch(() => null);
+      if (!tab)
+        return false;
+      if (tab.status === "complete")
+        return true;
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    return false;
+  }
   function sendJson(payload) {
     if (socket && socket.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify(payload));
@@ -142,8 +162,8 @@
       url: t.url || ""
     };
   }
-  async function sendToActiveTab(msg) {
-    const tab = await getActiveTab();
+  async function sendToTab(msg, tabId) {
+    const tab = typeof tabId === "number" ? await ext.tabs.get(tabId).catch(() => null) : await getActiveTab();
     if (!tab || typeof tab.id !== "number") {
       return { ok: false, error: "no active tab" };
     }
@@ -235,11 +255,59 @@
           return;
         }
         case "get_dom_candidates":
-        case "execute_dom_action":
         case "execute_media_action":
-        case "scroll_dom": {
-          const res = await sendToActiveTab(msg);
-          reply(res.ok, res.data ?? null, res.error);
+        case "scroll_dom":
+        case "execute_dom_action":
+        case "snapshot":
+        case "read_text":
+        case "find":
+        case "scroll_to":
+        case "scroll_by":
+        case "select_option":
+        case "set_checked":
+        case "press_key":
+        case "drag":
+        case "wait_for": {
+          const tabId = "tab_id" in msg ? msg.tab_id : undefined;
+          const res = await sendToTab(msg, tabId);
+          reply(res.ok, res.data ?? (res.error ? { outcome: "failed" } : null), res.error);
+          return;
+        }
+        case "navigate": {
+          const target = typeof msg.tab_id === "number" ? msg.tab_id : (await getActiveTab())?.id;
+          if (typeof target !== "number")
+            return reply(false, { outcome: "failed" }, "failed");
+          await ext.tabs.update(target, { url: msg.url });
+          const loaded = await waitTabComplete(target);
+          const tab = await ext.tabs.get(target);
+          reply(loaded, { outcome: loaded ? "ok" : "timeout", effect: { url: tab.url || "" } }, loaded ? undefined : "timeout");
+          return;
+        }
+        case "history": {
+          const target = typeof msg.tab_id === "number" ? msg.tab_id : (await getActiveTab())?.id;
+          if (typeof target !== "number")
+            return reply(false, { outcome: "failed" }, "failed");
+          if (msg.direction === "back")
+            await ext.tabs.goBack(target);
+          else if (msg.direction === "forward")
+            await ext.tabs.goForward(target);
+          else
+            await ext.tabs.reload(target);
+          const loaded = await waitTabComplete(target);
+          const tab = await ext.tabs.get(target);
+          reply(loaded, { outcome: loaded ? "ok" : "timeout", effect: { url: tab.url || "" } }, loaded ? undefined : "timeout");
+          return;
+        }
+        case "screenshot": {
+          const tab = typeof msg.tab_id === "number" ? await ext.tabs.get(msg.tab_id) : await getActiveTab();
+          if (!tab || typeof tab.windowId !== "number")
+            return reply(false, { outcome: "failed" }, "failed");
+          const url = await ext.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 70 });
+          reply(true, { outcome: "ok", jpeg_base64: url.replace(/^data:image\/jpeg;base64,/, "") });
+          return;
+        }
+        case "agent_status": {
+          agentStatus = msg;
           return;
         }
         case "gaze_update":

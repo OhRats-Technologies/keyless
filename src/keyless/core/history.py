@@ -96,6 +96,18 @@ class HistoryStore:
             )
             return int(cursor.lastrowid)
 
+    def merge_details(self, row_id: int, patch: dict[str, Any]) -> None:
+        """Add keys to a row's details; used when work finishes after the row was written."""
+        with self._connect() as conn:
+            row = conn.execute("SELECT details FROM actions WHERE id = ?", (row_id,)).fetchone()
+            if row is None:
+                return
+            merged = {**_parse_details(row["details"]), **patch}
+            conn.execute(
+                "UPDATE actions SET details = ? WHERE id = ?",
+                (json.dumps(merged, default=str), row_id),
+            )
+
     def recent(self, limit: int = 100) -> list[dict[str, object]]:
         with self._connect() as conn:
             rows = conn.execute(

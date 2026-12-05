@@ -1,6 +1,7 @@
 // The app shell: one route at a time, one control-plane client, five views.
 import { eyesDraw, eyesFrame, eyesStart, eyesStop, renderEyes } from './eyes.js';
 import { mergeGaze } from './gaze.js';
+import { bindTrace, renderTrace } from './activity-trace.js';
 import { icon, type IconName } from './icons.js';
 import { liveSource } from './live.js';
 import { Onboarding } from './onboarding.js';
@@ -89,7 +90,8 @@ interface AppState {
   note: string;
   commands: CommandCategory[] | null;
   setupPoll: number | null;
-  expandedActivity: Set<string>;
+  activityOpen: Set<string>;
+  activityLimit: number;
   activityTimer: number | null;
 }
 
@@ -116,7 +118,8 @@ const state: AppState = {
   note: '',
   commands: null,
   setupPoll: null,
-  expandedActivity: new Set<string>(),
+  activityOpen: new Set<string>(),
+  activityLimit: 25,
   activityTimer: null,
 };
 
@@ -455,7 +458,7 @@ function ledRing(lit: number, pulse: number): string {
 }
 
 function micSvg(off: boolean): string {
-  return `<svg class="mic-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>${off ? '<path d="M4 4l16 16"/>' : ''}</svg>`;
+  return `<svg class="mic-glyph${off ? ' off' : ''}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path class="mic-slash" pathLength="1" d="M4 4l16 16"/></svg>`;
 }
 
 interface Glyph {
@@ -573,6 +576,7 @@ function renderHome(root: HTMLElement): void {
   const seen = eyesOn && Boolean(prediction?.face_detected);
   const glyph = eyesGlyph(eyesOn, seen);
 
+  const kept = root.querySelector<HTMLButtonElement>('#home-primary');
   root.innerHTML = `
     <div class="home-grid">
       <section class="chassis" aria-label="Voice">
@@ -600,9 +604,24 @@ function renderHome(root: HTMLElement): void {
       </section>
     </div>
     `;
-  query<HTMLButtonElement>(root, '#home-primary')?.addEventListener('click', () => {
-    void toggleListening();
-  });
+  let primary = query<HTMLButtonElement>(root, '#home-primary');
+  if (primary && kept) {
+    // Keep the live button element so its glow and slash animate instead of snapping.
+    const next = primary;
+    next.replaceWith(kept);
+    void kept.offsetWidth; // style with the old classes must be computed before they change
+    kept.className = next.className;
+    kept.title = next.title;
+    kept.setAttribute('aria-label', next.getAttribute('aria-label') ?? '');
+    kept.querySelector('svg')?.setAttribute('class', next.querySelector('svg')?.getAttribute('class') ?? '');
+    primary = kept;
+  }
+  if (primary && !primary.dataset.bound) {
+    primary.dataset.bound = '1';
+    primary.addEventListener('click', () => {
+      void toggleListening();
+    });
+  }
   query<HTMLInputElement>(root, '#home-eyes')?.addEventListener('change', () => {
     void toggleEyes();
   });
@@ -1040,111 +1059,6 @@ function renderCommandsPane(): string {
     .join('');
 }
 
-interface Outcome {
-  name: IconName;
-  label: string;
-  color: string;
-}
-
-function activityOutcome(item: HistoryEntry): Outcome {
-  if (!item.success) return { name: 'alert', label: 'Failed', color: 'var(--or-negative)' };
-  if (item.route === 'undo' || /^undo\b/i.test(item.transcript)) {
-    return { name: 'undo', label: 'Undone', color: 'var(--or-warning)' };
-  }
-  return { name: 'check', label: 'Done', color: 'var(--or-positive)' };
-}
-
-function activityKind(item: HistoryEntry): string {
-  const tier = String(item.tier || '').toLowerCase();
-  const route = String(item.route || '').toLowerCase();
-  if (tier === 'd1_system1') return 'd1 System-1';
-  if (tier === 'llm_vision') return 'Screenshot LLM';
-  if (tier === 'llm' || route === 'assistant' || route === 'terminal' || route === 'browser_agent') return 'LLM';
-  if (tier === 'vlm' || route === 'gaze_vlm_click') return 'Vision';
-  if (route === 'gaze_vlm_miss') return 'No target';
-  if (route === 'unmatched') return 'Unmatched';
-  if (route === 'dictation') return 'Dictation';
-  if (route === 'deterministic' || tier === 'direct') return 'Action';
-  return route ? route.replace(/_/g, ' ') : '';
-}
-
-function activityTime(iso: string): string {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime())
-    ? ''
-    : date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
-}
-
-function activityBreakdown(item: HistoryEntry): string {
-  const d = item.details && typeof item.details === 'object' ? item.details : {};
-  const rows: Array<[string, string]> = [];
-  const route = String(item.route || '').trim();
-  const tier = String(d['via'] ?? item.tier ?? '').trim();
-  const intent = String(d['intent'] ?? '').trim();
-  const target = String(d['target'] ?? item.target ?? '').trim();
-  const action = String(d['action'] ?? '').trim();
-  const command = String(d['command'] ?? '').trim();
-  const rawX = d['x'];
-  const rawY = d['y'];
-  const hasCoords =
-    rawX !== undefined &&
-    rawY !== undefined &&
-    Number.isFinite(Number(rawX)) &&
-    Number.isFinite(Number(rawY));
-  const res = String(item.result || '').trim();
-  const ms = Number(item.latency_ms || 0);
-
-  rows.push(['Path', activityKind(item) || route || 'Action']);
-  if (route) rows.push(['Route', route]);
-  if (tier && tier !== route) rows.push(['Engine', tier]);
-  if (intent) rows.push(['LLM intent', intent]);
-  if (target) rows.push(['Target', target]);
-  if (action) rows.push(['Action', action]);
-  if (hasCoords) rows.push(['Coordinates', `(${Math.round(Number(rawX))}, ${Math.round(Number(rawY))})`]);
-  if (command) rows.push(['Command', command]);
-  if (res) rows.push([item.success === false ? 'Error' : 'Outcome', res]);
-  if (ms > 0) rows.push(['Latency', ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${Math.round(ms)}ms`]);
-  const steps = d['steps'];
-  if (Array.isArray(steps) && steps.length) {
-    const joined = steps
-      .map((s) => {
-        const rec = s as Record<string, unknown>;
-        return `${String(rec['route'] ?? '')}: ${String(rec['detail'] ?? '')}`;
-      })
-      .join(' -> ');
-    rows.push(['Steps', joined]);
-  }
-  return `
-    <dl class="act-breakdown">
-      ${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}
-    </dl>
-  `;
-}
-
-function activityRow(item: HistoryEntry): string {
-  const id = String(item.id || item.created_at || '');
-  const open = state.expandedActivity.has(id);
-  const outcome = activityOutcome(item);
-  const heard = item.transcript.trim() || item.result.trim();
-  const kind = activityKind(item);
-  const res = item.result.trim();
-  const ms = Number(item.latency_ms || 0);
-  const timing = ms >= 100 ? `${(ms / 1000).toFixed(1)}s` : '';
-  const parts: string[] = [];
-  if (kind) parts.push(kind);
-  if (res && res !== heard) parts.push(res);
-  if (timing) parts.push(timing);
-  const detail = parts.length ? `<br><span class="n">${esc(parts.join(' - '))}</span>` : '';
-  return `<li class="act-item ${open ? 'open' : ''}">
-    <button class="act-head" type="button" data-act-id="${esc(id)}" aria-expanded="${open}">
-      <span role="img" aria-label="${outcome.label}" title="${outcome.label}" style="display:inline-flex;color:${outcome.color}">${icon(outcome.name)}</span>
-      <span class="m" style="flex:1 1 120px;min-width:0">${esc(heard)}${detail}</span>
-      <time class="t" datetime="${esc(item.created_at)}">${esc(activityTime(item.created_at))}</time>
-    </button>
-    ${open ? activityBreakdown(item) : ''}
-  </li>`;
-}
-
 function watchActivity(): void {
   if (state.activityTimer !== null) return;
   state.activityTimer = window.setInterval(() => {
@@ -1152,6 +1066,7 @@ function watchActivity(): void {
       if (state.activityTimer !== null) {
         clearInterval(state.activityTimer);
         state.activityTimer = null;
+        state.activityLimit = 25;
       }
       return;
     }
@@ -1174,18 +1089,14 @@ function renderActivity(root: HTMLElement): void {
     <section class="oled" aria-label="Activity">
       ${
         items.length
-          ? `<ul class="log" aria-label="Recent actions">${items.map(activityRow).join('')}</ul>`
+          ? renderTrace(items, { open: state.activityOpen, limit: state.activityLimit })
           : '<div class="muted" style="padding:48px 0;text-align:center">No activity yet</div>'
       }
     </section>
   `;
-  root.querySelectorAll<HTMLButtonElement>('[data-act-id]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = btn.dataset.actId ?? '';
-      if (state.expandedActivity.has(id)) state.expandedActivity.delete(id);
-      else state.expandedActivity.add(id);
-      renderActivity(root);
-    });
+  bindTrace(root, state.activityOpen, () => {
+    state.activityLimit += 25;
+    renderView();
   });
   watchActivity();
 }
