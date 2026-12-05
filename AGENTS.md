@@ -54,6 +54,7 @@ stays the polished end-of-session handoff; LIVE_STATE feeds it.
 7. **The app must start voice-only.** If no gaze publisher exists, the daemon prints a notice and runs voice. Do not restore a calibration-file startup gate.
 8. **Proofs, baselines, kill criteria.** Every model claim needs a baseline, a session-held-out metric, and a falsifier in `GREENFIELD.md` §9–10.
 9. **No universal architecture claims.** "Provably best" is conditional; state the assumptions.
+10. **UI changes are verified by sight, and aesthetics is a requirement.** Before reporting any UI change done, restart the daemon, load the page in a browser (Claude Browser pane at `http://127.0.0.1:8766`), trigger every state you touched (empty, error, with/without optional parts, dark and light), and look at a screenshot. Check for layout shift, `hidden` attributes overridden by `display`, shouty uppercase buttons, redundant controls, and empty boxes. Fix what looks bad before showing the user. For native macOS UI that mimics a reference (e.g. Hex's permission guide in `~/Projects/hex`), read the reference source first and compare the render.
 
 ## Current state (2026-11-23)
 

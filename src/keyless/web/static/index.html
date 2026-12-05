@@ -33,16 +33,15 @@
         <section id="error-callout" class="error-callout" hidden role="alert">
           <div class="error-callout-head">
             <strong id="error-title">Action required</strong>
-            <div class="row-gap">
-              <button id="error-grant-btn" class="btn btn-sm" type="button" hidden>Grant input access</button>
-              <button id="error-copy-btn" class="btn btn-sm" type="button">Copy details</button>
-              <button id="error-dismiss-btn" class="btn btn-sm" type="button">Dismiss</button>
-            </div>
+            <button id="error-dismiss-btn" class="error-close" type="button" aria-label="Dismiss">&times;</button>
           </div>
           <div id="error-body"></div>
-          <div id="error-cmd-wrap" class="or-copy-field" hidden>
+          <div id="error-cmd-wrap" class="error-cmd" hidden>
             <code id="error-cmd-text"></code>
-            <button id="error-cmd-copy" class="btn btn-sm" type="button">Copy command</button>
+            <button id="error-cmd-copy" class="error-link" type="button">Copy</button>
+          </div>
+          <div class="error-actions">
+            <button id="error-grant-btn" class="btn btn-primary btn-sm" type="button" hidden>Grant input access</button>
           </div>
         </section>
 

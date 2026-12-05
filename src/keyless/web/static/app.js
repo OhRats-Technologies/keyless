@@ -1942,7 +1942,7 @@ async function runStartupSelfTest() {
     const missing = (res.steps || []).filter((s) => s.state !== 'granted');
     if (!missing.length) return;
     const lines = missing.map((s) => `• ${PERMISSION_LABELS[s.id] || s.id}: ${s.state === 'denied' ? 'denied' : 'not asked yet'}`);
-    showError('Finish setup', `Keyless still needs:\n${lines.join('\n')}\nOpen Settings → Setup to grant them.`);
+    showError('Finish setup', `Keyless still needs:\n${lines.join('\n')}\nOpen Settings → Setup to grant them.`, { showGrant: state.host === 'macos' });
   } catch (_err) { /* self-test is advisory */ }
 }
 
@@ -2029,10 +2029,6 @@ function initEvents() {
   });
   document.getElementById('error-dismiss-btn').addEventListener('click', clearError);
   document.getElementById('error-grant-btn').addEventListener('click', requestInputPermission);
-  document.getElementById('error-copy-btn').addEventListener('click', (e) => {
-    if (!state.lastError) return;
-    copyText(`${state.lastError.title}: ${state.lastError.message}` + (state.lastError.command ? `\n${state.lastError.command}` : ''), e.currentTarget);
-  });
   document.getElementById('error-cmd-copy').addEventListener('click', (e) => {
     copyText(document.getElementById('error-cmd-text').textContent, e.currentTarget);
   });
