@@ -3,16 +3,17 @@ name: keyless-engine
 description: >-
   Restart and probe the Keyless Python control plane (`keyless serve`) and its
   /v1 HTTP endpoints. Use whenever UI controls read engine data, after changing
-  src/keyless/ipc/control.py or any backend, or when the app shows "Not connected
-  to keyless serve": "restart the engine", "is the engine up", "check /v1/status",
-  "verify config endpoint", "run doctor", "port 8766".
+  the control plane under src/keyless/ipc/ or any backend, or when the app shows
+  "Not connected to keyless serve": "restart the engine", "is the engine up",
+  "check /v1/status", "verify config endpoint", "run doctor", "port 8766".
 ---
 
 # Keyless engine control plane
 
 The engine is a Python process that serves the web UI. The UI talks to
 it over loopback HTTP on port **8766** (configurable with `--port`). The CLI
-entry point is `keyless = keyless.main:app` (Typer), run from the project venv.
+is the `keyless` console script declared in `pyproject.toml`, backed by the
+`keyless/cli/` package (one module per command group), run from the project venv.
 
 Read `AGENTS.md` before changing gaze behavior.
 The legacy calibration/regression engine was removed.
@@ -32,7 +33,10 @@ Always restart the server after editing route code (e.g. adding `/v1/config`) â€
 a running server keeps the old route table and will return 404/empty data.
 The web Settings page reads `/v1/config` and `/v1/doctor`; reload the page after restarting.
 
-## Endpoints (src/keyless/ipc/control.py)
+## Endpoints (route table under `src/keyless/ipc/`)
+
+Routes are data in the control-plane router, with handlers grouped by resource.
+The stable surface the web UI depends on:
 
 | Method | Route | Returns |
 | --- | --- | --- |
@@ -40,14 +44,21 @@ The web Settings page reads `/v1/config` and `/v1/doctor`; reload the page after
 | GET | `/v1/capabilities` | `CapabilityReport.as_dict()` |
 | GET | `/v1/doctor` | `DoctorReport.as_dict()` (no provider probes) |
 | GET | `/v1/config` | full engine config as JSON object |
+| GET | `/v1/config/schema` | `{schema_version, settings: [...]}` |
 | POST | `/v1/config` | patch config with a JSON object, returns updated config |
 | GET | `/v1/history?limit=N` | `{actions: [...]}` |
 | POST | `/v1/start` | start daemon child |
 | POST | `/v1/pause` | pause daemon child |
-| GET | `/v1/setup` | `{steps, state, complete, calibration, model}` |
+| GET | `/v1/setup` | `{steps, state, complete, model}` |
 | POST | `/v1/setup` | `{action: reset|go_to|advance|back|complete, step?}` |
-| POST | `/v1/calibrate` | disabled notice: the legacy calibration engine is gone |
+| GET | `/v1/ui/state` | schema-v1 UI document |
+| POST | `/v1/ui/action` | `{action, arg?}` -> `{ok, action, result}` |
+| GET | `/v1/events` | SSE state-change notifications |
+| GET | `/v1/permissions/setup` | `{host, steps: [...]}` |
+| POST | `/v1/app/restart` | re-exec the daemon |
 | GET | `/v1/models` | speech-model status + active download job |
+| POST | `/v1/models/download` | start verified background download |
+| POST | `/v1/models/cancel` | cooperative stop; partial files stay resumable |
 | GET | `/v1/runtime` | python executable + args for native-host launches |
 
 Quick probes:
@@ -69,15 +80,15 @@ curl -s http://127.0.0.1:8766/v1/models | python3 -m json.tool
 - The daemon attaches to the `keyless_gaze_v1` shared-memory channel if a
   publisher exists; otherwise it logs
   `No gaze model is publishing frames yet; running voice-only until one starts.`
-- There is no in-process calibration model and no calibration startup gate.
-  `POST /v1/start` works without any calibration file.
-- `GET /v1/setup` reports `calibration.ready = true` and
-  `calibration.legacy_removed = true` so shells do not gate on the old model.
+- There is no in-process gaze model and no calibration startup gate.
+  `POST /v1/start` works with no gaze model installed.
+- The legacy `/v1/calibrate` and `/v1/calibration*` surface is gone, and setup
+  no longer carries calibration fields. Do not reintroduce either.
 - If the cua overlay is unavailable, `run_gaze_loop(..., move_enabled=False)`
   leaves the real pointer untouched.
 - Single-cursor arbitration lives in
-  `src/keyless/platform/macos/pointer_mode.py`; the overlay is
-  `src/keyless/platform/cua/agent_cursor.py`.
+  `src/keyless/platform/macos/pointer_mode.py`; the overlay and its ownership
+  state machine live in `src/keyless/platform/cua/`.
 
 ## Doctor from the CLI
 
