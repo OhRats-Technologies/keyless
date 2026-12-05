@@ -3,8 +3,15 @@
 from __future__ import annotations
 
 import json
+import tempfile
+from pathlib import Path
 
-from keyless.config.schema import AppConfig
+import pytest
+from hypothesis import given, strategies as st
+
+from keyless.config.migrations import ensure_migrated
+from keyless.config.paths import HOME_ENV, default_paths
+from keyless.config.schema import AppConfig, ConfigValidationError
 from keyless.config.specs import (
     SETTING_SPECS,
     SettingSpec,
@@ -12,6 +19,46 @@ from keyless.config.specs import (
     specs_by_key,
     validate_patch,
 )
+
+
+def _value_strategy(spec: SettingSpec):
+    if spec.value_type == "bool":
+        return st.booleans()
+    if spec.value_type == "int":
+        return st.integers(min_value=int(spec.minimum), max_value=int(spec.maximum))
+    if spec.value_type == "float":
+        return st.floats(
+            min_value=spec.minimum,
+            max_value=spec.maximum,
+            allow_nan=False,
+            allow_infinity=False,
+        )
+    if spec.value_type == "int_or_str_or_none":
+        return st.one_of(st.none(), st.integers(min_value=0, max_value=65535), st.text(max_size=20))
+    if spec.options is not None:
+        return st.sampled_from(spec.options)
+    return st.text(max_size=40)
+
+
+CONFIG_STRATEGY = st.builds(
+    AppConfig, **{spec.key: _value_strategy(spec) for spec in SETTING_SPECS}
+)
+
+
+def test_config_package_imports_only_itself() -> None:
+    import ast
+
+    config_dir = Path(__file__).resolve().parents[2] / "src" / "keyless" / "config"
+    for module in config_dir.glob("*.py"):
+        tree = ast.parse(module.read_text())
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                if node.module.startswith("keyless"):
+                    assert node.module.startswith("keyless.config"), (module.name, node.module)
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name.startswith("keyless"):
+                        assert alias.name.startswith("keyless.config"), (module.name, alias.name)
 
 
 def test_every_appconfig_field_has_exactly_one_spec() -> None:
@@ -111,9 +158,110 @@ def test_live_and_restart_classification() -> None:
 
 
 def test_setting_spec_is_frozen() -> None:
-    import pytest
-
     spec = spec_for("fps")
     assert isinstance(spec, SettingSpec)
     with pytest.raises(Exception):
         spec.key = "other"  # type: ignore[misc]
+
+
+def test_setting_spec_smart_constructor_rejects_inconsistent_definitions() -> None:
+    base = dict(
+        key="sample",
+        value_type="str",
+        default="a",
+        label="Sample",
+        help_text="",
+        group="Group",
+        control="select",
+    )
+    with pytest.raises(ValueError):
+        SettingSpec(**base, options=None)
+    with pytest.raises(ValueError):
+        SettingSpec(**{**base, "default": "b"}, options=("a",))
+    with pytest.raises(ValueError):
+        SettingSpec(**{**base, "value_type": "money"})
+    with pytest.raises(ValueError):
+        SettingSpec(
+            "sample",
+            "int",
+            5,
+            "Sample",
+            "",
+            "Group",
+            "number",
+            None,
+            10,
+            1,
+        )
+
+
+def test_appconfig_smart_constructor_validates_every_field() -> None:
+    with pytest.raises(ConfigValidationError) as out_of_range:
+        AppConfig(fps=0)
+    assert "fps" in out_of_range.value.errors
+    with pytest.raises(ConfigValidationError):
+        AppConfig(blink_threshold=float("nan"))
+    with pytest.raises(ConfigValidationError):
+        AppConfig(tts_enabled="yes")  # type: ignore[arg-type]
+    assert AppConfig(fps=60).fps == 60
+
+
+def test_from_mapping_is_strict_on_request_and_lenient_on_load() -> None:
+    with pytest.raises(ConfigValidationError) as bad:
+        AppConfig.from_mapping({"fps": "fast", "camera_mode": "triple"}, strict=True)
+    assert set(bad.value.errors) == {"fps", "camera_mode"}
+
+    repaired = AppConfig.from_mapping({"fps": "fast", "unknown_key": 1})
+    assert repaired.fps == AppConfig().fps
+
+    # A custom key outside the picker's suggestions is legitimate on disk.
+    custom = AppConfig.from_mapping({"ptt_hotkey": "KEY_F8"})
+    assert custom.ptt_hotkey == "KEY_F8"
+
+
+def test_retired_stt_defaults_migrate_only_for_retired_models() -> None:
+    retired = AppConfig.from_mapping(
+        {
+            "stt_model_id": "parakeet-tdt-0.6b-v2",
+            "stt_quantization": "fp32",
+            "stt_provider": "cuda",
+        }
+    )
+    default = AppConfig()
+    assert retired.stt_model_id == default.stt_model_id
+    assert retired.stt_quantization == "int8"
+    assert retired.stt_provider == "auto"
+
+    current = AppConfig.from_mapping(
+        {"stt_model_id": "parakeet-tdt-0.6b-v3", "stt_provider": "cpu"}
+    )
+    assert current.stt_provider == "cpu"
+
+
+@given(CONFIG_STRATEGY)
+def test_config_load_dump_round_trip(config: AppConfig) -> None:
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "settings.json"
+        config.save(path)
+        assert AppConfig.load(path) == config
+
+
+@given(st.text(alphabet=st.characters(blacklist_characters="\r"), max_size=400))
+def test_migration_is_idempotent(content: str) -> None:
+    with tempfile.TemporaryDirectory() as directory:
+        paths = default_paths(env={HOME_ENV: directory}, platform_name="linux")
+        paths.ensure_directories()
+        paths.legacy_settings_path.write_text(content)
+
+        ensure_migrated(paths)
+        migrated = paths.settings_path.read_text()
+
+        second = ensure_migrated(paths)
+        assert not second.changed
+        assert not second.marker_written
+        assert paths.settings_path.read_text() == migrated
+
+        forced = ensure_migrated(paths, force=True)
+        assert not forced.changed
+        assert paths.settings_path.read_text() == migrated
+        assert paths.legacy_settings_path.read_text() == content

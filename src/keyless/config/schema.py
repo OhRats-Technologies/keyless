@@ -3,11 +3,21 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from keyless.config.migrations import ensure_migrated
 from keyless.config.paths import current_paths, default_paths
+
+
+class ConfigValidationError(ValueError):
+    """One or more settings failed their spec's type, option or range check."""
+
+    def __init__(self, errors: dict[str, str]) -> None:
+        self.errors = dict(errors)
+        detail = "; ".join(f"{key}: {message}" for key, message in sorted(self.errors.items()))
+        super().__init__(f"invalid configuration ({detail})")
 
 
 DEFAULT_CAM1_ID = "/dev/v4l/by-id/usb-Ruision_UVC_Camera_20200623-video-index0"
@@ -37,12 +47,11 @@ _RETIRED_STT_MODEL_IDS = frozenset(
 
 
 def _normalize_retired_stt(data: dict) -> None:
-    if data.get("stt_model_id") in _RETIRED_STT_MODEL_IDS:
-        data["stt_model_id"] = AppConfig.__dataclass_fields__["stt_model_id"].default
-    if data.get("stt_quantization") not in (None, "int8"):
-        data["stt_quantization"] = "int8"
-    if data.get("stt_provider") not in (None, "auto"):
-        data["stt_provider"] = "auto"
+    if data.get("stt_model_id") not in _RETIRED_STT_MODEL_IDS:
+        return
+    data["stt_model_id"] = AppConfig.__dataclass_fields__["stt_model_id"].default
+    data["stt_quantization"] = "int8"
+    data["stt_provider"] = "auto"
 
 
 @dataclass
@@ -128,6 +137,53 @@ class AppConfig:
     update_channel: str = "stable"
     skipped_update_version: str = ""
 
+    def __post_init__(self) -> None:
+        errors = self.validate()
+        if errors:
+            raise ConfigValidationError(errors)
+
+    def validate(self) -> dict[str, str]:
+        """Return ``{key: message}`` for every field that violates its spec."""
+        from keyless.config.specs import spec_for
+
+        errors: dict[str, str] = {}
+        for key in self.__dataclass_fields__:
+            spec = spec_for(key)
+            if spec is None:
+                continue
+            error = spec.validate(getattr(self, key), check_options=False)
+            if error is not None:
+                errors[key] = error
+        return errors
+
+    @classmethod
+    def from_mapping(cls, data: Mapping[str, object], *, strict: bool = False) -> AppConfig:
+        """Build a config from persisted keys.
+
+        Unknown keys are ignored. With ``strict`` a bad value raises
+        :class:`ConfigValidationError`; otherwise it falls back to the field
+        default so a hand-edited file cannot stop the app from starting.
+        """
+        from keyless.config.specs import spec_for
+
+        cleaned = {key: value for key, value in data.items() if key in cls.__dataclass_fields__}
+        _normalize_retired_stt(cleaned)
+        errors: dict[str, str] = {}
+        for key, value in cleaned.items():
+            spec = spec_for(key)
+            if spec is None:
+                continue
+            error = spec.validate(value, check_options=strict)
+            if error is not None:
+                errors[key] = error
+        if errors and strict:
+            raise ConfigValidationError(errors)
+        for key in errors:
+            spec = spec_for(key)
+            assert spec is not None
+            cleaned[key] = spec.default
+        return cls(**cleaned)
+
     def save(self, path: Path | None = None) -> None:
         target = Path(path) if path is not None else current_paths().settings_path
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -150,8 +206,5 @@ class AppConfig:
             target = Path(path)
         if not target.exists():
             return cls()
-        data = json.loads(target.read_text())
-        _normalize_retired_stt(data)
-        valid = {k: v for k, v in data.items() if k in cls.__dataclass_fields__}
-        return cls(**valid)
+        return cls.from_mapping(json.loads(target.read_text()))
 

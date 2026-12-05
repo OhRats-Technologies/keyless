@@ -1,1 +1,1 @@
-"""Dual-camera stereo vision, MediaPipe landmarks, calibration, and cursor gimbal."""
+"""Camera capture, MediaPipe face landmarks, and on-screen UI candidate detection."""

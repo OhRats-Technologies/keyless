@@ -20,6 +20,10 @@ from keyless.config.schema import (
 
 ALL_PLATFORMS: tuple[str, ...] = ("all",)
 
+_KNOWN_VALUE_TYPES = frozenset({"bool", "int", "float", "str", "int_or_str_or_none"})
+_KNOWN_CONTROLS = frozenset({"toggle", "number", "select", "text", "camera", "microphone"})
+_KNOWN_APPLY = frozenset({"live", "restart"})
+
 # Verified against the code that consumes them; see the module docstring of
 # each consumer before changing these sets.
 _CAMERA_MODES = ("auto", "mono", "stereo")
@@ -79,6 +83,63 @@ class SettingSpec:
     # Key of a boolean parent setting. The row is only shown while that parent
     # is enabled; the parent toggle owns the child rows' visibility.
     visible_when: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.key or not self.label:
+            raise ValueError("setting spec needs a key and a label")
+        if self.value_type not in _KNOWN_VALUE_TYPES:
+            raise ValueError(f"{self.key}: unsupported value type {self.value_type!r}")
+        if self.control not in _KNOWN_CONTROLS:
+            raise ValueError(f"{self.key}: unsupported control {self.control!r}")
+        if self.apply not in _KNOWN_APPLY:
+            raise ValueError(f"{self.key}: unsupported apply mode {self.apply!r}")
+        if (self.control == "select") != (self.options is not None):
+            raise ValueError(f"{self.key}: only select controls carry options")
+        if self.options is not None and not self.options:
+            raise ValueError(f"{self.key}: select control needs at least one option")
+        if self.minimum is not None and self.maximum is not None and self.minimum > self.maximum:
+            raise ValueError(f"{self.key}: minimum exceeds maximum")
+        error = self.validate(self.default)
+        if error is not None:
+            raise ValueError(f"{self.key}: invalid default ({error})")
+
+    def validate(self, value: object, *, check_options: bool = True) -> str | None:
+        """Return why ``value`` is invalid for this setting, or ``None``.
+
+        ``check_options`` is off when loading a hand-edited file so a key or
+        path that is merely outside the picker's suggestions still loads.
+        """
+        if self.value_type == "bool":
+            if not isinstance(value, bool):
+                return "expected a boolean"
+            return None
+        if self.value_type == "int":
+            if isinstance(value, bool) or not isinstance(value, int):
+                return "expected an integer"
+        elif self.value_type == "float":
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                return "expected a number"
+            if not math.isfinite(value):
+                return "expected a finite number"
+        elif self.value_type == "str":
+            if not isinstance(value, str):
+                return "expected a string"
+        elif self.value_type == "int_or_str_or_none":
+            if value is None:
+                return None
+            if isinstance(value, bool) or not isinstance(value, (int, str)):
+                return "expected an integer, a string, or null"
+            return None
+        else:
+            return f"unsupported value type {self.value_type!r}"
+        if check_options and self.options is not None and value not in self.options:
+            return f"expected one of {', '.join(self.options)}"
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            if self.minimum is not None and value < self.minimum:
+                return f"must be at least {self.minimum:g}"
+            if self.maximum is not None and value > self.maximum:
+                return f"must be at most {self.maximum:g}"
+        return None
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -202,36 +263,6 @@ def spec_for(key: str) -> SettingSpec | None:
     return _BY_KEY.get(key)
 
 
-def _type_error(spec: SettingSpec, value: object) -> str | None:
-    if spec.value_type == "bool":
-        if not isinstance(value, bool):
-            return "expected a boolean"
-        return None
-    if spec.value_type == "int":
-        if isinstance(value, bool) or not isinstance(value, int):
-            return "expected an integer"
-        return None
-    if spec.value_type == "float":
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            return "expected a number"
-        # NaN compares false against every bound, so range checks cannot catch
-        # it; reject non-finite numbers here before they reach disk.
-        if not math.isfinite(value):
-            return "expected a finite number"
-        return None
-    if spec.value_type == "str":
-        if not isinstance(value, str):
-            return "expected a string"
-        return None
-    if spec.value_type == "int_or_str_or_none":
-        if value is None:
-            return None
-        if isinstance(value, bool) or not isinstance(value, (int, str)):
-            return "expected an integer, a string, or null"
-        return None
-    return f"unsupported value type {spec.value_type!r}"
-
-
 def validate_patch(patch: dict[str, object]) -> dict[str, str]:
     """Validate a partial config update; returns ``{key: message}`` for bad keys."""
     errors: dict[str, str] = {}
@@ -240,21 +271,9 @@ def validate_patch(patch: dict[str, object]) -> dict[str, str]:
         if spec is None:
             errors[key] = "unknown setting"
             continue
-        type_error = _type_error(spec, value)
-        if type_error is not None:
-            errors[key] = type_error
-            continue
-        if spec.options is not None and value not in spec.options:
-            errors[key] = f"expected one of {', '.join(spec.options)}"
-            continue
-        if spec.minimum is not None and isinstance(value, (int, float)) and not isinstance(value, bool):
-            if value < spec.minimum:
-                errors[key] = f"must be at least {spec.minimum:g}"
-                continue
-        if spec.maximum is not None and isinstance(value, (int, float)) and not isinstance(value, bool):
-            if value > spec.maximum:
-                errors[key] = f"must be at most {spec.maximum:g}"
-                continue
+        error = spec.validate(value)
+        if error is not None:
+            errors[key] = error
     return errors
 
 
@@ -267,6 +286,10 @@ def _assert_registry_matches_schema() -> None:
     extra = sorted(set(keys) - set(fields))
     if missing or extra:
         raise RuntimeError(f"setting registry drift: missing={missing} extra={extra}")
+    defaults = {spec.key: spec.default for spec in SETTING_SPECS}
+    drifted = {key: value for key, value in defaults.items() if fields[key].default != value}
+    if drifted:
+        raise RuntimeError(f"setting defaults drift: {sorted(drifted)}")
 
 
 _assert_registry_matches_schema()

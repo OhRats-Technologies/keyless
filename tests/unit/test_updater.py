@@ -3,14 +3,20 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from datetime import datetime, timedelta, timezone
 
 import httpx
+import pytest
+from hypothesis import given, strategies as st
 
 from keyless.config.paths import HOME_ENV, default_paths
 from keyless.config.schema import AppConfig
 from keyless.updater import (
+    TRANSITIONS,
+    UpdateInvariantError,
+    UpdatePhase,
+    UpdateState,
+    UpdateTransitionError,
     Updater,
     clean_release_notes,
     compare_semver,
@@ -117,12 +123,68 @@ def test_updater_checks_channels_and_verifies_download(tmp_path) -> None:
     downloaded = updater.download_update()
     assert downloaded.exists()
     assert downloaded.read_bytes() == payload_bytes
-    assert updater.state.status == "downloaded"
+    assert updater.state.status == "verified"
 
     # Poll interval gating
     cfg = AppConfig(auto_update_checks=True)
     assert updater.should_auto_check(cfg, now=datetime.now(timezone.utc)) is False
     assert updater.should_auto_check(cfg, now=datetime.now(timezone.utc) + timedelta(hours=5)) is True
+
+
+def _state_in(phase: UpdatePhase) -> UpdateState:
+    return UpdateState(
+        phase=phase,
+        available_version="9.9.9",
+        downloaded_version="9.9.9",
+        downloaded_path="/tmp/keyless-update",
+    )
+
+
+def test_update_transition_table_is_exhaustive() -> None:
+    phases = set(UpdatePhase)
+    assert set(TRANSITIONS) == phases
+    for source in phases:
+        for target in phases:
+            state = _state_in(source)
+            if target in TRANSITIONS[source]:
+                state.transition(target)
+                assert state.phase is target
+            else:
+                with pytest.raises(UpdateTransitionError):
+                    state.transition(target)
+
+
+def test_update_state_invariants_and_legacy_snapshots() -> None:
+    with pytest.raises(UpdateInvariantError):
+        UpdateState(phase=UpdatePhase.AVAILABLE)
+    with pytest.raises(UpdateInvariantError):
+        UpdateState(phase=UpdatePhase.VERIFIED, available_version="9.9.9")
+    with pytest.raises(UpdateInvariantError):
+        UpdateState(download_percent=101.0)
+    with pytest.raises(UpdateInvariantError):
+        UpdateState(asset_sha256="not-a-digest")
+
+    verified = UpdateState.from_dict(
+        {
+            "status": "downloaded",
+            "available_version": "9.9.9",
+            "downloaded_version": "9.9.9",
+            "downloaded_path": "/tmp/keyless-update",
+        }
+    )
+    assert verified.phase is UpdatePhase.VERIFIED
+    assert UpdateState.from_dict({"status": "error"}).phase is UpdatePhase.FAILED
+    assert UpdateState.from_dict({"status": "up_to_date"}).phase is UpdatePhase.IDLE
+    assert UpdateState.from_dict({"status": "garbage"}).phase is UpdatePhase.IDLE
+
+
+@given(st.sampled_from(list(UpdatePhase)))
+def test_update_state_serialization_round_trip(phase: UpdatePhase) -> None:
+    state = _state_in(phase)
+    restored = UpdateState.from_dict(state.to_dict())
+    assert restored.phase is phase
+    assert restored.available_version == state.available_version
+    assert restored.downloaded_path == state.downloaded_path
 
 
 def test_detect_install_mode_identifies_source_git(tmp_path, monkeypatch) -> None:

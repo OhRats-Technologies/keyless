@@ -12,7 +12,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from keyless.config import DEFAULT_LANDMARKER_MODEL_PATH, FACE_LANDMARKER_URL
+from keyless.config.schema import DEFAULT_LANDMARKER_MODEL_PATH, FACE_LANDMARKER_URL
 
 logger = logging.getLogger(__name__)
 
@@ -65,11 +65,6 @@ class CameraObservation:
     iris_b_px: tuple[int, int]
     nose_px: tuple[int, int]
     eye_corners_px: tuple[tuple[int, int], tuple[int, int], tuple[int, int], tuple[int, int]]
-    # Raw 478-point face mesh and iris limbus rings, pixel coordinates. Populated
-    # only when the extractor runs with ``capture_face_mesh=True`` (diagnostic UI).
-    face_mesh_px: tuple[tuple[int, int], ...] | None = None
-    iris_ring_a_px: tuple[tuple[int, int], ...] | None = None
-    iris_ring_b_px: tuple[tuple[int, int], ...] | None = None
 
     def to_feature_vector(self) -> np.ndarray:
         return np.array(
@@ -186,12 +181,10 @@ class FaceFeatureExtractor:
         self,
         model_path: Path = DEFAULT_LANDMARKER_MODEL_PATH,
         use_gpu: bool = True,
-        capture_face_mesh: bool = False,
     ) -> None:
         from mediapipe.tasks import python as mp_python
         from mediapipe.tasks.python import vision as mp_vision
 
-        self._capture_face_mesh = capture_face_mesh
         resolved = ensure_landmarker_model(model_path)
         self.delegate_name = "CPU"
         if use_gpu and hasattr(mp_python.BaseOptions, "Delegate"):
@@ -347,14 +340,6 @@ class FaceFeatureExtractor:
         conf_a = 1.0 if width_a >= width_b else ratio_ab**1.5
         conf_b = 1.0 if width_b >= width_a else ratio_ab**1.5
 
-        mesh_px: tuple[tuple[int, int], ...] | None = None
-        ring_a_px: tuple[tuple[int, int], ...] | None = None
-        ring_b_px: tuple[tuple[int, int], ...] | None = None
-        if self._capture_face_mesh:
-            mesh_px = tuple((int(round(p.x * w)), int(round(p.y * h))) for p in lms)
-            ring_a_px = tuple((int(round(x)), int(round(y))) for x, y in a_iris_pts)
-            ring_b_px = tuple((int(round(x)), int(round(y))) for x, y in b_iris_pts)
-
         return CameraObservation(
             iris_a_dx=a_dx,
             iris_a_dy=a_dy,
@@ -382,36 +367,7 @@ class FaceFeatureExtractor:
                 (int(round(b_in[0])), int(round(b_in[1]))),
                 (int(round(b_out[0])), int(round(b_out[1]))),
             ),
-            face_mesh_px=mesh_px,
-            iris_ring_a_px=ring_a_px,
-            iris_ring_b_px=ring_b_px,
         )
 
     def close(self) -> None:
         self._landmarker.close()
-
-
-def _stabilize_occluded_eye(obs: CameraObservation) -> np.ndarray:
-    """Softly pull a nose-occluded far eye toward the high-confidence near eye under head yaw."""
-    vec = obs.to_feature_vector()
-    ca, cb = obs.confidence_a, obs.confidence_b
-    if ca < 0.85 and cb >= 0.95:
-        w = max(0.35, ca)
-        vec[0] = w * obs.iris_a_dx + (1.0 - w) * obs.iris_b_dx
-        vec[1] = w * obs.iris_a_dy + (1.0 - w) * obs.iris_b_dy
-    elif cb < 0.85 and ca >= 0.95:
-        w = max(0.35, cb)
-        vec[2] = w * obs.iris_b_dx + (1.0 - w) * obs.iris_a_dx
-        vec[3] = w * obs.iris_b_dy + (1.0 - w) * obs.iris_a_dy
-    return vec
-
-
-def build_stereo_feature_vector(
-    obs1: CameraObservation | None,
-    obs2: CameraObservation | None,
-) -> tuple[np.ndarray, bool]:
-    """Concatenate deterministic `[cam1, cam2]` 20-D stereo feature vector with occlusion stabilization."""
-    v1 = _stabilize_occluded_eye(obs1) if obs1 is not None else np.zeros(10, dtype=np.float64)
-    v2 = _stabilize_occluded_eye(obs2) if obs2 is not None else np.zeros(10, dtype=np.float64)
-    both_valid = obs1 is not None and obs2 is not None
-    return np.concatenate([v1, v2]), both_valid

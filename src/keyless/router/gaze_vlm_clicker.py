@@ -16,7 +16,7 @@ import ollama
 from pydantic import BaseModel, Field
 from rapidfuzz import fuzz
 
-from keyless.config import DisplayLayout
+from keyless.platform.base import DisplayLayout
 from keyless.ipc.firefox_bridge import DOMCandidate, FirefoxDOMBridge
 from keyless.platform.linux.accessibility import LinuxDesktopAccessibilityBridge
 from keyless.models.providers.base import Provider

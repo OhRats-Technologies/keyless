@@ -16,12 +16,13 @@ from keyless.audio.pop_detector import PopTriggerStateMachine
 from keyless.audio.stt_engine import UnifiedAudioService
 from keyless.browser.planner import ProviderEndpoint, build_browser_planner
 from keyless.browser.runtime import BrowserRuntime
-from keyless.config import AppConfig, current_paths, get_display_layout
+from keyless.config import AppConfig, current_paths
 from keyless.gaze import GazeFrame, SharedMemoryGazeSource, run_gaze_loop
 from keyless.input.pointer import DryRunPointerBackend, PointerBackend
 from keyless.platform.router import (
     create_pointer_backend,
     current_host,
+    get_display_layout,
     monitor_at_point,
 )
 from keyless.ipc.firefox_bridge import FirefoxDOMBridge
