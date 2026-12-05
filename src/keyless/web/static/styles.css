@@ -66,28 +66,6 @@ html, body {
   transition: grid-template-columns 0.18s ease;
 }
 
-.brand-lockup {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-}
-
-.brand-lockup img {
-  width: 22px;
-  height: 22px;
-  flex: none;
-  display: block;
-}
-
-.brand-lockup strong {
-  font-family: var(--or-font-mono);
-  font-size: 0.88rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-
 .nav-heading {
   padding: 0 10px 6px;
   font-family: var(--or-font-mono);
@@ -131,18 +109,6 @@ html, body {
   background: var(--or-surface-hover);
   color: var(--or-text);
   box-shadow: inset 3px 0 0 var(--or-accent);
-}
-
-.status-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 4px 6px;
-  font-family: var(--or-font-mono);
-  font-size: 0.7rem;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--or-text-muted);
 }
 
 .led {

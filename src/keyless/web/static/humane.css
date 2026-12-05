@@ -20,21 +20,23 @@
 }
 html, body { font-size: 17px; line-height: 1.5; background: radial-gradient(ellipse at 50% -10%, var(--desk-1), var(--desk-2) 60%) fixed; }
 :focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
-.topbar :focus-visible, .oled :focus-visible { outline-color: var(--lamp); }
+.sidebar :focus-visible, .oled :focus-visible { outline-color: var(--lamp); }
 .on-dark :focus-visible, #view-root :focus-visible { outline-color: var(--focus-desk); }
 .chassis :focus-visible { outline-color: var(--ink); }
 .skip-link { position: absolute; left: -9999px; } .skip-link:focus { left: 12px; top: 12px; z-index: 99; background: #fff; color: #000; padding: 10px 14px; border-radius: 8px; }
 
-/* shell: top bar instead of sidebar */
-.site-shell { display: flex; flex-direction: column; height: 100vh; grid-template-columns: none; overflow: hidden; background: transparent; }
-.topbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 40px; flex: none; }
-.brand-lockup { display: flex; align-items: center; gap: 12px; text-decoration: none; color: var(--h1-color); }
-.brand-lockup img { width: 40px; height: 40px; border-radius: 0; }
-.brand-lockup strong { font-family: var(--or-font-serif); font-size: 1.7rem; font-weight: 700; letter-spacing: 0; text-transform: none; }
-.topnav { display: flex; flex-wrap: wrap; gap: 10px; }
-.status-chip { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 20px; border-radius: 14px; background: var(--oled); color: var(--oled-text); font-weight: 600; box-shadow: inset 0 2px 8px #000, 0 0 0 1px #3a362d; }
+/* shell: navigation rail on the left, content gets the full height */
+.site-shell { display: grid; grid-template-columns: 196px minmax(0, 1fr); height: 100vh; overflow: hidden; background: transparent; }
+/* The rail is a recessed slot in the desk; nav items are dark keys that stay pressed when active. */
+.sidebar { display: flex; flex-direction: column; gap: 10px; padding: 18px 14px; min-width: 0; background: linear-gradient(90deg, #14130f, #1b1915); box-shadow: inset -1px 0 0 rgba(255,255,255,.06), inset -10px 0 18px -12px #000; }
+.side-link { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 46px; padding: 0 14px; border: 1px solid rgba(255,255,255,.11); border-radius: 12px; color: #ede7d8; background: linear-gradient(#2b2924, #1d1b17); box-shadow: inset 0 1px 0 rgba(255,255,255,.11), 0 3px 0 #070605; font: 700 .95rem var(--or-font-sans); text-align: left; cursor: pointer; transition: transform 80ms; }
+.side-link svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.side-link:hover { background: linear-gradient(#34312b, #24221d); }
+.side-link:active { transform: translateY(3px); box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 0 0 #070605; }
+.side-link.active { transform: translateY(2px); background: linear-gradient(#14130f, #201e19); box-shadow: inset 0 2px 5px #000; color: var(--lamp); }
+.side-status { margin-top: auto; display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 14px; border-radius: 12px; background: var(--oled); color: var(--oled-text); font: 600 .9rem var(--or-font-sans); box-shadow: inset 0 2px 8px #000, 0 0 0 1px #3a362d; }
 .site-content { flex: 1 1 auto; overflow-y: auto; min-width: 0; }
-.workspace-body { max-width: none; margin: 0; padding: 8px clamp(24px, 4vw, 72px) 40px; display: flex; flex-direction: column; gap: 24px; }
+.workspace-body { max-width: none; margin: 0; padding: clamp(16px, 2.4vh, 32px) clamp(24px, 4vw, 72px) 40px; display: flex; flex-direction: column; gap: 24px; }
 
 /* keys */
 .key, .btn {
@@ -126,12 +128,6 @@ table { border-collapse: collapse; width: 100%; } th { text-align: left; color: 
 details.dev { margin-top: 8px; } details.dev > summary { cursor: pointer; min-height: 48px; display: flex; align-items: center; font-weight: 700; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 
-.topnav .nav-btn { width: auto; height: auto; min-height: 48px; padding: 0 24px; gap: 8px; border: 1px solid rgba(255,255,255,.11); border-radius: 14px; font: 700 1rem var(--or-font-sans); color: #ede7d8; background: linear-gradient(#2b2924, #1d1b17); box-shadow: inset 0 1px 0 rgba(255,255,255,.11), 0 3px 0 #070605; transition: transform 80ms; }
-.topnav .nav-btn:hover { background: linear-gradient(#34312b, #24221d); color: #ede7d8; }
-.topnav .nav-btn.active { transform: translateY(2px); background: linear-gradient(#14130f, #201e19); box-shadow: inset 0 2px 5px #000; color: var(--lamp); }
-.status-chip { font-family: var(--or-font-sans); font-size: 1rem; text-transform: none; letter-spacing: 0; padding: 0 20px; }
-.status-chip span:last-child { text-transform: none; }
-.brand-lockup:focus-visible { outline-color: var(--lamp); }
 #view-root { display: flex; flex-direction: column; gap: 20px; flex: none; }
 #view-root > * { flex: none; }
 .workspace-body > * { flex: none; }
@@ -183,10 +179,10 @@ h1.h-serif { font-size: clamp(2rem, 3.4vw, 3rem) !important; }
 
 /* Forced colors (Windows high contrast): let the system draw; keep shapes and words. */
 @media (forced-colors: active) {
-  .key, .btn, .seg span, .big-btn { border: 2px solid ButtonText; box-shadow: none; }
+  .key, .btn, .seg span, .big-btn, .side-link { border: 2px solid ButtonText; box-shadow: none; }
   .trk { border: 2px solid CanvasText; box-shadow: none; } .trk::after { background: CanvasText; box-shadow: none; }
   .sw input:checked + .trk::after { background: Highlight; }
-  .chassis, .oled, .status-chip, .voice-hud-text { border: 2px solid CanvasText; box-shadow: none; }
+  .chassis, .oled, .side-status, .voice-hud-text { border: 2px solid CanvasText; box-shadow: none; }
   .led { forced-color-adjust: none; }
   .seg input:checked + span { border-color: Highlight; }
 }
@@ -194,9 +190,13 @@ h1.h-serif { font-size: clamp(2rem, 3.4vw, 3rem) !important; }
 /* Narrow windows: stack everything, nothing overflows. */
 @media (max-width: 760px) {
   .ring-wrap { width: min(260px, 60vw); height: min(260px, 60vw); }
-  .topbar { padding: 12px 16px; gap: 10px; }
-  .topnav { order: 3; width: 100%; } .topnav .nav-btn { flex: 1 1 0; padding: 0 12px; }
-  .workspace-body { padding: 8px 16px 32px; }
+  .site-shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .sidebar { flex-direction: row; padding: 10px; box-shadow: inset 0 -1px 0 rgba(255,255,255,.06), inset 0 -10px 18px -12px #000; }
+  .side-link { flex: 1 1 auto; min-width: 0; justify-content: center; gap: 6px; padding: 0 8px; font-size: .9rem; }
+  .sidebar { gap: 6px; }
+  .side-status { margin: 0; padding: 0 14px; flex: none; }
+  .side-status #sidebar-state { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .workspace-body { padding: 16px 16px 32px; }
   .home-grid .chassis, .home-grid .oled { flex: 1 1 100%; max-width: none; }
   .settings-chassis { grid-template-columns: minmax(0, 1fr); }
   .voice-hud { bottom: 12px; }
@@ -214,7 +214,7 @@ svg [hidden], svg[hidden] { display: none; }
 
 /* ===== Eyes deck: an OLED screen next to a bone control chassis ===== */
 .site-content:has(.deck) { overflow: hidden; display: flex; flex-direction: column; }
-.workspace-body:has(.deck) { flex: 1 1 auto; min-height: 0; overflow: hidden; padding: 4px clamp(16px, 3vw, 48px) 24px; }
+.workspace-body:has(.deck) { flex: 1 1 auto; min-height: 0; overflow: hidden; padding: clamp(16px, 2.4vh, 32px) clamp(16px, 3vw, 48px) 24px; }
 #view-root:has(.deck) { flex: 1 1 auto; min-height: 0; }
 #view-root > .deck { flex: 1 1 auto; min-height: 0; height: 100%; gap: 28px; overflow: visible; border: 0; background: none; }
 .deck-gaze { grid-template-columns: minmax(0, 1fr) clamp(300px, 26vw, 380px); grid-template-rows: minmax(0, 1fr); }
@@ -299,7 +299,7 @@ svg [hidden], svg[hidden] { display: none; }
 
 /* ===== Home: fills the window, no cap, no empty band ===== */
 .site-content:has(.home-grid) { display: flex; flex-direction: column; overflow: hidden; }
-.workspace-body:has(.home-grid) { flex: 1 1 auto; min-height: 0; overflow: hidden; padding: 0 clamp(16px, 2.4vw, 40px) clamp(16px, 2.4vh, 32px); }
+.workspace-body:has(.home-grid) { flex: 1 1 auto; min-height: 0; overflow: hidden; padding: clamp(16px, 2.4vh, 32px) clamp(16px, 2.4vw, 40px); }
 #view-root:has(.home-grid) { flex: 1 1 auto; min-height: 0; gap: clamp(8px, 1.6vh, 20px); }
 #view-root:has(.home-grid) > .home-grid { flex: 1 1 auto; min-height: 0; gap: clamp(16px, 2vw, 32px); flex-wrap: nowrap; }
 .home-grid .chassis { flex: 0 0 clamp(340px, 34%, 560px); max-width: none; justify-content: space-between; padding: clamp(20px, 3vh, 40px); }

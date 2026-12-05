@@ -181,8 +181,9 @@ async function setView(view, { settingsTab = null } = {}) {
   if (settingsTab) { state.settingsTab = settingsTab; state.settingsMode = 'advanced'; }
   syncHash();
 
-  document.querySelectorAll('.nav-btn').forEach((btn) => {
+  document.querySelectorAll('.side-link').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.view === view);
+    if (btn.dataset.view === view) btn.setAttribute('aria-current', 'page'); else btn.removeAttribute('aria-current');
   });
 
   if (view === 'home') {
@@ -310,7 +311,6 @@ function renderHome(root) {
   const btnLabel = copy.button;
 
   root.innerHTML = `
-    <h1 class="h-serif" >Ready when you are.</h1>
     <div class="home-grid">
       <section class="chassis" aria-label="Voice and eyes">
         ${screws()}
@@ -1122,7 +1122,6 @@ async function deleteCurrentEvent() {
 function renderActivity(root) {
   const items = state.history || [];
   root.innerHTML = `
-    <h1 class="h-serif" >Activity</h1>
     <section class="oled on-dark" aria-label="Recent actions">
       <div class="silk">Recent</div>
       ${items.length ? `<ul class="log" tabindex="0" aria-label="Recent actions">${items.map((it) => `
@@ -1197,7 +1196,6 @@ function renderSimpleSettings(root) {
     ? `<select data-setting-key="ptt_hotkey" data-setting-type="str" aria-label="Key to hold">${ptt.options.map((o) => `<option value="${esc(o)}" ${o === pttVal ? 'selected' : ''}>${esc(keyLabel(o))}</option>`).join('')}</select>`
     : '';
   root.innerHTML = `
-    <h1 class="h-serif" >Settings</h1>
     <section class="chassis settings-chassis" aria-label="Settings">
       ${screws()}
       ${setRow('Listening', always ? '“Always” listens for your voice all the time.' : '“Hold a key” keeps the microphone off until you hold the key.',

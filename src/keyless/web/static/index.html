@@ -12,21 +12,21 @@
 <body>
   <div class="site-shell">
     <a class="skip-link" href="#main">Skip to content</a>
-    <header class="topbar">
-      <a class="brand-lockup" href="#" aria-label="Keyless home" data-view="home">
-        <img src="/assets/icon.svg" alt="">
-        <strong>Keyless</strong>
-      </a>
-      <nav class="topnav" aria-label="Main">
-        <button class="nav-btn key dk active" data-view="home" type="button">Home</button>
-        <button class="nav-btn key dk" data-view="activity" type="button">Activity</button>
-        <button class="nav-btn key dk" data-view="settings" type="button">Settings</button>
-      </nav>
-      <div class="status-chip" role="status" title="Engine status">
+    <nav class="sidebar" aria-label="Main">
+      <button class="side-link active" data-view="home" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7v9h-5v-6H9v6H4z"/></svg>Home
+      </button>
+      <button class="side-link" data-view="activity" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 7.5V12l3 2"/></svg>Activity
+      </button>
+      <button class="side-link" data-view="settings" type="button">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>Settings
+      </button>
+      <div class="side-status" role="status" title="Engine status">
         <span id="sidebar-dot" class="led"></span>
         <span id="sidebar-state">Not started</span>
       </div>
-    </header>
+    </nav>
 
     <main id="main" class="site-content">
       <div class="workspace-body">
