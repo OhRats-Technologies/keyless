@@ -300,3 +300,25 @@ def test_desktop_vs_web_disambiguation_and_installed_app_priority() -> None:
     # Web-only service (YouTube not installed as desktop app) falls back to browser URL
     r_yt = router.dispatch("Open YouTube.")
     assert r_yt.route == "open_url" and r_yt.detail == "Opened https://www.youtube.com"
+
+
+def test_scroll_all_the_way_down_and_up_emits_burst_scroll() -> None:
+    class _ScrollSpy(DryRunPointerBackend):
+        def __init__(self) -> None:
+            super().__init__(1440, 900)
+            self.scrolls: list[tuple[int, int]] = []
+
+        def scroll(self, dy: int = 0, dx: int = 0) -> None:
+            self.scrolls.append((dx, dy))
+
+    ptr = _ScrollSpy()
+    router = VoiceCommandRouter(ptr)
+
+    r_down = router.dispatch("Scroll all the way down.")
+    assert r_down.route == "scroll" and "bottom" in r_down.detail
+    assert len(ptr.scrolls) >= 8 and sum(dy for _, dy in ptr.scrolls) <= -600
+
+    ptr.scrolls.clear()
+    r_up = router.dispatch("Scroll all the way up.")
+    assert r_up.route == "scroll" and "top" in r_up.detail
+    assert len(ptr.scrolls) >= 8 and sum(dy for _, dy in ptr.scrolls) >= 600

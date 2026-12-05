@@ -232,16 +232,18 @@ def parse_voice_scroll_command(transcript: str) -> ScrollCommand | None:
 
     if cmd in (
         "scroll to top", "scroll to the top", "scroll to the top of the page",
-        "scroll top", "go to top", "go to the top", "go to the top of the page",
-        "top of page", "top of the page",
+        "scroll all the way up", "all the way up", "go all the way up",
+        "scroll to the very top", "scroll top", "go to top", "go to the top",
+        "go to the top of the page", "top of page", "top of the page",
     ):
-        return ScrollCommand(direction="top", amount="large", wheel_ticks=25)
+        return ScrollCommand(direction="top", amount="large", wheel_ticks=80)
     if cmd in (
         "scroll to bottom", "scroll to the bottom", "scroll to the bottom of the page",
-        "scroll bottom", "go to bottom", "go to the bottom", "go to the bottom of the page",
-        "bottom of page", "bottom of the page",
+        "scroll all the way down", "all the way down", "go all the way down",
+        "scroll to the very bottom", "scroll bottom", "go to bottom", "go to the bottom",
+        "go to the bottom of the page", "bottom of page", "bottom of the page",
     ):
-        return ScrollCommand(direction="bottom", amount="large", wheel_ticks=-25)
+        return ScrollCommand(direction="bottom", amount="large", wheel_ticks=-80)
 
     if cmd in ("page down", "next page"):
         return ScrollCommand(direction="down", amount="large", wheel_ticks=-11)

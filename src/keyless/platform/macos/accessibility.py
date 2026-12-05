@@ -461,8 +461,18 @@ class MacOSDesktopAccessibilityBridge:
                                 self._cached_refs[node_id] = elem
                                 keep_ref = True
                     if depth < max_depth:
-                        for child in self._backend.get_children(elem):
-                            queue.append((child, depth + 1))
+                        children = self._backend.get_children(elem)
+                        if ax_role in ("AXWebArea", "AXWindow") and len(children) > 4:
+                            # Web apps append open dropdowns/modals (CDK overlays, React portals)
+                            # as the last children of AXWebArea/AXWindow; visit tail overlays first.
+                            head, tail = children[:-4], children[-4:]
+                            for child in reversed(tail):
+                                queue.appendleft((child, depth + 1))
+                            for child in head:
+                                queue.append((child, depth + 1))
+                        else:
+                            for child in children:
+                                queue.append((child, depth + 1))
                 finally:
                     if not keep_ref:
                         self._backend.release(elem)

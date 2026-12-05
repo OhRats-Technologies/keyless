@@ -231,7 +231,7 @@ class D1SystemOneClient:
         candidates: list[tuple[str, str]],
         *,
         active_app: str = "",
-        min_confidence: float = 0.72,
+        min_confidence: float = 0.85,
     ) -> tuple[str, float] | None:
         """Disambiguate a paraphrased click target over AX labels in one forward pass."""
         if not query or not candidates:
