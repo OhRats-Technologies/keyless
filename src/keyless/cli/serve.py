@@ -16,6 +16,17 @@ def serve(
     """Run the loopback HTTP control plane and unified web UI server."""
     from keyless.daemon import create_control_server
 
+    from keyless.config import AppConfig
+    from keyless.daemon.components import make_firefox_bridge
+
+    cfg = AppConfig.load()
+    bridge = make_firefox_bridge(cfg) if cfg.firefox_bridge_enabled else None
+    if bridge is not None:
+        bridge.start()
+        console.print(
+            f"[green]Browser bridge listening on ws://127.0.0.1:{bridge.bound_port}[/green]"
+        )
+
     server = create_control_server()
     bound = server.start(host=host, port=port)
     console.print(
@@ -29,6 +40,8 @@ def serve(
         pass
     finally:
         server.stop()
+        if bridge is not None:
+            bridge.stop()
 
 
 def register(app: typer.Typer) -> None:
