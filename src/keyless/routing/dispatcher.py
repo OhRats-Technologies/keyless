@@ -220,7 +220,8 @@ class VoiceCommandRouter:
             if "close" in low:
                 return _finish("close tab")
             if target:
-                return _finish(f"go to tab {target}")
+                clean_tab = re.sub(r"\s+tab$", "", target, flags=re.IGNORECASE).strip(" .,!?")
+                return _finish(f"go to tab {clean_tab or target}")
         if intent == "scroll":
             low = raw.lower()
             if "top" in low:

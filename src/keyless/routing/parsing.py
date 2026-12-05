@@ -63,7 +63,7 @@ _OS_APP_RE = re.compile(
 )
 _APP_SUFFIX_RE = re.compile(r"^(?:the\s+)?(.+?)\s+(?:window|app)$")
 _BROWSER_TAB_RE = re.compile(
-    r"^(?:switch\s+browser\s+tab\s+(?:to\s+)?|go\s+to\s+tab\s+|open\s+tab\s+|tab\s+)(.+)$"
+    r"^(?:(?:switch\s+browser\s+tab\s+(?:to\s+)?|go\s+to\s+tab\s+|open\s+tab\s+|tab\s+)(.+)|(?:open|switch\s+to|go\s+to)\s+(?:the\s+)?(.+?)\s+tab)$"
 )
 _ORDINAL_TAB_RE = re.compile(
     r"^(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|last)\s+tab$"
@@ -314,7 +314,7 @@ def _parse_tab_or_window(norm: str, raw: str) -> Command | None:
     browser_target: str | None = None
     m_br = _BROWSER_TAB_RE.match(norm)
     if m_br:
-        browser_target = m_br.group(1).strip()
+        browser_target = (m_br.group(1) or m_br.group(2) or "").strip()
     elif _ORDINAL_TAB_RE.match(norm):
         browser_target = norm.rsplit(" ", 1)[0].strip()
     if browser_target:

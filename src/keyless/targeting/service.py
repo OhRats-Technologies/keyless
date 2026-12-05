@@ -193,9 +193,20 @@ class TargetingService:
         if s1 is not None and getattr(s1, "available", False) and hasattr(s1, "select_ax"):
             ax_cands = [c for c in ev.candidates if c.source == "ax" and c.text.strip()]
             if ax_cands:
+                from keyless.targeting.scoring import clean_query, similarity
+
+                q_clean = clean_query(request.query)
+                ranked_ax = sorted(
+                    ax_cands,
+                    key=lambda c: (
+                        similarity(q_clean, c.text)
+                        + (6.0 if c.role in ("page tab", "radio button") and c.bbox[1] < 100 else 0.0)
+                    ),
+                    reverse=True,
+                )
                 pairs = [
                     (c.id, f"{c.text.strip()} ({c.role})" if c.role else c.text.strip())
-                    for c in ax_cands[:16]
+                    for c in ranked_ax[:16]
                 ]
                 try:
                     picked = s1.select_ax(request.query, pairs, active_app=window.app_id)

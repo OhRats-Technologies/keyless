@@ -213,11 +213,12 @@ class GazeActionExecutor:
             self.firefox_bridge.send_pointer_anchor(x, y)
 
     def click_tab_text(self, target: str) -> DispatchResult | None:
-        transcript = f"click {target}"
-        intent = parse_voice_click_command(transcript)
-        if intent is None:
+        clean = target.strip()
+        if not clean:
             return None
-        return self.click_intent(intent, transcript)
+        from keyless.routing.commands import ClickIntent
+
+        return self.click_intent(ClickIntent("switch_tab", clean), f"tab {clean}")
 
     def save_icon(self, command: SaveIcon, raw: str) -> DispatchResult | None:
         if self.targeting is None:

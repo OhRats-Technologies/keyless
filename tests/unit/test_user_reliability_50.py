@@ -206,3 +206,32 @@ def test_fillers_parse_deterministically(utterance: str) -> None:
 def test_bare_type_with_punctuation_does_not_type_period() -> None:
     assert isinstance(parse_command("Type."), Unmatched)
     assert isinstance(parse_command("Dictate..."), Unmatched)
+
+
+def test_spelled_letters_and_phonetic_tab_matching() -> None:
+    from keyless.targeting.scoring import clean_query, collapse_spelled_letters, keyword_scores
+
+    assert collapse_spelled_letters("H E T Z and E R") == "hetzner"
+    assert clean_query("H E T Z and E R tab") == "hetzner"
+
+    hetzner_tab = Candidate(
+        id="ax-hetzner",
+        bbox=(400, 32, 90, 41),
+        role="radio button",
+        text="[Hetzner] Ignition > Deployment | Coolify - Part of group Chrome form filling",
+        source="ax",
+        confidence=1.0,
+    )
+    other_tab = Candidate(
+        id="ax-other",
+        bbox=(800, 32, 90, 41),
+        role="radio button",
+        text="Cluely",
+        source="ax",
+        confidence=1.0,
+    )
+    for query in ("Hetzner", "Hatner", "H E T Z and E R"):
+        scored = keyword_scores(query, [other_tab, hetzner_tab], (735.0, 478.0), action="switch_tab")
+        assert scored, f"No match for {query!r}"
+        assert scored[0][1].id == "ax-hetzner"
+        assert scored[0][0] >= 82.0

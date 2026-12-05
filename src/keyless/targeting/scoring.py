@@ -47,9 +47,88 @@ _MAX_GAZE_PENALTY = 12.0
 _GAZE_PENALTY_PER_PX = 0.02
 
 
+_SPOKEN_LETTER_MAP = {
+    "and": "n",
+    "an": "n",
+    "en": "n",
+    "are": "r",
+    "be": "b",
+    "bee": "b",
+    "see": "c",
+    "sea": "c",
+    "dee": "d",
+    "ef": "f",
+    "gee": "g",
+    "jay": "j",
+    "kay": "k",
+    "el": "l",
+    "em": "m",
+    "oh": "o",
+    "pee": "p",
+    "cue": "q",
+    "queue": "q",
+    "es": "s",
+    "tee": "t",
+    "you": "u",
+    "vee": "v",
+    "ex": "x",
+    "why": "y",
+    "zee": "z",
+    "zed": "z",
+}
+
+
+def collapse_spelled_letters(text: str) -> str:
+    """Collapse spelled-out letter runs like 'H E T Z and E R' -> 'hetzner'."""
+    raw_tokens = [t for t in re.split(r"\W+", text.lower()) if t]
+    if len(raw_tokens) < 3:
+        return text
+
+    def _is_single(tok: str) -> bool:
+        return len(tok) == 1 and tok.isalpha()
+
+    out: list[str] = []
+    i = 0
+    n = len(raw_tokens)
+    while i < n:
+        if _is_single(raw_tokens[i]):
+            letters = [raw_tokens[i]]
+            j = i + 1
+            while j < n:
+                tok = raw_tokens[j]
+                if _is_single(tok):
+                    letters.append(tok)
+                    j += 1
+                elif tok in _SPOKEN_LETTER_MAP and j + 1 < n and _is_single(raw_tokens[j + 1]):
+                    letters.append(_SPOKEN_LETTER_MAP[tok])
+                    j += 1
+                else:
+                    break
+            if len(letters) >= 3:
+                out.append("".join(letters))
+                i = j
+                continue
+        out.append(raw_tokens[i])
+        i += 1
+    return " ".join(out)
+
+
+def _phonetic_skeleton(word: str) -> str:
+    """Lightweight consonant-skeleton phonetic key for ASR proper-noun repair."""
+    w = re.sub(r"[^a-z]", "", word.lower())
+    if not w:
+        return ""
+    w = w.replace("ph", "f").replace("ck", "k").replace("tz", "ts").replace("qu", "kw")
+    head = w[0]
+    body = re.sub(r"[aeiouyh]", "", w[1:])
+    collapsed = head + re.sub(r"(.)\1+", r"\1", body)
+    return collapsed
+
+
 def clean_query(query: str) -> str:
-    tokens = [t for t in re.split(r"\W+", query.lower()) if t and t not in STOP_WORDS]
-    return " ".join(tokens) if tokens else query.lower().strip()
+    collapsed = collapse_spelled_letters(query)
+    tokens = [t for t in re.split(r"\W+", collapsed.lower()) if t and t not in STOP_WORDS]
+    return " ".join(tokens) if tokens else collapsed.lower().strip()
 
 
 def similarity(query_clean: str, raw_label: str) -> float:
@@ -81,7 +160,23 @@ def similarity(query_clean: str, raw_label: str) -> float:
             if len(clean_label) >= 3 or len(query_clean) <= 3
             else 0.0
         )
-        sim = max(exact, token_sim, partial_sim)
+        # Per-token fuzzy + phonetic match handles ASR proper-noun misspellings
+        # inside long tab titles (e.g. 'hatner' vs '[Hetzner] Ignition | Coolify').
+        word_best = 0.0
+        if len(q_tokens) == 1 and len(q_tokens[0]) >= 4:
+            qt = q_tokens[0]
+            q_skel = _phonetic_skeleton(qt)
+            for lt in lbl_tokens:
+                if len(lt) < 3:
+                    continue
+                r_tok = fuzz.ratio(qt, lt)
+                p_tok = fuzz.ratio(q_skel, _phonetic_skeleton(lt)) if q_skel else 0.0
+                blended = 0.55 * r_tok + 0.45 * p_tok
+                if r_tok >= 70.0 and p_tok >= 75.0:
+                    blended = max(blended, 83.0)
+                if blended > word_best:
+                    word_best = blended
+        sim = max(exact, token_sim, partial_sim, word_best)
 
     if exact >= 88.0:
         sim += 12.0
@@ -114,8 +209,9 @@ def keyword_scores(
         return []
 
     tokens = query_clean.split()
+    wants_tab = action == "switch_tab"
     wants_editable = action == "type_into" or any(t in _TEXTBOX_WORDS for t in tokens)
-    wants_button = not wants_editable and any(t in _BUTTON_WORDS for t in tokens)
+    wants_button = not wants_editable and not wants_tab and any(t in _BUTTON_WORDS for t in tokens)
 
     scored: list[tuple[float, Candidate]] = []
     for candidate in candidates:
@@ -124,14 +220,26 @@ def keyword_scores(
         score = similarity(query_clean, candidate.text.strip())
         if score <= 0.0:
             continue
-        score += _role_prior(candidate, wants_editable, wants_button)
         x, y, w, h = candidate.bbox
-        distance = math.hypot(x + w / 2 - gaze[0], y + h / 2 - gaze[1])
-        score -= min(_MAX_GAZE_PENALTY, distance * _GAZE_PENALTY_PER_PX)
+        if wants_tab:
+            is_tab_node = candidate.source in _TREE_SOURCES and (
+                candidate.role.lower() in ("page tab", "tab", "radio button") and y < 110
+            )
+            if is_tab_node:
+                score += 10.0
+                # Prefer individual tab over a multi-tab group header when both contain the token
+                if candidate.role.lower() == "radio button":
+                    score += 4.0
+            else:
+                score -= 10.0
+        else:
+            score += _role_prior(candidate, wants_editable, wants_button)
+            distance = math.hypot(x + w / 2 - gaze[0], y + h / 2 - gaze[1])
+            score -= min(_MAX_GAZE_PENALTY, distance * _GAZE_PENALTY_PER_PX)
         scored.append((score, candidate))
 
     scored.sort(key=lambda item: item[0], reverse=True)
     return scored
 
 
-__all__ = ["STOP_WORDS", "clean_query", "keyword_scores", "similarity"]
+__all__ = ["STOP_WORDS", "clean_query", "collapse_spelled_letters", "keyword_scores", "similarity"]
