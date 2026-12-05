@@ -17,14 +17,16 @@ The package installs:
 First run
 ---------
 
-Open "Keyless" from the application menu. The engine-owned setup has four
-steps (the macOS app shows the same order):
+Open "Keyless" from the application menu. First run walks through three
+steps in the web UI:
 
   1. Welcome: what Keyless does and how it stays private.
   2. Devices: camera/microphone permissions, camera selection, and the pinned
      Parakeet model (about 630 MB, downloaded in the background with progress).
-  3. Calibration: follow the dots in the translucent overlay.
-  4. Ready: start listening. An AI provider can be added later in Settings.
+  3. Ready: start listening. An AI provider can be added later in Settings.
+
+There is no gaze calibration step: Keyless starts voice-only when no gaze
+publisher is running.
 
 The /dev/uinput udev rule uses TAG+="uaccess", so the active desktop session gets
 write access without a re-login.  If the rule is ignored, log out and back in.
@@ -46,4 +48,4 @@ Uninstall
 
   sudo apt remove keyless
   rm -rf ~/.local/share/keyless   # models, history (optional)
-  rm -rf ~/.config/keyless        # settings, calibration (optional)
+  rm -rf ~/.config/keyless        # settings (optional)

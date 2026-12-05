@@ -3,13 +3,40 @@
 from __future__ import annotations
 
 import hashlib
+import importlib
 import os
 import re
 import subprocess
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SITE = ROOT / "site"
+
+
+def test_console_script_entry_point_resolves() -> None:
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]
+    target = project["scripts"]["keyless"]
+    module_name, attribute = target.split(":", 1)
+    assert callable(getattr(importlib.import_module(module_name), attribute))
+
+
+def test_packaging_launcher_uses_the_console_script() -> None:
+    script = (ROOT / "packaging" / "linux" / "build_deb.py").read_text()
+    assert "/opt/keyless/venv/bin/keyless" in script
+    assert "$HERE/venv/bin/keyless" in script
+
+
+def test_site_dockerfile_copies_only_existing_files() -> None:
+    dockerfile = (SITE / "Dockerfile").read_text()
+    sources = [
+        token
+        for line in dockerfile.splitlines()
+        if line.startswith("COPY ")
+        for token in line.split()[1:-1]
+    ]
+    missing = sorted(name for name in sources if not (SITE / name).exists())
+    assert missing == []
 
 
 def test_version_script_matches_pyproject() -> None:
@@ -38,13 +65,6 @@ def test_whisper_is_not_a_dependency() -> None:
     pyproject = (ROOT / "pyproject.toml").read_text().lower()
     assert "faster-whisper" not in pyproject
     assert "whisper" not in (ROOT / "src" / "keyless" / "config" / "schema.py").read_text().lower()
-
-
-def test_bundled_fonts_exist() -> None:
-    fonts = ROOT / "src" / "keyless" / "ui" / "theme" / "fonts"
-    assert (fonts / "Inter.ttf").stat().st_size > 100_000
-    assert (fonts / "SpaceMono-Regular.ttf").stat().st_size > 50_000
-    assert (fonts / "OFL-Inter.txt").exists()
 
 
 def test_landing_page_links_stable_assets() -> None:

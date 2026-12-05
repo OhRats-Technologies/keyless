@@ -68,4 +68,4 @@ uv run python packaging/linux/build_deb.py --appimage
 
 ## License
 
-See [`LICENSE`](LICENSE).
+Copyright OhRats Technologies. See the repository for license terms.

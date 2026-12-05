@@ -183,7 +183,7 @@ def build_deb(*, bundle_venv: bool = True, output: Path | None = None) -> Path:
         for name in ("python", "venv"):
             print(f"Copying runtime/{name}...")
             run(["cp", "-al", str(runtime / name), str(opt / name)])
-        wrapper.write_text("#!/bin/sh\nexec /opt/keyless/venv/bin/python -m keyless.main \"$@\"\n")
+        wrapper.write_text("#!/bin/sh\nexec /opt/keyless/venv/bin/keyless \"$@\"\n")
     else:
         wrapper.write_text(
             "#!/bin/sh\n"
@@ -262,7 +262,7 @@ def build_appimage(*, output: Path | None = None) -> Path:
         "#!/bin/sh\n"
         "HERE=$(dirname \"$(readlink -f \"$0\")\")\n"
         "if [ \"$#\" -eq 0 ]; then set -- ui; fi\n"
-        "exec \"$HERE/venv/bin/python\" -m keyless.main \"$@\"\n"
+        "exec \"$HERE/venv/bin/keyless\" \"$@\"\n"
     )
     apprun.chmod(0o755)
     run(["chmod", "-R", "a+rX", str(appdir)])
