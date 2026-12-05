@@ -37,11 +37,11 @@ from keyless.gaze.candidates import (
 )
 from keyless.gaze.candidate_generator import CandidateGenerator, GenerationResult
 from keyless.gaze.recorder import ScreenSnapshot, SessionRecorder
-from keyless.gaze.monocular import (
+from keyless.gaze.estimator import (
     MonocularGazeEstimator,
-    MonocularGazePublisher,
     MonocularPrediction,
 )
+from keyless.gaze.monocular import MonocularGazePublisher
 from keyless.gaze.experiment import (
     EmbeddingExtractor,
     EmbeddingHead,

@@ -7,9 +7,12 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 
-from keyless.gaze.displays import DisplayPlane, DisplayRig
-from keyless.gaze.monocular import FEATURE_DIM, MonocularGazeEstimator
+from keyless.gaze.displays import DisplayPlane, DisplayRig, angles_from_ray, ray_from_angles
+from keyless.gaze.estimator import FEATURE_DIM, MonocularGazeEstimator
+from keyless.gaze.placement import infer_rig_from_clicks
 
 
 def test_swapped_gapped_angled_three_display_ray_intersection() -> None:
@@ -111,7 +114,6 @@ def test_3d_angular_ridge_generalizes_across_angled_gapped_displays() -> None:
         rig=rig,
         auto_rig=False,
         min_clicks=5,
-        blend_clicks=5,
         ridge_alpha=1e-4,
         smooth=False,
     )
@@ -176,8 +178,6 @@ def test_display_rig_persistence_roundtrip(tmp_path: Path) -> None:
 
 def test_auto_infer_rig_detects_swapped_monitors_and_gap_from_passive_clicks() -> None:
     """Zero manual setup: clicks with anatomical head yaw immediately detect physically swapped displays."""
-    from keyless.gaze.displays import infer_rig_from_clicks
-
     # OS thinks DP-2 is left (x=0..1919) and HDMI-A-1 is right (x=1920..3839)
     os_rig = DisplayRig(
         [
@@ -208,3 +208,107 @@ def test_auto_infer_rig_detects_swapped_monitors_and_gap_from_passive_clicks() -
     # DP-2 is inferred physically on the right (+X, +yaw), HDMI-A-1 on the left (-X, -yaw)
     assert dp.cx_mm > 150.0 and dp.yaw_deg > 5.0
     assert hd.cx_mm < -150.0 and hd.yaw_deg < -5.0
+
+
+# --- coordinate-transform properties -------------------------------------
+
+
+def _plane(
+    *,
+    x: int = 0,
+    y: int = 0,
+    width: int = 1920,
+    height: int = 1080,
+) -> DisplayPlane:
+    return DisplayPlane(
+        connector="TEST-1",
+        x=x,
+        y=y,
+        width=width,
+        height=height,
+        width_mm=521.0,
+        height_mm=293.0,
+        cz_mm=600.0,
+    )
+
+
+@given(
+    az=st.floats(min_value=-1.2, max_value=1.2),
+    el=st.floats(min_value=-0.8, max_value=0.8),
+)
+@settings(max_examples=200, deadline=None)
+def test_ray_angle_roundtrip(az: float, el: float) -> None:
+    az2, el2 = angles_from_ray(ray_from_angles(az, el))
+    assert az2 == pytest.approx(az, abs=1e-9)
+    assert el2 == pytest.approx(el, abs=1e-9)
+
+
+@given(
+    u=st.floats(min_value=0.0, max_value=1.0),
+    v=st.floats(min_value=0.0, max_value=1.0),
+    width=st.integers(min_value=2, max_value=4000),
+    height=st.integers(min_value=2, max_value=4000),
+)
+@settings(max_examples=200, deadline=None)
+def test_uv_pixel_roundtrip_stays_local(
+    u: float, v: float, width: int, height: int
+) -> None:
+    plane = _plane(width=width, height=height)
+    px, py = plane.uv_to_pixel(u, v)
+    # The right/bottom pixel is the inclusive last column/row, so the recovered
+    # normalized coordinate is short by at most one pixel.
+    u2, v2 = plane.pixel_to_uv(px, py)
+    assert u2 == pytest.approx(u, abs=1.0 / width + 1e-9)
+    assert v2 == pytest.approx(v, abs=1.0 / height + 1e-9)
+
+
+@given(
+    px=st.floats(min_value=0.0, max_value=1919.0),
+    py=st.floats(min_value=0.0, max_value=1079.0),
+)
+@settings(max_examples=200, deadline=None)
+def test_pixel_uv_pixel_roundtrip(px: float, py: float) -> None:
+    plane = _plane()
+    u, v = plane.pixel_to_uv(px, py)
+    x2, y2 = plane.uv_to_pixel(u, v)
+    assert x2 == pytest.approx(px, abs=1e-9)
+    assert y2 == pytest.approx(py, abs=1e-9)
+
+
+@given(
+    u=st.floats(min_value=-2.0, max_value=3.0),
+    v=st.floats(min_value=-2.0, max_value=3.0),
+)
+@settings(max_examples=200, deadline=None)
+def test_uv_to_pixel_is_clamped_to_the_plane(u: float, v: float) -> None:
+    plane = _plane(x=100, y=50, width=800, height=600)
+    px, py = plane.uv_to_pixel(u, v)
+    assert 100 <= px <= 100 + 800 - 1
+    assert 50 <= py <= 50 + 600 - 1
+
+
+@given(
+    px=st.floats(min_value=1.0, max_value=1918.0),
+    py=st.floats(min_value=1.0, max_value=1078.0),
+)
+@settings(max_examples=200, deadline=None)
+def test_pixel_ray_pixel_roundtrip_on_one_display(px: float, py: float) -> None:
+    rig = DisplayRig([_plane()])
+    az, el, conn, _u, _v = rig.pixel_to_ray_angles(px, py)
+    hit = rig.ray_angles_to_pixel(az, el)
+    assert conn == "TEST-1"
+    assert hit.connector == "TEST-1"
+    assert hit.in_gap is False
+    assert hit.x == pytest.approx(px, abs=1.5)
+    assert hit.y == pytest.approx(py, abs=1.5)
+
+
+def test_display_plane_rejects_degenerate_geometry() -> None:
+    with pytest.raises(ValueError):
+        _plane(width=0)
+    with pytest.raises(ValueError):
+        _plane(height=0)
+    with pytest.raises(ValueError):
+        DisplayPlane("X", 0, 0, 100, 100, width_mm=0.0)
+    with pytest.raises(ValueError):
+        DisplayPlane("X", 0, 0, 100, 100, cz_mm=0.0)
