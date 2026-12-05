@@ -41,6 +41,7 @@ TIERS: dict[str, int] = {
     "voice": 2,
     "models": 2,
     "vision": 2,
+    "targeting": 2,
     "routing": 3,
     "browser": 3,
     "ipc": 4,

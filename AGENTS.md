@@ -99,7 +99,9 @@ tail -f ~/Library/Logs/Keyless/daemon.log
 | Single-cursor arbitration | `src/keyless/platform/macos/pointer_mode.py` |
 | Shared-memory channel | `src/keyless/gaze/channel.py`, `src/keyless/gaze/shared_memory.py` |
 | Control plane | `src/keyless/ipc/control.py`, routes in `src/keyless/ipc/routes.py` |
-| Voice routing | `src/keyless/routing/`, `src/keyless/voice/` |
+| Voice routing | `src/keyless/routing/` (parsing and dispatch only) |
+| Voice input | `src/keyless/voice/` |
+| Spoken-target resolution | `src/keyless/targeting/` (tier ladder: DOM, accessibility, screen, VLM) |
 | UI detector / candidates | `src/keyless/vision/ui_detector.py` |
 | Web UI | `src/keyless/web/` |
 

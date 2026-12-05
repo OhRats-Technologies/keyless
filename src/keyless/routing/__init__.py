@@ -1,7 +1,6 @@
-"""Deterministic voice command routing and local/cloud AI orchestration."""
+"""Deterministic voice command parsing, dispatch and side effects."""
 
 from keyless.routing.commands import Command, DispatchResult
 from keyless.routing.dispatcher import VoiceCommandRouter
-from keyless.routing.gaze_clicker import GazeVLMClicker
 
-__all__ = ["Command", "DispatchResult", "GazeVLMClicker", "VoiceCommandRouter"]
+__all__ = ["Command", "DispatchResult", "VoiceCommandRouter"]

@@ -16,7 +16,7 @@ from keyless.routing.parsing import parse_voice_scroll_command
 
 if TYPE_CHECKING:
     from keyless.routing.gaze_tracker import GazeTracker
-    from keyless.routing.gaze_clicker import GazeVLMClicker
+    from keyless.targeting import TargetingService
 
 _CONFIRM_YES = {"confirm", "yes", "approve", "do it", "go ahead", "proceed", "send it"}
 _CONFIRM_NO = {"cancel", "no", "stop", "abort", "never mind", "dont", "don't"}
@@ -198,12 +198,12 @@ class BrowserVoicePolicy:
         self,
         runtime: Any | None,
         gaze: GazeTracker,
-        clicker: GazeVLMClicker | None,
+        targeting: TargetingService | None,
         firefox_bridge: Any | None = None,
     ) -> None:
         self.runtime = runtime
         self.gaze = gaze
-        self.clicker = clicker
+        self.targeting = targeting
         self.firefox_bridge = firefox_bridge
 
     def try_handle(self, raw: str, norm: str) -> DispatchResult | None:
@@ -273,24 +273,14 @@ class BrowserVoicePolicy:
     def _is_playwright_firefox_focused(self) -> bool:
         if self.runtime is None or not self.runtime.session.is_running:
             return False
-        if self.clicker is not None:
-            return self.clicker._is_firefox_active()
+        if self.targeting is not None:
+            return self.targeting.is_browser_focused()
         return True
 
     def _active_window_origin(self) -> tuple[int, int] | None:
-        if self.clicker is None:
+        if self.targeting is None:
             return None
-        try:
-            ctx = self.clicker.detector.capturer.get_active_window_context(
-                self.clicker.screen_w,
-                self.clicker.screen_h,
-                desktop_atspi=self.clicker.desktop_atspi,
-            )
-            if ctx.rect is not None:
-                return (int(ctx.rect[0]), int(ctx.rect[1]))
-        except Exception:
-            pass
-        return None
+        return self.targeting.active_window_rect()
 
     def _sync_active_tab(self, runtime: Any) -> None:
         bridge = self.firefox_bridge
@@ -309,7 +299,7 @@ class BrowserVoicePolicy:
                 pass
         if hasattr(runtime.session, "active_window_title"):
             try:
-                atspi = self.clicker.desktop_atspi if self.clicker is not None else None
+                atspi = self.targeting.desktop_atspi if self.targeting is not None else None
                 if atspi is not None and atspi.available:
                     _, win_title = atspi.get_active_window_info()
                     runtime.session.active_window_title = str(win_title or "")

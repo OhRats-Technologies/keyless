@@ -23,8 +23,8 @@ from keyless.routing.parsing import normalize_command, parse_command
 
 if TYPE_CHECKING:
     from keyless.browser.runtime import BrowserRuntime
-    from keyless.routing.gaze_clicker import GazeVLMClicker
     from keyless.routing.llm import LLMAgent
+    from keyless.targeting import TargetingService
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +38,7 @@ class VoiceCommandRouter:
         llm_agent: LLMAgent | None = None,
         gaze_provider: Callable[[], tuple[float, float] | None] | None = None,
         dictate_unprefixed: bool = False,
-        gaze_vlm_clicker: GazeVLMClicker | None = None,
+        targeting: TargetingService | None = None,
         gaze_state_provider: Callable[
             [], tuple[float, float, np.ndarray | None] | None
         ]
@@ -50,21 +50,17 @@ class VoiceCommandRouter:
     ) -> None:
         self.llm_agent = llm_agent
         self.dictate_unprefixed = dictate_unprefixed
-        self.gaze_vlm_clicker = gaze_vlm_clicker
+        self.targeting = targeting
         self._dry_run = isinstance(pointer, DryRunPointerBackend)
         self.firefox_bridge = (
             firefox_bridge
             if firefox_bridge is not None
-            else (
-                gaze_vlm_clicker.firefox_bridge
-                if gaze_vlm_clicker is not None
-                else None
-            )
+            else (targeting.dom_bridge if targeting is not None else None)
         )
         self._executor: CommandExecutor = executor or SideEffectExecutor(
             pointer,
             llm_agent=llm_agent,
-            gaze_vlm_clicker=gaze_vlm_clicker,
+            targeting=targeting,
             gaze_provider=gaze_provider,
             gaze_state_provider=gaze_state_provider,
             on_before_click=on_before_click,
@@ -72,7 +68,7 @@ class VoiceCommandRouter:
         )
         gaze = getattr(self._executor, "gaze", None)
         self._browser_policy = (
-            BrowserVoicePolicy(browser_runtime, gaze, gaze_vlm_clicker, self.firefox_bridge)
+            BrowserVoicePolicy(browser_runtime, gaze, targeting, self.firefox_bridge)
             if gaze is not None
             else None
         )
@@ -114,7 +110,7 @@ class VoiceCommandRouter:
 
         command = parse_command(
             raw,
-            click_grounding=self.gaze_vlm_clicker is not None,
+            click_grounding=self.targeting is not None,
             firefox_tab_control=bool(
                 self.firefox_bridge is not None and self.firefox_bridge.is_connected
             ),
@@ -150,13 +146,7 @@ class VoiceCommandRouter:
     def _dispatch_via_llm(self, raw: str) -> DispatchResult | None:
         """Use the configured LLM backend to interpret natural-language voice intent."""
         assert self.llm_agent is not None
-        active_app = ""
-        if self.gaze_vlm_clicker is not None and self.gaze_vlm_clicker.desktop_atspi is not None:
-            try:
-                app_name, _ = self.gaze_vlm_clicker.desktop_atspi.get_active_window_info()
-                active_app = str(app_name or "")
-            except Exception:
-                pass
+        active_app = self.targeting.active_app_name() if self.targeting is not None else ""
         try:
             plan = self.llm_agent.route_voice_intent(raw, active_app=active_app)
         except Exception as exc:
@@ -218,5 +208,5 @@ class VoiceCommandRouter:
         return None
 
     def _clear_pending(self) -> None:
-        if self.gaze_vlm_clicker is not None:
-            self.gaze_vlm_clicker.clear_pending_snapshot()
+        if self.targeting is not None:
+            self.targeting.discard_pending()

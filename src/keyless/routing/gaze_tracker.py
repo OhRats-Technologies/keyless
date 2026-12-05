@@ -1,14 +1,10 @@
-"""Single source of the current gaze point shared by routing and grounding."""
+"""Single source of the current gaze point shared by routing and targeting."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import TYPE_CHECKING
 
 import numpy as np
-
-if TYPE_CHECKING:
-    from keyless.routing.gaze_clicker import GazeVLMClicker
 
 
 class GazeTracker:
@@ -19,11 +15,11 @@ class GazeTracker:
             [], tuple[float, float, np.ndarray | None] | None
         ]
         | None,
-        clicker: GazeVLMClicker | None,
+        fallback_xy: tuple[float, float] = (960.0, 540.0),
     ) -> None:
         self.gaze_provider = gaze_provider
         self.gaze_state_provider = gaze_state_provider
-        self.clicker = clicker
+        self.fallback_xy = fallback_xy
 
     @property
     def has_live_gaze(self) -> bool:
@@ -44,6 +40,4 @@ class GazeTracker:
         gaze_xy = self.current_xy()
         if gaze_xy is not None:
             return (gaze_xy[0], gaze_xy[1], None)
-        if self.clicker is not None:
-            return (self.clicker.screen_w * 0.5, self.clicker.screen_h * 0.5, None)
-        return (960.0, 540.0, None)
+        return (self.fallback_xy[0], self.fallback_xy[1], None)

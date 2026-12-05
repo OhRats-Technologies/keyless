@@ -45,8 +45,8 @@ from keyless.routing.gaze_tracker import GazeTracker
 if TYPE_CHECKING:
     import numpy as np
 
-    from keyless.routing.gaze_clicker import GazeVLMClicker
     from keyless.routing.llm import LLMAgent
+    from keyless.targeting import TargetingService
 
 ORDINAL_KEYS = {
     "1": "1",
@@ -92,14 +92,14 @@ class CommandExecutor(Protocol):
 
 
 class SideEffectExecutor:
-    """Concrete executor bound to the pointer, bridge, clicker and LLM agent."""
+    """Concrete executor bound to the pointer, bridges, targeting and LLM agent."""
 
     def __init__(
         self,
         pointer: PointerBackend,
         *,
         llm_agent: LLMAgent | None = None,
-        gaze_vlm_clicker: GazeVLMClicker | None = None,
+        targeting: TargetingService | None = None,
         gaze_provider: Callable[[], tuple[float, float] | None] | None = None,
         gaze_state_provider: Callable[
             [], tuple[float, float, np.ndarray | None] | None
@@ -111,24 +111,27 @@ class SideEffectExecutor:
     ) -> None:
         self.pointer = pointer
         self.llm_agent = llm_agent
-        self.gaze_vlm_clicker = gaze_vlm_clicker
+        self.targeting = targeting
         self.firefox_bridge = (
             firefox_bridge
             if firefox_bridge is not None
-            else (
-                gaze_vlm_clicker.firefox_bridge
-                if gaze_vlm_clicker is not None
-                else None
-            )
+            else (targeting.dom_bridge if targeting is not None else None)
+        )
+        self.desktop_atspi = targeting.desktop_atspi if targeting is not None else None
+        fallback_xy = (
+            (targeting.screen_w * 0.5, targeting.screen_h * 0.5)
+            if targeting is not None
+            else (960.0, 540.0)
         )
         self.gaze = GazeTracker(
-            gaze_provider, gaze_state_provider, gaze_vlm_clicker
+            gaze_provider, gaze_state_provider, fallback_xy
         )
         self._gaze_actions = GazeActionExecutor(
             pointer,
             gaze=self.gaze,
-            clicker=gaze_vlm_clicker,
+            targeting=targeting,
             firefox_bridge=self.firefox_bridge,
+            desktop_atspi=self.desktop_atspi,
             on_before_click=on_before_click,
         )
         self._clock = clock
@@ -193,8 +196,8 @@ class SideEffectExecutor:
             self._window_cycle_step = 0
 
     def _media(self, command: Media, raw: str) -> DispatchResult:
-        if self.gaze_vlm_clicker is not None:
-            self.gaze_vlm_clicker.clear_pending_snapshot()
+        if self.targeting is not None:
+            self.targeting.discard_pending()
         if self.firefox_bridge is not None and self.firefox_bridge.is_connected:
             if self.firefox_bridge.execute_media_action(command.dom_action):
                 return DispatchResult(
@@ -244,14 +247,12 @@ class SideEffectExecutor:
 
     def _focus_os_app_via_overview(self, app_name: str) -> bool:
         """Focus a matching window with AT-SPI, then fall back to desktop search."""
-        if self.gaze_vlm_clicker is not None:
-            desktop_atspi = self.gaze_vlm_clicker.desktop_atspi
-            if desktop_atspi is not None and desktop_atspi.available:
-                try:
-                    if desktop_atspi.focus_window(app_name):
-                        return True
-                except Exception:
-                    pass
+        if self.desktop_atspi is not None and getattr(self.desktop_atspi, "available", False):
+            try:
+                if self.desktop_atspi.focus_window(app_name):  # type: ignore[attr-defined]
+                    return True
+            except Exception:
+                pass
 
         query = _APP_SEARCH_ALIASES.get(app_name.strip().lower(), app_name.strip())
         self.pointer.key_combo("LEFTMETA")
@@ -273,7 +274,7 @@ class SideEffectExecutor:
             return DispatchResult(
                 "deterministic", raw, f"tab_ordinal:{command.target}"
             )
-        if self.gaze_vlm_clicker is not None:
+        if self.targeting is not None:
             vlm_tab = self._gaze_actions.click_tab_text(command.target)
             if vlm_tab is not None and vlm_tab.route == "gaze_vlm_click":
                 return vlm_tab
@@ -297,7 +298,7 @@ class SideEffectExecutor:
             title = self.firefox_bridge.switch_tab(target)
             if title is not None:
                 return DispatchResult("tab_switch", raw, f"Firefox tab: {title}")
-        if target and command.wants_tab and self.gaze_vlm_clicker is not None:
+        if target and command.wants_tab and self.targeting is not None:
             vlm_tab = self._gaze_actions.click_tab_text(target)
             if vlm_tab is not None and vlm_tab.route == "gaze_vlm_click":
                 return vlm_tab
@@ -320,13 +321,13 @@ class SideEffectExecutor:
         return None
 
     def _scroll(self, command: Scroll, raw: str, norm: str) -> DispatchResult:
-        if self.gaze_vlm_clicker is not None:
-            self.gaze_vlm_clicker.clear_pending_snapshot()
+        if self.targeting is not None:
+            self.targeting.discard_pending()
         scroll_cmd = command.command
         gx, gy, _ = self.gaze.current_state()
         firefox_active = (
-            self.gaze_vlm_clicker._is_firefox_active()
-            if self.gaze_vlm_clicker is not None
+            self.targeting.is_browser_focused()
+            if self.targeting is not None
             else True
         )
         if (
@@ -363,8 +364,8 @@ class SideEffectExecutor:
         )
 
     def _key_action(self, command: KeyAction, raw: str) -> DispatchResult:
-        if self.gaze_vlm_clicker is not None:
-            self.gaze_vlm_clicker.clear_pending_snapshot()
+        if self.targeting is not None:
+            self.targeting.discard_pending()
         if command.kind == "scroll":
             dy = -4 if "SCROLL_DOWN" in command.keys else 4
             self.pointer.scroll(dy=dy)
