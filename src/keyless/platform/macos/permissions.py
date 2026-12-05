@@ -261,19 +261,17 @@ def prompt_accessibility_trust() -> bool | None:
     return _ax_trusted(prompt=True)
 
 
-class macOSPermissionService:
-    """PermissionService backed by the ctypes TCC probes above."""
-
-    def check(self, need: str) -> PermissionInfo:
-        return check_permission(need).as_info()
-
-
 # --- Eye-tracking setup steps (onboarding) -----------------------------------
 #
-# One grant per onboarding screen, in this order. Accessibility is not needed
-# for eye tracking itself (listen-only taps use Input Monitoring) but voice
-# actions click through it, so it is offered last.
-EYE_SETUP_STEPS = ("camera", "input_monitoring", "accessibility")
+# One grant per onboarding screen. Accessibility covers both synthetic input
+# and the event taps that voice actions need, so Input Monitoring is never an
+# onboarding step (AGENTS permissions rule).
+EYE_SETUP_STEPS = ("camera", "microphone", "accessibility")
+
+# Explicit, non-onboarding grants the settings surface may still request. A
+# listen-only click tap is a distinct TCC service; it is offered only when the
+# user turns on passive click capture, never by the setup card.
+REQUESTABLE_STEPS = (*EYE_SETUP_STEPS, "input_monitoring")
 
 
 def _fresh_states() -> dict[str, str]:
@@ -317,7 +315,7 @@ def request_eye_permission(step: str) -> str:
     Returns ``prompted`` or ``opened_settings``. Called only from an explicit
     user action (a button press in onboarding), never at startup.
     """
-    if step not in EYE_SETUP_STEPS:
+    if step not in REQUESTABLE_STEPS:
         raise ValueError(f"unknown setup step {step!r}")
     state = check_permission(step).state
     if state == PermissionState.GRANTED:

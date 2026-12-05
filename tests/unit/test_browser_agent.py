@@ -628,7 +628,7 @@ def test_window_focus_uses_wayland_accessibility_before_overview() -> None:
 
 
 def test_atspi_focus_window_matches_app_or_title() -> None:
-    from keyless.platform.linux.accessibility import _AtspiDirectEngine
+    from keyless.platform.linux.accessibility import AtspiDirectEngine
 
     class _State:
         def contains(self, _state: object) -> bool:
@@ -690,7 +690,7 @@ def test_atspi_focus_window_matches_app_or_title() -> None:
         def get_desktop(_index: int) -> _Desktop:
             return desktop
 
-    engine = object.__new__(_AtspiDirectEngine)
+    engine = object.__new__(AtspiDirectEngine)
     engine._Atspi = _Atspi
 
     assert engine.focus_window("firefox")

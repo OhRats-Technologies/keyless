@@ -68,7 +68,7 @@ def test_runtimes_pin_current_platform(tmp_path) -> None:
 def test_capability_probe_reports_missing_binary(monkeypatch) -> None:
     from keyless.models import runtimes
     from keyless.platform.base import CapabilityStatus
-    from keyless.platform.capabilities import probe_cua_driver
+    from keyless.platform.probes import probe_cua_driver
 
     monkeypatch.setattr(
         runtimes,

@@ -10,6 +10,9 @@ disallowed and the hardware pointer is handed back synchronously.
 Only one process may draw the eye cursor. Ownership is an ``flock`` on a file
 in the cache dir, so it is released by the OS even if the owner crashes; the
 voice daemon checks it before creating its own overlay.
+
+The gaze reader is injected: the channel wire format belongs to ``keyless.ipc``
+and platform must not import up into it.
 """
 
 from __future__ import annotations
@@ -20,9 +23,7 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import IO
-
-from keyless.ipc.state import FLAG_FACE_DETECTED, SHM_NAME, SharedGazeReader
+from typing import IO, Any, Protocol
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +31,18 @@ logger = logging.getLogger(__name__)
 # pointer; shorter dropouts keep the eye cursor still instead of flickering.
 FACE_LOST_S = 0.5
 _POLL_S = 1.0 / 60.0
+
+
+class GazeFrameLike(Protocol):
+    seq: int
+    flags: int
+    x: float
+    y: float
+
+
+class GazeReader(Protocol):
+    def read(self) -> GazeFrameLike | None: ...
+    def close(self) -> None: ...
 
 
 def eye_cursor_lock_path(cache_dir: Path) -> Path:
@@ -64,16 +77,18 @@ class MacGazeCursor:
         self,
         cache_dir: Path,
         *,
-        shm_name: str = SHM_NAME,
+        reader_factory: Callable[[], GazeReader],
+        face_flag: int,
         hold: Callable[[], bool] = lambda: False,
     ) -> None:
         self.cache_dir = Path(cache_dir)
-        self.shm_name = shm_name
+        self._reader_factory = reader_factory
+        self._face_flag = int(face_flag)
         self._hold = hold
         self._lock_handle: IO[str] | None = None
-        self._overlay = None
-        self._pointer_mode = None
-        self._reader: SharedGazeReader | None = None
+        self._overlay: Any = None
+        self._pointer_mode: Any = None
+        self._reader: GazeReader | None = None
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.error = ""
@@ -95,9 +110,9 @@ class MacGazeCursor:
             self.error = "another Keyless process already draws the eye cursor"
             return False
         try:
-            self._reader = SharedGazeReader(self.shm_name)
+            self._reader = self._reader_factory()
         except FileNotFoundError:
-            self.error = f"gaze channel {self.shm_name} is not published"
+            self.error = "gaze channel is not published"
             self._release()
             return False
         self._overlay = AgentCursorOverlay()
@@ -118,7 +133,7 @@ class MacGazeCursor:
             now = time.monotonic()
             if state is not None and state.seq != last_seq:
                 last_seq = state.seq
-                if state.flags & FLAG_FACE_DETECTED:
+                if state.flags & self._face_flag:
                     last_face = now
                     self._overlay.move_absolute(state.x, state.y)
             allowed = not self._hold() and (now - last_face) < FACE_LOST_S
