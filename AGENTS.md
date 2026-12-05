@@ -86,6 +86,7 @@ History lives in git.
 
 # Web UI (bun, never node or npm); the build output is committed to static/app.js
 scripts/build-web.sh               # typecheck src/keyless/web/ts, then build static/app.js
+scripts/build-extension.sh         # typecheck extension/src, then build extension/{background,content_script}.js
 bunx tsc --noEmit -p src/keyless/web/tsconfig.json
 bun build src/keyless/web/ts/app.ts --outdir src/keyless/web/static --target browser --format esm
 

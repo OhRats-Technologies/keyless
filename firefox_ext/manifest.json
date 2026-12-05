@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
-  "name": "Keyless Gaze & DOM Bridge",
-  "version": "1.0.0",
-  "description": "Low-latency WebSocket bridge connecting Linux stereo gaze and voice commands to the Firefox DOM.",
+  "name": "Keyless Accessibility & DOM Bridge",
+  "version": "1.1.0",
+  "description": "Cross-browser accessibility, zero-cursor scroll, and tab bridge for Keyless.",
   "browser_specific_settings": {
     "gecko": {
       "id": "keyless@local.dev",

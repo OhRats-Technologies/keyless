@@ -479,7 +479,7 @@ class SideEffectExecutor:
         if self.targeting is not None:
             self.targeting.discard_pending()
         scroll_cmd = command.command
-        gx, gy, _ = self.gaze.current_state()
+        gx, gy = self._gaze_actions._spatial_anchor()
         firefox_active = (
             self.targeting.is_browser_focused()
             if self.targeting is not None
@@ -556,6 +556,15 @@ class SideEffectExecutor:
                 self.pointer.key_combo("HOME")
                 self.pointer.key_combo("LEFTSHIFT", "END")
                 self.pointer.key_combo("BACKSPACE")
+        elif (
+            command.detail == "close_tab"
+            and self.firefox_bridge is not None
+            and self.firefox_bridge.is_connected
+            and (self.targeting is None or self.targeting.is_browser_focused())
+            and hasattr(self.firefox_bridge, "close_active_tab")
+            and self.firefox_bridge.close_active_tab()
+        ):
+            return DispatchResult("deterministic", raw, "close_tab_dom")
         else:
             self.pointer.key_combo(*self._platform_keys(command.keys))
         return DispatchResult("deterministic", raw, command.detail)

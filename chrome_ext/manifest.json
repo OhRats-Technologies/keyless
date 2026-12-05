@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "Keyless Gaze & DOM Bridge",
-  "version": "1.0.0",
-  "description": "Low-latency WebSocket bridge connecting gaze and voice commands to the Chrome DOM.",
+  "name": "Keyless Accessibility & DOM Bridge",
+  "version": "1.1.0",
+  "description": "Cross-browser accessibility, zero-cursor scroll, and tab bridge for Keyless.",
   "permissions": ["tabs", "activeTab", "scripting", "alarms"],
   "host_permissions": ["<all_urls>"],
   "background": { "service_worker": "sw.js" },

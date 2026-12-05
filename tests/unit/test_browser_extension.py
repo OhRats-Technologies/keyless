@@ -8,6 +8,7 @@ import pytest
 
 from keyless.browser.bridge_protocol import (
     BridgeCommand,
+    CloseTab,
     ExecuteDomAction,
     ExecuteMediaAction,
     GazeUpdate,
@@ -48,9 +49,25 @@ def test_both_browser_extensions_share_one_canonical_script_source() -> None:
         (SwitchTabDirection("prev"), {"type": "switch_tab", "direction": "prev"}),
         (SwitchTabId(2), {"type": "switch_tab", "tab_id": 2}),
         (NewTab(), {"type": "new_tab"}),
+        (CloseTab(), {"type": "close_tab"}),
+        (CloseTab(42), {"type": "close_tab", "tab_id": 42}),
     ],
 )
 def test_every_command_encodes_to_the_extension_wire_shape(
     command: BridgeCommand, expected: dict
 ) -> None:
     assert encode_command(command) == expected
+
+
+def test_built_extension_bundles_are_not_older_than_typescript_sources() -> None:
+    src_dir = ROOT / "extension" / "src"
+    sources = sorted(src_dir.glob("*.ts"))
+    assert sources, f"no TypeScript sources in {src_dir}"
+    for bundle_name in ("background.js", "content_script.js"):
+        bundle = ROOT / "extension" / bundle_name
+        assert bundle.is_file(), f"extension/{bundle_name} is missing; run scripts/build-extension.sh"
+        built = bundle.stat().st_mtime
+        stale = [s.name for s in sources if s.stat().st_mtime > built + 2.0]
+        assert not stale, (
+            f"extension/{bundle_name} is older than extension/src/{stale}; run scripts/build-extension.sh"
+        )

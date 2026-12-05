@@ -15,6 +15,7 @@ from websockets.asyncio.server import ServerConnection, serve
 
 from keyless.browser.bridge_protocol import (
     BridgeCommand,
+    CloseTab,
     BridgeProtocolError,
     CommandResponse,
     DOMCandidate,
@@ -339,4 +340,9 @@ class BrowserBridge:
     def new_tab(self, query_or_url: str | None = None) -> bool:
         """Open a new tab (blank, URL, or search query) and focus its window."""
         resp = self._request_sync(NewTab(resolve_tab_url(query_or_url)), 0.4)
+        return bool(resp is not None and resp.ok)
+
+    def close_active_tab(self, tab_id: int | None = None) -> bool:
+        """Close the active (or specified) browser tab without keystroke injection."""
+        resp = self._request_sync(CloseTab(tab_id=tab_id), 0.6)
         return bool(resp is not None and resp.ok)

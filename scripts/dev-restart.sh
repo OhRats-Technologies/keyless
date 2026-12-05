@@ -14,6 +14,10 @@ WEB_OUT="$ROOT/src/keyless/web/static/app.js"
 if [[ ! -f "$WEB_OUT" ]] || [[ -n "$(find "$ROOT/src/keyless/web/ts" -name '*.ts' -newer "$WEB_OUT" -print -quit)" ]]; then
   "$ROOT/scripts/build-web.sh" >/dev/null
 fi
+EXT_OUT="$ROOT/extension/content_script.js"
+if [[ ! -f "$EXT_OUT" ]] || [[ -n "$(find "$ROOT/extension/src" -name '*.ts' -newer "$EXT_OUT" -print -quit)" ]]; then
+  "$ROOT/scripts/build-extension.sh" >/dev/null
+fi
 
 # Engines belonging to this port's server, plus orphans (parent gone); other ports' daemons are left alone.
 OLD="$(lsof -ti "tcp:$PORT" -sTCP:LISTEN || true)"
