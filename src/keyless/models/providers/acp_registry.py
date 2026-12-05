@@ -165,6 +165,17 @@ def resolve_agent_binary(cmd: str) -> str | None:
     return shutil.which(cmd, path=_expanded_path())
 
 
+def resolve_agent_spec(agent_id: str) -> AcpAgentSpec:
+    spec = next((item for item in fetch_registry() if item.id == agent_id), None)
+    if spec is None:
+        raise KeyError(f"ACP agent {agent_id!r} is not in the registry.")
+    return spec
+
+
+def offline_agent_spec(agent_id: str) -> AcpAgentSpec | None:
+    return next((item for item in OFFLINE_AGENTS if item.id == agent_id), None)
+
+
 def _installed(command: tuple[str, ...]) -> bool:
     if not command:
         return False

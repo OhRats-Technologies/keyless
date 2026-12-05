@@ -15,7 +15,7 @@ from keyless.models.providers.base import (
     ProviderState,
     ProviderStatus,
 )
-from keyless.models.providers.presets import OpenAIPreset, get_preset
+from keyless.config.presets import OpenAIPreset, get_preset
 from keyless.models.providers.secrets import Secret, resolve_api_key
 
 logger = logging.getLogger(__name__)

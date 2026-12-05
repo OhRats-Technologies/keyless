@@ -113,12 +113,6 @@ class BaseProvider(ABC):
     def close(self) -> None:
         return None
 
-    def __enter__(self) -> BaseProvider:
-        return self
-
-    def __exit__(self, *_args: object) -> None:
-        self.close()
-
 
 @dataclass(frozen=True)
 class RoleRequirement:
@@ -154,25 +148,3 @@ def check_provider_for_role(
     if role is Role.GAZE_VLM and not caps.local and not remote_vlm_consent:
         reasons.append("Screenshots would leave this device; enable remote VLM consent first.")
     return reasons
-
-
-@dataclass
-class ProviderBinding:
-    """A role bound to one provider + model, with the checks the UI must show."""
-
-    role: Role
-    provider: Provider
-    model: str = ""
-    remote_vlm_consent: bool = False
-
-    @property
-    def reasons(self) -> list[str]:
-        return check_provider_for_role(
-            self.provider,
-            self.role,
-            remote_vlm_consent=self.remote_vlm_consent,
-        )
-
-    @property
-    def eligible(self) -> bool:
-        return not self.reasons

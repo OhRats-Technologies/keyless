@@ -11,7 +11,11 @@ from keyless.models.providers.acp_client import (
     AcpClient,
     AcpError,
 )
-from keyless.models.providers.acp_registry import AcpAgentSpec, resolve_agent_binary
+from keyless.models.providers.acp_registry import (
+    AcpAgentSpec,
+    resolve_agent_binary,
+    resolve_agent_spec,
+)
 from keyless.models.providers.base import (
     BaseProvider,
     ProviderCapabilities,
@@ -21,12 +25,7 @@ from keyless.models.providers.base import (
 
 logger = logging.getLogger(__name__)
 
-__all__ = [
-    "AcpAuthRequired",
-    "AcpClient",
-    "AcpError",
-    "AcpProvider",
-]
+__all__ = ["AcpProvider"]
 
 
 class AcpProvider(BaseProvider):
@@ -57,6 +56,23 @@ class AcpProvider(BaseProvider):
             streaming=True,
             latency_class="slow",
             local=False,
+        )
+
+    @classmethod
+    def for_agent(
+        cls,
+        agent_id: str,
+        *,
+        model: str = "",
+        reasoning_effort: str = "",
+        timeout: float = 180.0,
+    ) -> AcpProvider:
+        """Look up a published agent spec and build its provider."""
+        return cls(
+            resolve_agent_spec(agent_id),
+            model=model,
+            reasoning_effort=reasoning_effort,
+            timeout=timeout,
         )
 
     def _ensure_client(self) -> AcpClient:
