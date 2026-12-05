@@ -44,8 +44,10 @@ html, body { font-size: 17px; line-height: 1.5; background: radial-gradient(elli
   box-shadow: inset 0 1px 0 #fff, 0 4px 0 var(--shade), 0 10px 14px -4px rgba(0, 0, 0, .45);
   transition: transform 80ms, box-shadow 80ms;
 }
-.key:hover, .btn:hover { filter: brightness(1.04); }
-.key:active, .btn:active { transform: translateY(3px); box-shadow: inset 0 1px 0 rgba(255,255,255,.55), 0 1px 0 var(--shade); }
+.key:hover:not(:disabled), .btn:hover:not(:disabled) { filter: brightness(1.05); transform: translateY(-1px); border-color: #a59c84; background: linear-gradient(#fffcf2, #e6dfcb); }
+.btn-primary:hover:not(:disabled), .key.go:hover:not(:disabled) { border-color: #4fb0a8; background: linear-gradient(#34908a, #2a8079 55%, #14504b); }
+.key.dk:hover:not(:disabled), .nav-btn:hover:not(:disabled) { border-color: rgba(255,255,255,.11); }
+.key:active:not(:disabled), .btn:active:not(:disabled) { transform: translateY(3px); box-shadow: inset 0 1px 0 rgba(255,255,255,.55), 0 1px 0 var(--shade); }
 .btn-primary, .key.go { color: #fff; border-color: #4fb0a8; background: linear-gradient(#2c837c, var(--teal) 55%, var(--teal-deep)); box-shadow: inset 0 1px 0 rgba(255,255,255,.45), 0 4px 0 #0f3835, 0 10px 14px -4px rgba(0,0,0,.5); }
 .key.dk, .nav-btn { color: #ede7d8; border-color: rgba(255,255,255,.11); background: linear-gradient(#2b2924, #1d1b17); box-shadow: inset 0 1px 0 rgba(255,255,255,.11), 0 3px 0 #070605; }
 .key.dk.active, .nav-btn.active { transform: translateY(2px); background: linear-gradient(#14130f, #201e19); box-shadow: inset 0 2px 5px #000; color: var(--lamp); }
