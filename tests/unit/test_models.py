@@ -290,7 +290,7 @@ def test_stt_engine_protocol_accepts_the_flat_engine() -> None:
 
 
 def test_active_listener_uses_the_stt_engine_contract() -> None:
-    from keyless.audio.active_listener import ActiveVoiceListener
+    from keyless.voice.active_listener import ActiveVoiceListener
 
     class FakeEngine:
         name = "fake"

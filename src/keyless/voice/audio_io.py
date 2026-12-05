@@ -10,7 +10,7 @@ from typing import Any
 
 import numpy as np
 
-from keyless.audio.pop_detector import PopEvalResult, PopTriggerStateMachine
+from keyless.voice.pop_detector import PopEvalResult, PopTriggerStateMachine
 
 logger = logging.getLogger(__name__)
 

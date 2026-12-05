@@ -11,9 +11,9 @@ from pathlib import Path
 import numpy as np
 from rich.console import Console
 
-from keyless.audio.active_listener import ActiveVoiceListener
-from keyless.audio.pop_detector import PopTriggerStateMachine
-from keyless.audio.stt_engine import UnifiedAudioService
+from keyless.voice.active_listener import ActiveVoiceListener
+from keyless.voice.pop_detector import PopTriggerStateMachine
+from keyless.voice.audio_io import UnifiedAudioService
 from keyless.browser.planner import ProviderEndpoint, build_browser_planner
 from keyless.browser.runtime import BrowserRuntime
 from keyless.config import AppConfig, current_paths, get_display_layout

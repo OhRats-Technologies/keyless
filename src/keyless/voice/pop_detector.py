@@ -1,4 +1,4 @@
-"""Sub-45ms plosive-resistant acoustic lip-pop / tongue-click detector."""
+"""Acoustic lip-pop / tongue-click detectors for the voice listener."""
 
 from __future__ import annotations
 
@@ -151,3 +151,98 @@ class PopTriggerStateMachine:
             self._noise_floor = max(0.002, 0.96 * self._noise_floor + 0.04 * rms)
 
         return PopEvalResult(False, False, rms, peak, crest, self._noise_floor, False)
+
+
+class SpeechVetoedPopDetector:
+    """High-precision lip-pop / tongue-click detector with a 75ms speech veto.
+
+    A candidate pop is only emitted if:
+    1. Preceded by >= 32ms of quiet background floor.
+    2. Peak impulse duration is narrow (3..140 samples) with high crest factor.
+    3. Bandpass energy (650Hz..3600Hz) dominates low-frequency (360Hz) desk thuds.
+    4. Followed by >= 75ms (2+ quiet frames) of silence, which vetoes spoken
+       plosives such as the "c" in "click" or "p" in "press".
+    """
+
+    def __init__(
+        self,
+        enabled: bool = True,
+        min_peak_amp: float = 0.14,
+        snr_ratio: float = 9.5,
+        cooldown_sec: float = 0.38,
+        sample_rate: int = 16000,
+    ) -> None:
+        self.enabled = enabled
+        self.min_peak_amp = float(min_peak_amp)
+        self.snr_ratio = float(snr_ratio)
+        self.cooldown_sec = float(cooldown_sec)
+        self.sample_rate = int(sample_rate)
+
+        self._noise_rms = 0.006
+        self._quiet_frames = 0
+        self._pending_pop_ts: float | None = None
+        self._post_quiet_frames = 0
+        self._last_fire_ts = 0.0
+
+    def cancel_pending(self) -> None:
+        """Cancel a pending pop as soon as continuous speech is detected."""
+        self._pending_pop_ts = None
+        self._post_quiet_frames = 0
+
+    def process_frame(self, samples: np.ndarray, now: float, is_speech_active: bool) -> bool:
+        if not self.enabled:
+            return False
+
+        rms = float(np.sqrt(np.mean(samples * samples) + 1e-12))
+        peak = float(np.max(np.abs(samples)))
+
+        if self._pending_pop_ts is not None:
+            if is_speech_active or rms > max(0.022, self._noise_rms * 2.6):
+                self._pending_pop_ts = None
+                self._post_quiet_frames = 0
+                return False
+
+            self._post_quiet_frames += 1
+            if self._post_quiet_frames >= 2:
+                self._pending_pop_ts = None
+                self._post_quiet_frames = 0
+                self._last_fire_ts = now
+                return True
+            return False
+
+        if rms < self._noise_rms * 2.2 and peak < self.min_peak_amp * 0.6:
+            self._noise_rms = 0.96 * self._noise_rms + 0.04 * max(0.002, rms)
+            self._quiet_frames = min(50, self._quiet_frames + 1)
+            return False
+
+        if (
+            self._quiet_frames < 1
+            or (now - self._last_fire_ts) < self.cooldown_sec
+            or peak < self.min_peak_amp
+            or (peak / max(1e-4, self._noise_rms)) < self.snr_ratio
+        ):
+            self._quiet_frames = 0
+            return False
+
+        above_half = int(np.sum(np.abs(samples) > (0.35 * peak)))
+        if above_half < 3 or above_half > 140:
+            self._quiet_frames = 0
+            return False
+
+        spec = np.abs(np.fft.rfft(samples))
+        freqs = np.fft.rfftfreq(len(samples), d=1.0 / self.sample_rate)
+        low_energy = float(np.sum(spec[(freqs >= 30) & (freqs < 360)] ** 2))
+        mid_energy = float(np.sum(spec[(freqs >= 650) & (freqs <= 3600)] ** 2))
+        if mid_energy < low_energy * 1.35:
+            self._quiet_frames = 0
+            return False
+
+        tail_rms = float(np.sqrt(np.mean(samples[-160:] ** 2) + 1e-12))
+        if tail_rms > peak * 0.35:
+            self._quiet_frames = 0
+            return False
+
+        self._pending_pop_ts = now
+        self._post_quiet_frames = 0
+        self._quiet_frames = 0
+        return False

@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from keyless.audio.pop_detector import PopTriggerStateMachine
+from keyless.voice.pop_detector import PopTriggerStateMachine
 from keyless.input.pointer import DryRunPointerBackend
 from keyless.ipc.state import FLAG_FACE_DETECTED, SharedGazeReader, SharedGazeWriter
 from keyless.router.dispatcher import VoiceCommandRouter

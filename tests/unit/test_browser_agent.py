@@ -574,7 +574,7 @@ def test_theater_mode_fast_reflex_barge_in_and_loop_guards() -> None:
 
 
 def test_window_split_snap_super_arrow_keys() -> None:
-    from keyless.audio.active_listener import _VALID_COMMAND_PREFIXES
+    from keyless.voice.active_listener import _VALID_COMMAND_PREFIXES
 
     ptr = DryRunPointerBackend(1920, 1080)
     router = VoiceCommandRouter(pointer=ptr)
@@ -756,7 +756,7 @@ def test_split_view_active_page_picks_only_focused_tab() -> None:
 
 
 def test_split_view_voice_commands_route_to_fast_reflex() -> None:
-    from keyless.audio.active_listener import _VALID_COMMAND_PREFIXES
+    from keyless.voice.active_listener import _VALID_COMMAND_PREFIXES
 
     class _FakeAgent:
         is_running = False

@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from keyless.audio.active_listener import ActiveVoiceListener
+from keyless.voice.active_listener import ActiveVoiceListener
 from keyless.config.paths import HOME_ENV, default_paths
 from keyless.input.pointer import DryRunPointerBackend
 from keyless.models.catalog import UNDERDOG_WOOF, get_asset, tts_assets
