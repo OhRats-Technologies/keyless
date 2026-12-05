@@ -352,34 +352,79 @@ class SideEffectExecutor:
             return False
 
     def _focus_app(self, command: FocusApp, raw: str) -> DispatchResult:
-        url = _resolve_web_url(command.target)
-        if url is not None:
-            if self._open_url(url):
+        raw_target = command.target.strip()
+        force_web = raw_target.lower().startswith("web:")
+        force_app = raw_target.lower().startswith("app:")
+        target = raw_target[4:].strip() if (force_web or force_app) else raw_target
+
+        # 1. Explicit web request, explicit URL/domain, or web search
+        explicit_url = (
+            force_web
+            or target.lower().startswith(("http://", "https://", "search:"))
+            or bool(_DOMAIN_RE.match(target))
+        )
+        if explicit_url:
+            url = _resolve_web_url(target)
+            if url is not None:
+                if self._open_url(url):
+                    return DispatchResult(
+                        "open_url",
+                        raw,
+                        f"Opened {url}",
+                        payload={"url": url, "target": target, "action": "open_url"},
+                    )
                 return DispatchResult(
-                    "open_url",
+                    "os_window_miss",
                     raw,
-                    f"Opened {url}",
-                    payload={"url": url, "target": command.target, "action": "open_url"},
+                    f"Could not open {url}",
+                    payload={"url": url, "target": target},
                 )
+
+        # 2. Installed/running desktop app (handles Claude.app, ChatGPT.app, WhatsApp.app, etc.)
+        if self._focus_os_app_via_overview(target):
             return DispatchResult(
-                "os_window_miss",
+                "os_window_switch",
                 raw,
-                f"Could not open {url}",
-                payload={"url": url, "target": command.target},
+                f"Focused {target}",
+                payload={"target": target},
             )
-        focused = self._focus_os_app_via_overview(command.target)
-        if not focused and sys.platform == "darwin":
+
+        # 3. Known web shortcut fallback (e.g. YouTube, GitHub, Gmail when no desktop app exists)
+        if not force_app:
+            url = _resolve_web_url(target)
+            if url is not None:
+                if self._open_url(url):
+                    return DispatchResult(
+                        "open_url",
+                        raw,
+                        f"Opened {url}",
+                        payload={"url": url, "target": target, "action": "open_url"},
+                    )
+                return DispatchResult(
+                    "os_window_miss",
+                    raw,
+                    f"Could not open {url}",
+                    payload={"url": url, "target": target},
+                )
+
+            # 4. If a browser is focused, try matching an open browser tab (e.g. "Open Hatzner.")
+            if self.targeting is not None and self.targeting.is_browser_focused():
+                tab_res = self._gaze_actions.click_tab_text(target)
+                if tab_res is not None and tab_res.route == "gaze_vlm_click":
+                    return tab_res
+
+        if sys.platform == "darwin":
             return DispatchResult(
                 "os_window_miss",
                 raw,
-                f"App not found: {command.target}",
-                payload={"target": command.target},
+                f"App not found: {target}",
+                payload={"target": target},
             )
         return DispatchResult(
             "os_window_switch",
             raw,
-            f"Focused {command.target}",
-            payload={"target": command.target},
+            f"Focused {target}",
+            payload={"target": target},
         )
 
     def _focus_os_app_via_overview(self, app_name: str) -> bool:

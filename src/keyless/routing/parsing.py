@@ -335,7 +335,7 @@ _DOMAIN_TARGET_RE = re.compile(
     re.IGNORECASE,
 )
 _OPEN_CMD_RE = re.compile(
-    r"^(?:open|launch|go\s+to|visit|navigate\s+to)\s+(?:the\s+)?(.+?)(?:\s+(?:in|on)\s+(?:a\s+)?new\s+tab)?[.!?]*$",
+    r"^(?:open|launch|go\s+to|visit|navigate\s+to)\s+(?:the\s+)?(.+?)(?:\s+(in\s+(?:a\s+)?new\s+tab|on\s+(?:a\s+)?new\s+tab|in\s+(?:the\s+)?browser|on\s+the\s+web|website|web|desktop\s+app|desktop|app))?[.!?]*$",
     re.IGNORECASE,
 )
 _SEARCH_CMD_RE = re.compile(
@@ -459,10 +459,17 @@ def parse_command(
     m_open = _OPEN_CMD_RE.match(clean_raw)
     if m_open:
         raw_tgt = m_open.group(1).strip().strip(".,!?")
+        hint = (m_open.group(2) or "").strip().lower()
         low_tgt = raw_tgt.lower()
         if low_tgt in ("a new tab", "new tab"):
             return NewTab(None)
-        if _DOMAIN_TARGET_RE.match(raw_tgt) or low_tgt in _KNOWN_APPS_AND_SITES:
+        if hint in ("desktop", "desktop app", "app"):
+            if raw_tgt and not (set(low_tgt.split()) & _FORBIDDEN_APP_TOKENS):
+                return FocusApp(f"app:{raw_tgt}")
+        elif hint:
+            if _DOMAIN_TARGET_RE.match(raw_tgt) or low_tgt in _KNOWN_APPS_AND_SITES:
+                return FocusApp(f"web:{raw_tgt}")
+        elif _DOMAIN_TARGET_RE.match(raw_tgt) or low_tgt in _KNOWN_APPS_AND_SITES:
             return FocusApp(raw_tgt)
 
     window_command = _parse_tab_or_window(norm, clean_raw)

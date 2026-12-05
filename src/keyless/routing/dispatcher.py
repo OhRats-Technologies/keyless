@@ -201,7 +201,13 @@ class VoiceCommandRouter:
         if intent == "click_here":
             return _finish("click")
         if intent in ("focus_app", "open_web"):
-            cleaned_tgt = re.sub(r"\s+(?:in|on)\s+(?:a\s+)?new\s+tab$", "", target, flags=re.IGNORECASE).strip(" .,!?")
+            low_raw = raw.lower()
+            cleaned_tgt = re.sub(
+                r"\s+(?:(?:in|on)\s+(?:a\s+)?new\s+tab|website|web|desktop\s+app|desktop|app)$",
+                "",
+                target,
+                flags=re.IGNORECASE,
+            ).strip(" .,!?")
             if not cleaned_tgt:
                 from keyless.routing.filler import strip_command_wrappers
                 cleaned_tgt = re.sub(
@@ -210,8 +216,17 @@ class VoiceCommandRouter:
                     strip_command_wrappers(raw),
                     flags=re.IGNORECASE,
                 )
-                cleaned_tgt = re.sub(r"\s+(?:in|on)\s+(?:a\s+)?new\s+tab$", "", cleaned_tgt, flags=re.IGNORECASE).strip(" .,!?")
+                cleaned_tgt = re.sub(
+                    r"\s+(?:(?:in|on)\s+(?:a\s+)?new\s+tab|website|web|desktop\s+app|desktop|app)$",
+                    "",
+                    cleaned_tgt,
+                    flags=re.IGNORECASE,
+                ).strip(" .,!?")
             if cleaned_tgt:
+                if any(k in low_raw for k in ("new tab", "website", "in browser", "on the web")):
+                    return _finish(f"focus web:{cleaned_tgt}")
+                if any(k in low_raw for k in ("desktop", " app")):
+                    return _finish(f"focus app:{cleaned_tgt}")
                 return _finish(f"focus {cleaned_tgt}")
         if intent == "tab_control":
             low = raw.lower()

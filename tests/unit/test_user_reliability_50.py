@@ -267,3 +267,36 @@ def test_macos_shortcuts_emit_nonempty_cmd_chords(monkeypatch: pytest.MonkeyPatc
         res = router.dispatch(phrase)
         assert res.route == "deterministic", f"{phrase!r} -> {res}"
         assert ptr.combos == [expected], f"{phrase!r} sent {ptr.combos}, expected {[expected]}"
+
+
+def test_desktop_vs_web_disambiguation_and_installed_app_priority() -> None:
+    class _AppAx(_FakeAx):
+        def focus_window(self, q: str) -> bool:
+            return q.strip().lower() in {"claude", "chatgpt", "terminal"}
+
+    class _AppTargeting(_FakeTargeting):
+        def __init__(self) -> None:
+            super().__init__()
+            self.desktop_atspi = _AppAx()
+
+    router = VoiceCommandRouter(
+        DryRunPointerBackend(1440, 900),
+        targeting=_AppTargeting(),  # type: ignore[arg-type]
+        system1=_ChatterRejectSystemOne(),
+    )
+
+    # Installed app wins on unqualified "Open Claude" and explicit "Open the Claude Desktop app"
+    r_desk = router.dispatch("Open the Claude Desktop app.")
+    assert r_desk.route == "os_window_switch", f"got {r_desk}"
+    r_plain = router.dispatch("Open Claude.")
+    assert r_plain.route == "os_window_switch", f"got {r_plain}"
+
+    # Explicit web hints always open the website
+    r_web = router.dispatch("Open Claude website.")
+    assert r_web.route == "open_url" and r_web.detail == "Opened https://claude.ai"
+    r_tab = router.dispatch("Open Claude in a new tab.")
+    assert r_tab.route == "open_url" and r_tab.detail == "Opened https://claude.ai"
+
+    # Web-only service (YouTube not installed as desktop app) falls back to browser URL
+    r_yt = router.dispatch("Open YouTube.")
+    assert r_yt.route == "open_url" and r_yt.detail == "Opened https://www.youtube.com"

@@ -487,15 +487,71 @@ class MacOSDesktopAccessibilityBridge:
             return self._backend.perform_action(ref, "AXPress")
         return False
 
-    def focus_window(self, app_query: str) -> bool:
+    @staticmethod
+    def _clean_app_query(app_query: str) -> str:
+        import re
+
         aliases = {
             "chrome": "google chrome",
             "vscode": "visual studio code",
             "vs code": "visual studio code",
             "code": "visual studio code",
+            "claw": "claude",
         }
-        raw = app_query.strip()
-        target = aliases.get(raw.lower(), raw.lower())
+        cleaned = re.sub(
+            r"\s+(?:desktop|app|application|window)(?:\s+(?:app|application|window))*$",
+            "",
+            app_query.strip(),
+            flags=re.IGNORECASE,
+        ).strip()
+        cleaned = re.sub(r"^(?:the)\s+", "", cleaned, flags=re.IGNORECASE).strip()
+        return aliases.get(cleaned.lower(), cleaned.lower())
+
+    @staticmethod
+    def _find_installed_bundle(target: str) -> str | None:
+        from pathlib import Path
+        from rapidfuzz import fuzz
+
+        roots = (
+            Path("/Applications"),
+            Path("/System/Applications"),
+            Path("/System/Applications/Utilities"),
+            Path.home() / "Applications",
+        )
+        bundles: list[tuple[str, str]] = []
+        for root in roots:
+            if not root.is_dir():
+                continue
+            try:
+                for entry in root.iterdir():
+                    if entry.suffix == ".app":
+                        bundles.append((entry.stem.lower(), str(entry)))
+            except OSError:
+                continue
+        if not bundles:
+            return None
+
+        # 1. Exact stem match
+        for stem, path in bundles:
+            if stem == target:
+                return path
+        # 2. Prefix or whole-word match (e.g. "cluely" -> "Cluely (New)", "outlook" -> "Microsoft Outlook")
+        for stem, path in bundles:
+            if stem.startswith(target + " ") or stem.endswith(" " + target):
+                return path
+        # 3. High-confidence fuzzy match (handles minor ASR slips)
+        best_path: str | None = None
+        best_score = 0.0
+        for stem, path in bundles:
+            if len(target) >= 4 and target[0] == stem[0]:
+                score = max(float(fuzz.ratio(target, stem)), float(fuzz.token_set_ratio(target, stem)))
+                if score >= 82.0 and score > best_score:
+                    best_score = score
+                    best_path = path
+        return best_path
+
+    def focus_window(self, app_query: str) -> bool:
+        target = self._clean_app_query(app_query)
         if not target:
             return False
         try:
@@ -508,15 +564,17 @@ class MacOSDesktopAccessibilityBridge:
             for app in apps:
                 name = str(app.localizedName() or "").lower()
                 bid = str(app.bundleIdentifier() or "").lower()
-                if target in name or target in bid:
+                if name == target or target in name or (len(target) >= 4 and target in bid):
                     return bool(app.activateWithOptions_(NSApplicationActivateIgnoringOtherApps))
         except Exception:
             pass
+        bundle_path = self._find_installed_bundle(target)
         try:
             import subprocess
 
+            cmd = ["/usr/bin/open", bundle_path] if bundle_path else ["/usr/bin/open", "-a", target]
             res = subprocess.run(
-                ["/usr/bin/open", "-a", target],
+                cmd,
                 capture_output=True,
                 timeout=3.0,
                 check=False,
