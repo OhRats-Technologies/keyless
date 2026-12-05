@@ -989,14 +989,14 @@ class ControlServer:
                             ),
                         )
                     except PermissionError as exc:
-                        from keyless.web.runtime import MANUAL_INPUT_CMD
+                        from keyless.web.runtime import manual_input_command
 
                         _json(
                             self,
                             {
                                 "error": str(exc),
                                 "needs_input_permission": True,
-                                "manual_command": MANUAL_INPUT_CMD,
+                                "manual_command": manual_input_command(),
                             },
                             status=403,
                         )

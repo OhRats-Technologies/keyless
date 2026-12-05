@@ -32,10 +32,20 @@ from keyless.gaze.replay import load_session
 
 logger = logging.getLogger(__name__)
 
-MANUAL_INPUT_CMD = (
+_LINUX_INPUT_CMD = (
     'sudo usermod -aG input "$USER" && '
     'sudo setfacl -m "u:$USER:rw" /dev/input/event*'
 )
+
+
+def manual_input_command() -> str:
+    """Shell fix for locked input devices; only Linux has one (macOS uses System Settings)."""
+    from keyless.platform.router import current_host
+
+    return _LINUX_INPUT_CMD if current_host() == "linux" else ""
+
+
+MANUAL_INPUT_CMD = _LINUX_INPUT_CMD  # kept for importers; prefer manual_input_command()
 
 
 class WebGazeManager:
@@ -158,7 +168,7 @@ class WebGazeManager:
             "rig_version": self._rig_version + (stats["samples"] if stats else 0),
             "overlay_active": bool(pub is not None and getattr(pub, "overlay_active", False)),
             "environment": asdict(env),
-            "manual_input_command": MANUAL_INPUT_CMD,
+            "manual_input_command": manual_input_command(),
             "last_error": last_err,
         }
 
@@ -587,11 +597,31 @@ class WebGazeManager:
         return {"step": step, "outcome": outcome, **self.permission_setup()}
 
     def grant_input_permission(self) -> dict[str, Any]:
+        from keyless.platform.router import current_host
+
+        if current_host() == "macos":
+            # Same flow Hex uses: OS prompt first, else open the exact Privacy pane.
+            res = self.request_setup_permission("input_monitoring")
+            outcome = res["outcome"]
+            messages = {
+                "granted": "Input Monitoring is already allowed.",
+                "prompted": "Allow Keyless in the macOS prompt, then try again.",
+                "opened_settings": (
+                    "System Settings is open on Input Monitoring. Switch Keyless on "
+                    "(add it with + if it is missing), then try again."
+                ),
+            }
+            return {
+                "ok": outcome == "granted",
+                "message": messages.get(outcome, outcome),
+                "manual_command": "",
+                "environment": asdict(probe_lab_environment()),
+            }
         ok, message = grant_linux_input_access()
         return {
             "ok": ok,
             "message": message,
-            "manual_command": MANUAL_INPUT_CMD,
+            "manual_command": manual_input_command(),
             "environment": asdict(probe_lab_environment()),
         }
 

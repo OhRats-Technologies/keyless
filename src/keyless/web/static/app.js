@@ -1330,8 +1330,8 @@ function renderAdvancedSettings(root) {
         <span class="eyebrow">Host Permissions (${esc(state.host)})</span>
         <div class="field-row">
           <div class="field-label">
-            <strong>Global click capture (/dev/input/event*)</strong>
-            <small>${env.input_group_active ? 'Active and readable for passive click adaptation and session recording.' : 'Locked: authorize via PolicyKit or run the manual command.'}</small>
+            <strong>${state.host === 'macos' ? 'Input Monitoring (global click capture)' : 'Global click capture (/dev/input/event*)'}</strong>
+            <small>${env.input_group_active ? 'Active and readable for passive click adaptation and session recording.' : (state.host === 'macos' ? 'Not allowed yet. Grant opens the macOS prompt or the exact System Settings pane.' : 'Locked: authorize via PolicyKit or run the manual command.')}</small>
           </div>
           ${env.input_group_active ? '<span class="badge ok">Active</span>' : '<button id="set-grant-input" class="btn btn-sm" type="button">Grant access</button>'}
         </div>
@@ -1920,6 +1920,7 @@ async function requestInputPermission() {
   try {
     const res = await api('/v1/permissions/input', { method: 'POST', body: '{}' });
     if (res.ok) { clearError(); await refreshCore(); renderView(); }
+    else if (state.host === 'macos') { showError('Allow Keyless in System Settings', res.message || 'Input Monitoring is needed.'); }
     else { showError('Could not grant input access', res.message || 'Authorization failed', { command: res.manual_command || '', showGrant: true }); }
   } catch (err) { showError('Permission request failed', err.message); }
 }

@@ -393,6 +393,16 @@ def probe_lab_environment(
         except Exception:
             pass
         pkexec_ok = shutil.which("pkexec") is not None
+    elif resolved_host == "macos":
+        try:
+            from keyless.platform.base import PermissionState
+            from keyless.platform.macos.permissions import check_permission
+
+            input_active = check_permission("input_monitoring").state == PermissionState.GRANTED
+        except Exception:
+            input_active = False
+        input_configured = input_active
+        pkexec_ok = False
     else:
         input_active = True
         input_configured = True
