@@ -316,9 +316,9 @@ def test_scroll_all_the_way_down_and_up_emits_burst_scroll() -> None:
 
     r_down = router.dispatch("Scroll all the way down.")
     assert r_down.route == "scroll" and "bottom" in r_down.detail
-    assert len(ptr.scrolls) >= 8 and sum(dy for _, dy in ptr.scrolls) <= -600
+    assert len(ptr.scrolls) == 1 and ptr.scrolls[0][1] <= -300
 
     ptr.scrolls.clear()
     r_up = router.dispatch("Scroll all the way up.")
     assert r_up.route == "scroll" and "top" in r_up.detail
-    assert len(ptr.scrolls) >= 8 and sum(dy for _, dy in ptr.scrolls) >= 600
+    assert len(ptr.scrolls) == 1 and ptr.scrolls[0][1] >= 300

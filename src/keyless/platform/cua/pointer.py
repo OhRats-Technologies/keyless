@@ -197,7 +197,7 @@ class CuaDriverPointerBackend:
         self._native.double_click(button)
 
     def scroll(self, dy: int = 0, dx: int = 0) -> None:
-        if self._effective_pos() is not None and (dy or dx):
+        if self._gaze_driven and self._pos is not None and (dy or dx):
             try:
                 x, y = self._screen_px()
                 if dy:

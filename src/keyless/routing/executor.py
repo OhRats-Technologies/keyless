@@ -511,15 +511,9 @@ class SideEffectExecutor:
             if scroll_cmd.direction in ("left", "right"):
                 self.pointer.scroll(dx=scroll_cmd.wheel_ticks, dy=0)
             elif scroll_cmd.direction in ("top", "bottom"):
-                # Send a fast burst of large wheel ticks so long pages and
-                # scrollable sidebars actually reach the very top/bottom under
-                # the pointer without needing keyboard focus off an input box.
-                burst = 10
-                step_dy = 80 if scroll_cmd.direction == "top" else -80
-                for idx in range(burst):
-                    self.pointer.scroll(dx=0, dy=step_dy)
-                    if idx + 1 < burst and not isinstance(self.pointer, DryRunPointerBackend):
-                        time.sleep(0.008)
+                # Single large wheel event (never a 10x RPC loop that steals the cursor).
+                step_dy = 400 if scroll_cmd.direction == "top" else -400
+                self.pointer.scroll(dx=0, dy=step_dy)
             else:
                 self.pointer.scroll(dx=0, dy=scroll_cmd.wheel_ticks)
         return DispatchResult(

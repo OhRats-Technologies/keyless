@@ -187,7 +187,13 @@ def test_cua_pointer_scroll_uses_live_mouse_position_not_stale_pos() -> None:
     # User then physically moved their mouse to the YouTube feed at (720, 480)
     native.live_xy = (720.0, 480.0)
     cua.scroll(dy=-4)
+    # Non-gaze scroll uses fast native wheel without cua cursor-warping RPCs
+    assert native.scrolls == [(0, -4)]
+    assert not [args for tool, args in driver.calls if tool == "scroll"]
 
+    # When eye gaze is active, cua-driver scrolls at the eye-gaze coordinates
+    cua.note_gaze_position(720.0, 480.0)
+    cua.scroll(dy=-4)
     scroll_calls = [args for tool, args in driver.calls if tool == "scroll"]
     assert len(scroll_calls) == 1
     assert scroll_calls[0]["x"] == 1440.0 and scroll_calls[0]["y"] == 960.0
