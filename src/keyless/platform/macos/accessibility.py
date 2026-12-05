@@ -169,6 +169,9 @@ class _AXBackend:
         ax.AXValueGetTypeID.restype = ctypes.c_ulong
         ax.AXValueGetValue.argtypes = [ctypes.c_void_p, ctypes.c_int32, ctypes.c_void_p]
         ax.AXValueGetValue.restype = ctypes.c_bool
+        if hasattr(ax, "AXUIElementSetMessagingTimeout"):
+            ax.AXUIElementSetMessagingTimeout.argtypes = [ctypes.c_void_p, ctypes.c_float]
+            ax.AXUIElementSetMessagingTimeout.restype = ctypes.c_int32
 
     def cfstr(self, text: str) -> int:
         cached = self._attr_cache.get(text)
@@ -345,6 +348,11 @@ class MacOSDesktopAccessibilityBridge:
     def _focused_window_ref(self, pid: int) -> tuple[int, int | None]:
         assert self._backend is not None
         app_ref = int(self._backend.ax.AXUIElementCreateApplication(pid))
+        if hasattr(self._backend.ax, "AXUIElementSetMessagingTimeout"):
+            try:
+                self._backend.ax.AXUIElementSetMessagingTimeout(ctypes.c_void_p(app_ref), 0.15)
+            except Exception:
+                pass
         if pid not in self._enhanced_pids:
             self._backend.enable_manual_accessibility(app_ref)
             self._enhanced_pids.add(pid)
@@ -384,9 +392,9 @@ class MacOSDesktopAccessibilityBridge:
 
     def scan_active_window(
         self,
-        max_nodes: int = 160,
-        max_depth: int = 14,
-        budget_ms: float = 45.0,
+        max_nodes: int = 240,
+        max_depth: int = 30,
+        budget_ms: float = 150.0,
     ) -> list[MacAccessibleNode]:
         if not self.available or self._backend is None:
             return []
@@ -406,7 +414,7 @@ class MacOSDesktopAccessibilityBridge:
         nodes: list[MacAccessibleNode] = []
         queue: deque[tuple[int, int]] = deque([(win_ref, 0)])
         visited = 0
-        max_visits = max_nodes * 6
+        max_visits = max_nodes * 10
 
         try:
             while queue and len(nodes) < max_nodes and visited < max_visits:

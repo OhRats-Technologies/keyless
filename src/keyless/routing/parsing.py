@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from typing import cast
 
+from keyless.routing.filler import strip_command_wrappers, strip_hesitations
 from keyless.routing.commands import (
     GAZE_CLICK_WORDS,
     KEY_BINDINGS,
@@ -23,6 +24,7 @@ from keyless.routing.commands import (
     Empty,
     FocusApp,
     GazeClick,
+    KeyAction,
     Media,
     NewTab,
     SaveIcon,
@@ -144,8 +146,9 @@ _SAVE_ICON_PREFIXES = ("save icon as ", "remember icon as ")
 
 
 def normalize_command(text: str) -> str:
-    """Lowercase, strip punctuation and leading filler words from a transcript."""
-    lowered = text.lower().replace("-", " ")
+    """Strip fillers/wrappers, lowercase, and strip punctuation."""
+    unwrapped = strip_command_wrappers(text)
+    lowered = unwrapped.lower().replace("-", " ")
     cleaned = re.sub(r"[^\w\s]", "", lowered).strip()
     cleaned = re.sub(r"\s+", " ", cleaned)
     cleaned = re.sub(r"\bre center\b", "recenter", cleaned)
@@ -227,9 +230,17 @@ def parse_voice_scroll_command(transcript: str) -> ScrollCommand | None:
     if cmd in ("auto scroll up", "keep scrolling up"):
         return ScrollCommand(direction="up", continuous="start", wheel_ticks=0)
 
-    if cmd in ("scroll to top", "scroll top", "go to top", "top of page"):
+    if cmd in (
+        "scroll to top", "scroll to the top", "scroll to the top of the page",
+        "scroll top", "go to top", "go to the top", "go to the top of the page",
+        "top of page", "top of the page",
+    ):
         return ScrollCommand(direction="top", amount="large", wheel_ticks=25)
-    if cmd in ("scroll to bottom", "scroll bottom", "go to bottom", "bottom of page"):
+    if cmd in (
+        "scroll to bottom", "scroll to the bottom", "scroll to the bottom of the page",
+        "scroll bottom", "go to bottom", "go to the bottom", "go to the bottom of the page",
+        "bottom of page", "bottom of the page",
+    ):
         return ScrollCommand(direction="bottom", amount="large", wheel_ticks=-25)
 
     if cmd in ("page down", "next page"):
@@ -319,6 +330,73 @@ def _parse_tab_or_window(norm: str, raw: str) -> Command | None:
     return None
 
 
+_DOMAIN_TARGET_RE = re.compile(
+    r"^(?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:/[^\s]*)?$",
+    re.IGNORECASE,
+)
+_OPEN_CMD_RE = re.compile(
+    r"^(?:open|launch|go\s+to|visit|navigate\s+to)\s+(?:the\s+)?(.+?)(?:\s+(?:in|on)\s+(?:a\s+)?new\s+tab)?[.!?]*$",
+    re.IGNORECASE,
+)
+_SEARCH_CMD_RE = re.compile(
+    r"^(?:search(?:\s+for)?|google|look\s+up)\s+(.+?)(?:\s+on\s+(google|youtube))?[.!?]*$",
+    re.IGNORECASE,
+)
+_UI_ACTION_VERB_RE = re.compile(
+    r"^(close|hide|show|toggle|collapse|expand|open)\s+(?:the\s+)?(sidebar|side\s+bar|menu|panel|drawer|settings|notifications|profile|inspector|console|search\s+bar|search\s+box|filters?|details?)(?:\s+(?:on|in)\s+.+)?[.!?]*$",
+    re.IGNORECASE,
+)
+_HIT_KEY_RE = re.compile(
+    r"^(?:hit|press|tap)\s+(?:the\s+)?(enter|return|escape|esc|tab|space|backspace|delete|up|down|left|right)(?:\s+key)?$",
+    re.IGNORECASE,
+)
+_NATURAL_KEY_ALIASES: dict[str, KeyAction] = {
+    "copy that": KeyAction("copy", ("LEFTCTRL", "C")),
+    "copy this": KeyAction("copy", ("LEFTCTRL", "C")),
+    "copy it": KeyAction("copy", ("LEFTCTRL", "C")),
+    "paste that": KeyAction("paste", ("LEFTCTRL", "V")),
+    "paste this": KeyAction("paste", ("LEFTCTRL", "V")),
+    "paste it": KeyAction("paste", ("LEFTCTRL", "V")),
+    "undo that": KeyAction("undo", ("LEFTCTRL", "Z")),
+    "redo that": KeyAction("redo", ("LEFTCTRL", "LEFTSHIFT", "Z")),
+    "delete that line": KeyAction("delete_line", ("LEFTCTRL", "BACKSPACE")),
+    "go back": KeyAction("go_back", ("LEFTALT", "LEFT")),
+    "navigate back": KeyAction("go_back", ("LEFTALT", "LEFT")),
+    "go forward": KeyAction("go_forward", ("LEFTALT", "RIGHT")),
+    "refresh": KeyAction("refresh", ("LEFTCTRL", "R")),
+    "refresh page": KeyAction("refresh", ("LEFTCTRL", "R")),
+    "refresh the page": KeyAction("refresh", ("LEFTCTRL", "R")),
+    "reload": KeyAction("refresh", ("LEFTCTRL", "R")),
+    "reload page": KeyAction("refresh", ("LEFTCTRL", "R")),
+    "reload the page": KeyAction("refresh", ("LEFTCTRL", "R")),
+    "close tab": KeyAction("close_tab", ("LEFTCTRL", "W")),
+    "close this tab": KeyAction("close_tab", ("LEFTCTRL", "W")),
+    "close the tab": KeyAction("close_tab", ("LEFTCTRL", "W")),
+    "next tab": KeyAction("next_tab", ("LEFTCTRL", "TAB")),
+    "go to next tab": KeyAction("next_tab", ("LEFTCTRL", "TAB")),
+    "go to the next tab": KeyAction("next_tab", ("LEFTCTRL", "TAB")),
+    "switch to next tab": KeyAction("next_tab", ("LEFTCTRL", "TAB")),
+    "switch to the next tab": KeyAction("next_tab", ("LEFTCTRL", "TAB")),
+    "previous tab": KeyAction("prev_tab", ("LEFTCTRL", "LEFTSHIFT", "TAB")),
+    "go to previous tab": KeyAction("prev_tab", ("LEFTCTRL", "LEFTSHIFT", "TAB")),
+    "go to the previous tab": KeyAction("prev_tab", ("LEFTCTRL", "LEFTSHIFT", "TAB")),
+    "switch to previous tab": KeyAction("prev_tab", ("LEFTCTRL", "LEFTSHIFT", "TAB")),
+    "switch to the previous tab": KeyAction("prev_tab", ("LEFTCTRL", "LEFTSHIFT", "TAB")),
+}
+_KNOWN_APPS_AND_SITES = frozenset(
+    {
+        "youtube", "youtube music", "gmail", "mail", "google", "github", "reddit",
+        "x", "twitter", "gemini", "chatgpt", "claude", "notion", "figma", "linear",
+        "netflix", "wikipedia", "hacker news", "amazon", "linkedin", "twitch",
+        "google calendar", "google docs", "google drive", "google maps",
+        "chrome", "google chrome", "safari", "firefox", "arc", "brave",
+        "terminal", "iterm", "finder", "slack", "discord", "spotify", "notes",
+        "messages", "calendar", "vscode", "vs code", "visual studio code", "cursor",
+        "xcode", "system settings", "activity monitor", "preview",
+    }
+)
+
+
 def parse_command(
     transcript: str,
     *,
@@ -330,7 +408,12 @@ def parse_command(
     if not raw:
         return Empty()
 
-    norm = normalize_command(raw)
+    clean_raw = strip_command_wrappers(raw)
+    if not clean_raw:
+        return Empty()
+    norm = normalize_command(clean_raw)
+    if not norm:
+        return Empty()
 
     if norm in GAZE_CLICK_WORDS:
         action, button, double = GAZE_CLICK_WORDS[norm]
@@ -343,7 +426,46 @@ def parse_command(
     if norm in _SYNC_WINDOW_WORDS:
         return SyncWindow()
 
-    window_command = _parse_tab_or_window(norm, raw)
+    nat_key = _NATURAL_KEY_ALIASES.get(norm)
+    if nat_key is not None:
+        return nat_key
+
+    m_hit = _HIT_KEY_RE.match(norm)
+    if m_hit:
+        k_tok = m_hit.group(1).lower()
+        k_alias = {"return": "enter", "esc": "escape"}.get(k_tok, k_tok)
+        hit_action = KEY_BINDINGS.get(k_alias) or KEY_BINDINGS.get(f"press {k_alias}")
+        if hit_action is not None:
+            return hit_action
+
+    scroll_command = parse_voice_scroll_command(clean_raw)
+    if scroll_command is not None:
+        return Scroll(scroll_command)
+
+    if click_grounding:
+        m_ui = _UI_ACTION_VERB_RE.match(clean_raw)
+        if m_ui:
+            verb = m_ui.group(1).lower()
+            noun = m_ui.group(2).lower().replace("side bar", "sidebar")
+            return ClickIntent("click", f"{verb} {noun}")
+
+    m_search = _SEARCH_CMD_RE.match(clean_raw)
+    if m_search:
+        q = m_search.group(1).strip()
+        engine = (m_search.group(2) or "google").lower()
+        if q:
+            return FocusApp(f"search:{engine}:{q}")
+
+    m_open = _OPEN_CMD_RE.match(clean_raw)
+    if m_open:
+        raw_tgt = m_open.group(1).strip().strip(".,!?")
+        low_tgt = raw_tgt.lower()
+        if low_tgt in ("a new tab", "new tab"):
+            return NewTab(None)
+        if _DOMAIN_TARGET_RE.match(raw_tgt) or low_tgt in _KNOWN_APPS_AND_SITES:
+            return FocusApp(raw_tgt)
+
+    window_command = _parse_tab_or_window(norm, clean_raw)
     if (
         isinstance(window_command, NewTab)
         and window_command.query is not None
@@ -354,44 +476,35 @@ def parse_command(
         return window_command
 
     if click_grounding and norm.startswith(_SAVE_ICON_PREFIXES):
-        icon_name = re.split(r"\bas\b", raw, maxsplit=1, flags=re.IGNORECASE)[1]
+        icon_name = re.split(r"\bas\b", clean_raw, maxsplit=1, flags=re.IGNORECASE)[1]
         return SaveIcon(icon_name.strip(" .,!?\"'"))
-
-    scroll_command = parse_voice_scroll_command(raw)
-    if scroll_command is not None:
-        return Scroll(scroll_command)
 
     key_action = KEY_BINDINGS.get(norm)
     if key_action is not None:
         return key_action
 
     if click_grounding:
-        click_intent = parse_voice_click_command(raw)
+        click_intent = parse_voice_click_command(clean_raw)
         if click_intent is not None:
             return click_intent
 
-    raw_no_filler = re.sub(
-        r"^(?:(?:uh|um|mm|hmm|yeah|okay|ok|hey|so|alright|please|can you|could you)[\s,]+)+",
-        "",
-        raw,
-        flags=re.IGNORECASE,
-    ).strip()
-    m_type = _TYPE_RE.match(raw_no_filler)
+    m_type = _TYPE_RE.match(clean_raw)
     if m_type:
-        return TypeText(m_type.group(1).strip())
+        return TypeText(strip_hesitations(m_type.group(1)).strip())
 
-    m_term = _TERMINAL_RE.match(raw)
+    m_term = _TERMINAL_RE.match(clean_raw)
     if m_term:
         return Terminal(m_term.group(1).strip())
 
-    m_ask = _ASK_RE.match(raw)
+    m_ask = _ASK_RE.match(clean_raw)
     if m_ask:
         return Ask(m_ask.group(1).strip())
 
-    m_browser = _BROWSER_RE.match(raw)
+    if _GAZE_PROMPT_RE.match(norm):
+        return Ask(clean_raw)
+
+    m_browser = _BROWSER_RE.match(clean_raw)
     if m_browser:
         return BrowserInstruction(m_browser.group(1).strip())
-    if _GAZE_PROMPT_RE.match(norm):
-        return BrowserInstruction(raw)
 
     return Unmatched()

@@ -78,7 +78,7 @@ def test_system1_routes_command_with_zero_token_metadata() -> None:
         llm_agent=_ExplodingLlmAgent(),  # type: ignore[arg-type]
         system1=s1,
     )
-    res = router.dispatch("could you scroll down a bit please")
+    res = router.dispatch("move the page down further")
     assert res.route == "deterministic"
     assert res.payload is not None
     assert res.payload["via"] == "d1_system1"

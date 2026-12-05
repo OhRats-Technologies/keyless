@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import time
+from urllib.parse import quote_plus
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Protocol
 
@@ -114,7 +115,7 @@ _WEB_SHORTCUTS = {
 }
 
 _DOMAIN_RE = re.compile(
-    r"^(?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:/[^\s]*)?$",
+    r"^(?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:/[^\s]*)?$",
     re.IGNORECASE,
 )
 
@@ -124,6 +125,12 @@ def _resolve_web_url(target: str) -> str | None:
     if not clean:
         return None
     low = clean.lower()
+    if low.startswith("search:youtube:"):
+        q = clean[len("search:youtube:") :].strip()
+        return f"https://www.youtube.com/results?search_query={quote_plus(q)}" if q else None
+    if low.startswith("search:google:"):
+        q = clean[len("search:google:") :].strip()
+        return f"https://www.google.com/search?q={quote_plus(q)}" if q else None
     if low in _WEB_SHORTCUTS:
         return _WEB_SHORTCUTS[low]
     if low.startswith(("http://", "https://")):
@@ -334,9 +341,10 @@ class SideEffectExecutor:
 
     def _focus_os_app_via_overview(self, app_name: str) -> bool:
         """Focus a matching window via AX/AT-SPI, then fall back to Linux overview."""
+        resolved = _APP_SEARCH_ALIASES.get(app_name.strip().lower(), app_name.strip())
         if self.desktop_atspi is not None and getattr(self.desktop_atspi, "available", False):
             try:
-                if self.desktop_atspi.focus_window(app_name):  # type: ignore[attr-defined]
+                if self.desktop_atspi.focus_window(resolved):  # type: ignore[attr-defined]
                     return True
             except Exception:
                 pass

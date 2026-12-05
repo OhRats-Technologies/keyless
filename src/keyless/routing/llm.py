@@ -108,6 +108,7 @@ class LLMAgent:
             "- `click_target`: {\"intent\": \"click_target\", \"target\": \"<short UI element label>\", \"button\": \"left|right|double\"}\n"
             "- `click_here`: {\"intent\": \"click_here\", \"button\": \"left|right|double\"}\n"
             "- `switch_tab`: {\"intent\": \"switch_tab\", \"target\": \"<tab name or number>\"}\n"
+            "- `open_web`: {\"intent\": \"open_web\", \"target\": \"<website name or URL>\"}\n"
             "- `focus_app`: {\"intent\": \"focus_app\", \"target\": \"<app name>\"}\n"
             "- `next_window` / `prev_window` / `close_window` / `minimize_window` / `maximize_window`\n"
             "- `scroll`: {\"intent\": \"scroll\", \"direction\": \"down|up|left|right|top|bottom\", \"amount\": \"small|normal|large\"}\n"
@@ -118,7 +119,7 @@ class LLMAgent:
             "- `terminal`: {\"intent\": \"terminal\", \"instruction\": \"<shell request>\"}\n"
             "- `ask`: {\"intent\": \"ask\", \"question\": \"<question>\"}\n"
             "- `ignore`: {\"intent\": \"ignore\"} ONLY if clearly casual conversation not aimed at the computer.\n"
-            "Prefer `click_target` when the user wants to press/click a visible button, link, or tab."
+            "Prefer `click_target` when the user wants to press/click a visible button, link, or tab. NEVER use `type_text` for commands starting with open, close, click, go to, switch, or search."
         )
         ctx = f"Active app: {active_app}\n" if active_app else ""
         user = f"{ctx}Spoken utterance: {transcript}"

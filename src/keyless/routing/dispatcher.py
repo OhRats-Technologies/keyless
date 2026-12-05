@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
@@ -165,10 +166,13 @@ class VoiceCommandRouter:
         if decision is None:
             return None
 
-        threshold = float(getattr(self.system1, "chatter_threshold", 0.85))
+        base_threshold = float(getattr(self.system1, "chatter_threshold", 0.85))
         intent = str(getattr(decision, "intent", "") or "").strip().lower()
+        intent_conf = float(getattr(decision, "intent_confidence", 0.0))
         target = str(getattr(decision, "target", "") or "").strip()
         is_cmd = float(getattr(decision, "is_command", 0.0))
+        crisp_intents = {"key_press", "click_here", "click_target", "open_web", "focus_app", "scroll"}
+        threshold = min(base_threshold, 0.78) if (intent in crisp_intents and intent_conf >= 0.80) else base_threshold
 
         if is_cmd < threshold or intent == "ignore":
             return DispatchResult(
@@ -196,8 +200,19 @@ class VoiceCommandRouter:
             return _finish(f"click {target}" if target else "click")
         if intent == "click_here":
             return _finish("click")
-        if intent in ("focus_app", "open_web") and target:
-            return _finish(f"focus {target}")
+        if intent in ("focus_app", "open_web"):
+            cleaned_tgt = re.sub(r"\s+(?:in|on)\s+(?:a\s+)?new\s+tab$", "", target, flags=re.IGNORECASE).strip(" .,!?")
+            if not cleaned_tgt:
+                from keyless.routing.filler import strip_command_wrappers
+                cleaned_tgt = re.sub(
+                    r"^(?:open|launch|go\s+to|visit|switch\s+to|focus)\s+(?:the\s+)?",
+                    "",
+                    strip_command_wrappers(raw),
+                    flags=re.IGNORECASE,
+                )
+                cleaned_tgt = re.sub(r"\s+(?:in|on)\s+(?:a\s+)?new\s+tab$", "", cleaned_tgt, flags=re.IGNORECASE).strip(" .,!?")
+            if cleaned_tgt:
+                return _finish(f"focus {cleaned_tgt}")
         if intent == "tab_control":
             low = raw.lower()
             if "new" in low:
