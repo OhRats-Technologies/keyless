@@ -765,6 +765,27 @@ class WebGazeManager:
         except OSError:
             ollama_up = resolve_agent_binary("ollama") is not None
 
+        # Detect local OpenAI-compatible preset (e.g. LM Studio, llama.cpp, vLLM)
+        compat_kind = "Cloud API"
+        compat_ready = bool(os.environ.get("OPENAI_API_KEY") or os.environ.get("OPENROUTER_API_KEY"))
+        try:
+            from urllib.parse import urlparse
+            from keyless.models.providers.presets import get_preset
+
+            preset_obj = get_preset(cfg.llm_preset or "openai")
+            if preset_obj.local:
+                compat_kind = "Local LLM"
+                parsed = urlparse(preset_obj.base_url)
+                host = parsed.hostname or "127.0.0.1"
+                port = parsed.port or (443 if parsed.scheme == "https" else 80)
+                try:
+                    with socket.create_connection((host, port), timeout=0.12):
+                        compat_ready = True
+                except OSError:
+                    compat_ready = False
+        except Exception:
+            pass
+
         has_npx = resolve_agent_binary("npx") is not None
         candidates = [
             {
@@ -810,9 +831,9 @@ class WebGazeManager:
             {
                 "id": "openai_compat",
                 "name": "OpenAI / Custom API",
-                "kind": "Cloud API",
+                "kind": compat_kind,
                 "description": f"OpenAI-compatible endpoint ({cfg.llm_preset})",
-                "ready": bool(os.environ.get("OPENAI_API_KEY") or os.environ.get("OPENROUTER_API_KEY")),
+                "ready": compat_ready,
                 "patch": {"llm_provider": "openai_compat", "llm_backend": "openai_compat"},
             },
         ]
@@ -1005,11 +1026,29 @@ class WebGazeManager:
             ]
             current_model = AppConfig.load(self.paths.settings_path).gemini_model
         else:
-            models = [
+            cfg = AppConfig.load(self.paths.settings_path)
+            current_model = cfg.llm_model
+            fetched: list[dict[str, str]] = []
+            try:
+                import httpx
+                from keyless.models.providers.presets import get_preset
+
+                preset_obj = get_preset(cfg.llm_preset or "openai")
+                if preset_obj.local:
+                    resp = httpx.get(f"{preset_obj.base_url.rstrip('/')}/models", timeout=2.0)
+                    if resp.status_code == 200:
+                        data = resp.json().get("data") or []
+                        fetched = [
+                            {"value": str(item["id"]), "name": str(item["id"])}
+                            for item in data
+                            if isinstance(item, dict) and item.get("id")
+                        ]
+            except Exception as exc:
+                error = str(exc)
+            models = fetched or [
                 {"value": "gpt-4.1-mini", "name": "GPT-4.1 mini"},
                 {"value": "gpt-4.1", "name": "GPT-4.1"},
             ]
-            current_model = AppConfig.load(self.paths.settings_path).llm_model
 
         if not efforts:
             efforts = [
