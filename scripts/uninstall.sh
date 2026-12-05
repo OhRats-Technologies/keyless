@@ -1,6 +1,6 @@
 #!/bin/sh
 # Uninstall user-local Keyless launcher, desktop entry, icons, and AppImage.
-# Pass --purge to also remove user config, cache, calibration, and history data.
+# Pass --purge to also remove user config, cache, and history data.
 set -eu
 
 BIN_DIR="${KEYLESS_BIN_DIR:-${HOME}/.local/bin}"
@@ -21,7 +21,7 @@ for arg in "$@"; do
 Usage: ./scripts/uninstall.sh [--purge]
 
 Removes the user-local keyless command, desktop entry, icons, and
-any installed AppImage. Calibration, settings, models, and history are kept
+any installed AppImage. Settings, models, and history are kept
 unless --purge is passed.
 EOF
       exit 0
@@ -48,7 +48,7 @@ if [ "$PURGE" -eq 1 ]; then
   rm -rf "${APP_DIR}" "${CONFIG_HOME}/keyless" "${CACHE_HOME}/keyless"
   echo "Purged Keyless binaries and user data."
 else
-  echo "Uninstalled Keyless (user settings, calibration, and models kept; pass --purge to remove)."
+  echo "Uninstalled Keyless (user settings and models kept; pass --purge to remove)."
 fi
 
 if command -v update-desktop-database >/dev/null 2>&1; then

@@ -4,5 +4,5 @@ Local-first gaze and voice control for the Linux desktop.
 
 - Install (Linux): curl -fsSL https://keyless.ohrats.party/install.sh | sh
 - Source: https://github.com/OhRats-Technologies/keyless
-- Docs: https://github.com/OhRats-Technologies/keyless/tree/main/docs
+- Docs: https://keyless.ohrats.party/docs.html
 - Status: Linux implemented; macOS and Windows are capability stubs.
