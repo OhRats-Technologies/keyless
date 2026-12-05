@@ -29,8 +29,8 @@ from keyless.platform.router import (
 from keyless.ipc.firefox_bridge import FirefoxDOMBridge
 from keyless.ipc.state import FLAG_FACE_DETECTED
 from keyless.ipc.transcript import level_path_for, write_level, write_transcript
-from keyless.router.dispatcher import VoiceCommandRouter
-from keyless.router.gaze_vlm_clicker import GazeVLMClicker
+from keyless.routing.dispatcher import VoiceCommandRouter
+from keyless.routing.gaze_clicker import GazeVLMClicker
 from keyless.models.providers.roles import resolve_gaze_vlm_role, resolve_text_role
 from keyless.routing.llm import LLMAgent
 from keyless.voice.stt.factory import SttModelMissing, create_stt_engine
@@ -446,7 +446,6 @@ def run_combined_daemon(
             router = VoiceCommandRouter(
                 pointer=pointer,
                 llm_agent=llm,
-                gaze_reader=gaze_reader,
                 gaze_provider=gaze_provider,
                 dictate_unprefixed=dictate_unprefixed,
                 gaze_vlm_clicker=vlm_clicker,

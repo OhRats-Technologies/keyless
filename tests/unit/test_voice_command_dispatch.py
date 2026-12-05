@@ -6,7 +6,7 @@ import pytest
 
 from keyless.input.pointer import DryRunPointerBackend
 from keyless.ipc.state import FLAG_FACE_DETECTED, SharedGazeReader, SharedGazeWriter
-from keyless.router.dispatcher import VoiceCommandRouter
+from keyless.routing.dispatcher import VoiceCommandRouter
 from keyless.routing.llm import LLMAgent, _strip_code_fences
 
 
