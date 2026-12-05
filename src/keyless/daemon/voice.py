@@ -320,6 +320,7 @@ class VoiceChain:
         self._earcons = Earcons(enabled=lambda: AppConfig.load().sound_effects)
         self._vlm_provider = None
         self._d1 = None
+        self._native_hud = None
         self._targeting: TargetingService | None = None
         self._browser_runtime = None
         self._click_overlay = None
@@ -503,6 +504,15 @@ class VoiceChain:
             self._start_always_on()
         else:
             self._start_push_to_talk()
+        if current_host() == "macos":
+            try:
+                from keyless.platform.macos.assistant_hud import NativeAssistantHud
+
+                hud = NativeAssistantHud(current_paths().transcript_path.parent)
+                if hud.start():
+                    self._native_hud = hud
+            except Exception:
+                pass
         self._earcons.play(Earcon.START)
         return True
 
@@ -678,6 +688,9 @@ class VoiceChain:
         if self._d1 is not None:
             self._d1.close()
             self._d1 = None
+        if self._native_hud is not None:
+            self._native_hud.stop()
+            self._native_hud = None
         if self._targeting is not None:
             self._targeting.close()
         if self._browser_runtime is not None:
