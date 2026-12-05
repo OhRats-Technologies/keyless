@@ -80,12 +80,13 @@ function esc(v) {
     .replaceAll('"', '&quot;');
 }
 
-function showError(title, message, { command = '', showGrant = false } = {}) {
+function showError(title, message, { command = '', showGrant = false, action = null } = {}) {
   document.getElementById('error-title').textContent = title;
   document.getElementById('error-body').textContent = message;
   const grantBtn = document.getElementById('error-grant-btn');
-  grantBtn.hidden = !showGrant;
-  grantBtn.textContent = state.host === 'macos' ? 'Open System Settings' : 'Grant input access';
+  grantBtn.hidden = !showGrant && !action;
+  grantBtn.textContent = action ? action.label : state.host === 'macos' ? 'Open System Settings' : 'Grant input access';
+  grantBtn.onclick = action ? () => { action.run(); clearError(); } : null;
   const cmdWrap = document.getElementById('error-cmd-wrap');
   if (command) {
     document.getElementById('error-cmd-text').textContent = command;
@@ -281,21 +282,43 @@ function updateHomeScreen() {
   }
 }
 
+// Turning Eyes on is also how camera access is asked for: the switch never just fails.
+async function cameraReady() {
+  const camera = async () => ((await api('/v1/permissions/setup')).steps || []).find((s) => s.id === 'camera');
+  const first = await camera();
+  if (!first || first.state === 'granted') return true;
+  const asked = await api('/v1/permissions/setup/request', { method: 'POST', body: { id: 'camera' } });
+  refreshSetupCard();
+  if (asked.outcome === 'granted') return true;
+  if (asked.outcome !== 'prompted') return false;
+  for (let i = 0; i < 60; i += 1) {
+    await new Promise((r) => setTimeout(r, 500));
+    const now = await camera();
+    if (!now || now.state === 'granted') return true;
+    if (now.state === 'denied') return false;
+  }
+  return false;
+}
+
 async function toggleEyes() {
   try {
     clearError();
     if (state.gaze && state.gaze.running) {
       state.gaze = await api('/v1/gaze/stop', { method: 'POST', body: '{}' });
       state.gazeTrail = [];
-    } else {
+    } else if (await cameraReady()) {
       state.gaze = await api('/v1/gaze/start', {
         method: 'POST',
         body: JSON.stringify({ camera_mode: state.cameraMode, min_clicks: 5, ridge_alpha: 0.01, adapt_clicks: true }),
       });
+    } else {
+      refreshSetupCard();
+      showError('Camera is off for Keyless', 'Turn on Keyless under Privacy & Security, Camera, then try again.', { action: { label: 'Open Settings', run: () => api('/v1/permissions/setup/request', { method: 'POST', body: { id: 'camera' } }) } });
     }
     updateChrome();
     renderView();
-  } catch (err) { showError('Eyes could not change', err.message); }
+  } catch (err) { showError('Eyes could not turn on', err.message); renderView(); }
+}
 }
 
 function renderHome(root) {
@@ -1707,7 +1730,7 @@ function initEvents() {
     btn.addEventListener('click', (e) => { e.preventDefault(); setView(btn.dataset.view); });
   });
   document.getElementById('error-dismiss-btn').addEventListener('click', clearError);
-  document.getElementById('error-grant-btn').addEventListener('click', requestInputPermission);
+  document.getElementById('error-grant-btn').addEventListener('click', (e) => { if (!e.currentTarget.onclick) requestInputPermission(); });
   document.getElementById('error-cmd-copy').addEventListener('click', (e) => {
     copyText(document.getElementById('error-cmd-text').textContent, e.currentTarget);
   });
