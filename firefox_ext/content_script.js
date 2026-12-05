@@ -1074,7 +1074,7 @@
     }
   });
 
-  // Passively harvest physical user mouse clicks in Firefox for continuous gaze calibration!
+  // Natural physical clicks are ground-truth labels for the gaze flywheel.
   window.addEventListener(
     "mousedown",
     (ev) => {

@@ -10,8 +10,6 @@ from typing import Sequence
 
 from keyless.config.paths import current_paths
 
-KEYLESS_FIREFOX_PROFILE = current_paths().data_dir / "playwright-firefox"
-
 _FIREFOX_ROOTS: tuple[Path, ...] = (
     Path.home() / "snap" / "firefox" / "common" / ".mozilla" / "firefox",  # Ubuntu Snap
     Path.home() / ".var" / "app" / "org.mozilla.firefox" / ".mozilla" / "firefox",  # Flatpak

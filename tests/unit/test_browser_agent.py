@@ -8,21 +8,22 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from hypothesis import given, settings, strategies as st
 from typer.testing import CliRunner
+
+import pytest
 
 from keyless.browser.agent import AgentAction, VoiceBrowserAgent
 from keyless.browser.planner import (
     ProviderEndpoint,
     _extract_json_payload,
     build_browser_planner,
-    endpoint_from_provider,
 )
 from keyless.browser.profile_sync import find_default_firefox_profile, sync_firefox_profile
 from keyless.browser.session import PageObservation
 from keyless.input.pointer import DryRunPointerBackend
+from keyless.ipc import bridge_protocol as _protocol
 from keyless.main import app
-from keyless.models.providers.ollama import OllamaProvider
-from keyless.models.providers.openai_compat import OpenAICompatProvider
 from keyless.router.dispatcher import VoiceCommandRouter
 
 
@@ -74,21 +75,50 @@ def test_find_and_sync_firefox_profile(tmp_path: Path) -> None:
     assert rows == [("youtube.com", "SID", "abc123")]
 
 
-def test_endpoint_from_provider_adapts_ollama_and_openai_compat() -> None:
-    ol = OllamaProvider("qwen2.5:14b", base_url="http://127.0.0.1:11434/")
-    ep_ol = endpoint_from_provider(ol)
-    assert ep_ol.kind == "ollama"
-    assert ep_ol.model == "qwen2.5:14b"
-    assert ep_ol.base_url == "http://127.0.0.1:11434"
+def test_planner_routes_text_and_vision_and_self_repairs(monkeypatch) -> None:
+    from keyless.browser import planner as planner_mod
 
-    oa = OpenAICompatProvider("openai", "gpt-4o-mini", api_key="sk-test")
-    ep_oa = endpoint_from_provider(oa)
-    assert ep_oa.kind == "openai_compat"
-    assert ep_oa.model == "gpt-4o-mini"
-    assert ep_oa.api_key == "sk-test"
+    calls: list[tuple[str, str, bool, dict[str, str]]] = []
+    text_replies = [
+        "not valid json at all",
+        '<think>fixed</think>{"thought": "repaired", "tool": "navigate", "url": "https://youtube.com"}',
+    ]
 
-    direct = ProviderEndpoint(kind="ollama", model="gemma4:e4b", base_url="http://127.0.0.1:11434")
-    assert endpoint_from_provider(direct) is direct
+    def fake_post(url: str, payload: dict[str, Any], headers: dict[str, str], timeout: float) -> dict[str, Any]:
+        if url.endswith("/api/chat"):
+            calls.append(("ollama", str(payload["model"]), "images" in payload["messages"][1], headers))
+            return {"message": {"content": text_replies.pop(0)}}
+        content = payload["messages"][1]["content"]
+        has_image = isinstance(content, list) and any(p.get("type") == "image_url" for p in content)
+        calls.append(("openai", str(payload["model"]), has_image, headers))
+        return {"choices": [{"message": {"content": '{"thought": "saw play button", "tool": "click", "ref": "e7"}'}}]}
+
+    monkeypatch.setattr(planner_mod, "_post_json", fake_post)
+
+    planner = build_browser_planner(
+        ProviderEndpoint(kind="ollama", model="qwen2.5:14b", base_url="http://127.0.0.1:11434"),
+        ProviderEndpoint(
+            kind="openai_compat",
+            model="gpt-4o-mini",
+            base_url="https://api.example/v1",
+            api_key="sk-test",
+        ),
+    )
+
+    act1 = asyncio.run(planner("sys", "usr", None))
+    assert act1.tool == "navigate"
+    assert act1.url == "https://youtube.com"
+    assert [(kind, model, image) for kind, model, image, _ in calls] == [
+        ("ollama", "qwen2.5:14b", False),
+        ("ollama", "qwen2.5:14b", False),
+    ]
+    assert calls[0][3] == {"Content-Type": "application/json"}
+
+    act2 = asyncio.run(planner("sys", "usr", b"\xff\xd8jpeg"))
+    assert act2.tool == "click"
+    assert act2.ref == "e7"
+    assert calls[-1][:3] == ("openai", "gpt-4o-mini", True)
+    assert calls[-1][3]["Authorization"] == "Bearer sk-test"
 
 
 def test_extract_json_payload_strips_think_and_fences() -> None:
@@ -96,38 +126,6 @@ def test_extract_json_payload_strips_think_and_fences() -> None:
     parsed = json.loads(_extract_json_payload(raw))
     assert parsed["tool"] == "click"
     assert parsed["ref"] == "e2"
-
-
-def test_planner_dual_routing_and_self_repair() -> None:
-    calls: list[tuple[str, int]] = []
-
-    class _FakeTextProvider:
-        def __init__(self) -> None:
-            self.n = 0
-
-        def complete(self, system: str, user: str, *, json: bool = False, images: Any = ()) -> str:
-            self.n += 1
-            calls.append(("text", len(images)))
-            if self.n == 1:
-                return "not valid json at all"
-            return '<think>fixed</think>{"thought": "repaired", "tool": "navigate", "url": "https://youtube.com"}'
-
-    class _FakeVisionProvider:
-        def complete(self, system: str, user: str, *, json: bool = False, images: Any = ()) -> str:
-            calls.append(("vision", len(images)))
-            return '{"thought": "saw play button", "tool": "click", "ref": "e7"}'
-
-    planner = build_browser_planner(_FakeTextProvider(), _FakeVisionProvider())
-
-    act1 = asyncio.run(planner("sys", "usr", None))
-    assert act1.tool == "navigate"
-    assert act1.url == "https://youtube.com"
-    assert calls == [("text", 0), ("text", 0)]
-
-    act2 = asyncio.run(planner("sys", "usr", b"\xff\xd8jpeg"))
-    assert act2.tool == "click"
-    assert act2.ref == "e7"
-    assert calls[-1] == ("vision", 1)
 
 
 class _FakeSession:
@@ -151,7 +149,7 @@ class _FakeSession:
         self.actions.append(("navigate", url))
         return f"Navigated to {url}"
 
-    async def click_ref(self, ref: str) -> str:
+    async def click_ref(self, ref: str, fallback_text: str = "") -> str:
         self.actions.append(("click", ref))
         return f"Clicked [{ref}]"
 
@@ -799,3 +797,270 @@ def test_split_view_voice_commands_route_to_fast_reflex() -> None:
 
 
 
+
+
+_COORD = st.floats(
+    min_value=-10_000.0,
+    max_value=10_000.0,
+    allow_nan=False,
+    allow_infinity=False,
+).map(lambda value: round(value, 1))
+_GEOMETRY = st.integers(min_value=0, max_value=20_000)
+
+_BRIDGE_COMMANDS = st.one_of(
+    st.builds(
+        _protocol.GazeUpdate, _COORD, _COORD, _GEOMETRY, _GEOMETRY, _GEOMETRY, _GEOMETRY
+    ),
+    st.builds(_protocol.PointerAnchor, _GEOMETRY, _GEOMETRY),
+    st.builds(
+        _protocol.GetDomCandidates, _COORD, _COORD, _GEOMETRY, _GEOMETRY, _GEOMETRY, _GEOMETRY
+    ),
+    st.builds(
+        _protocol.ExecuteDomAction,
+        st.integers(min_value=0, max_value=10_000),
+        st.sampled_from(["click", "double_click", "type_into", "focus", "hover"]),
+        st.text(),
+        st.booleans(),
+    ),
+    st.builds(
+        _protocol.ExecuteMediaAction,
+        st.sampled_from(["play", "pause", "resume", "mute", "unmute", "fullscreen"]),
+    ),
+    st.builds(
+        _protocol.ScrollDom,
+        _COORD,
+        _COORD,
+        st.sampled_from(["up", "down", "left", "right", "top", "bottom"]),
+        st.sampled_from(["small", "normal", "large"]),
+        st.sampled_from(["", "start", "stop", "faster", "slower"]),
+    ),
+    st.just(_protocol.GetActiveTab()),
+    st.just(_protocol.ListTabs()),
+    st.builds(_protocol.SwitchTabDirection, st.sampled_from(["next", "prev"])),
+    st.builds(_protocol.SwitchTabId, st.integers(min_value=0, max_value=10_000)),
+    st.builds(
+        _protocol.NewTab,
+        st.one_of(
+            st.none(),
+            st.sampled_from(
+                [
+                    "https://example.com",
+                    "https://www.google.com/search?q=a+b",
+                    "http://127.0.0.1:8766/v1/status",
+                ]
+            ),
+        ),
+    ),
+)
+
+_BRIDGE_EVENTS = st.one_of(
+    st.builds(
+        _protocol.CommandResponse,
+        st.uuids().map(str),
+        st.booleans(),
+        st.one_of(
+            st.none(),
+            st.dictionaries(
+                st.text(min_size=1),
+                st.one_of(st.integers(), st.text(), st.booleans(), st.none()),
+            ),
+        ),
+        st.one_of(st.none(), st.text()),
+    ),
+    st.builds(_protocol.PassiveMouseClick, _GEOMETRY, _GEOMETRY),
+)
+
+
+@settings(max_examples=200)
+@given(command=_BRIDGE_COMMANDS)
+def test_bridge_command_json_round_trip(command: Any) -> None:
+    req_id = None if isinstance(command, (_protocol.GazeUpdate, _protocol.PointerAnchor)) else "req-1"
+    wire = json.loads(json.dumps(_protocol.encode_command(command, req_id)))
+    if req_id is not None:
+        assert wire["req_id"] == req_id
+    assert _protocol.decode_command(wire) == command
+
+
+@settings(max_examples=100)
+@given(event=_BRIDGE_EVENTS)
+def test_bridge_event_json_round_trip(event: Any) -> None:
+    wire = json.loads(json.dumps(_protocol.encode_event(event)))
+    assert _protocol.decode_event(wire) == event
+
+
+def test_bridge_protocol_rejects_unknown_and_malformed_messages() -> None:
+    with pytest.raises(_protocol.BridgeProtocolError):
+        _protocol.decode_command({"type": "teleport"})
+    with pytest.raises(_protocol.BridgeProtocolError):
+        _protocol.decode_command({"type": "execute_dom_action", "action": "click"})
+    with pytest.raises(_protocol.BridgeProtocolError):
+        _protocol.decode_command(
+            {"type": "execute_dom_action", "dom_id": 1, "action": "explode"}
+        )
+    with pytest.raises(_protocol.BridgeProtocolError):
+        _protocol.encode_command(_protocol.GazeUpdate(1.0, 2.0), req_id="nope")
+    assert _protocol.decode_event({"type": "something_else"}) is None
+    assert _protocol.decode_event({"type": "passive_mouse_click"}) is None
+
+
+def test_resolve_tab_by_ordinal_and_title() -> None:
+    from keyless.ipc.bridge_protocol import TabInfo
+    from keyless.ipc.dom_matching import resolve_tab, resolve_tab_url
+
+    tabs = [
+        TabInfo(1, 10, 0, True, "Cyberpunk 2077 - YouTube", "https://www.youtube.com/watch?v=1"),
+        TabInfo(2, 10, 1, False, "Gemini", "https://gemini.google.com/app"),
+        TabInfo(3, 10, 2, False, "Weather", "https://weather.com"),
+    ]
+    assert resolve_tab(tabs, "second").tab_id == 2
+    assert resolve_tab(tabs, "gemini").tab_id == 2
+    assert resolve_tab(tabs, "last").tab_id == 3
+    assert resolve_tab(tabs, "99") is None
+    assert resolve_tab_url("example.com") == "https://example.com"
+    assert resolve_tab_url("boston weather").startswith("https://www.google.com/search?q=")
+    assert resolve_tab_url("https://already.example") == "https://already.example"
+    assert resolve_tab_url("  ") is None
+
+
+def test_every_bridge_command_variant_round_trips() -> None:
+    import typing
+
+    samples = [
+        _protocol.GazeUpdate(10.5, 20.5, 0, 0, 1920, 1080),
+        _protocol.PointerAnchor(100, 200),
+        _protocol.GetDomCandidates(10.5, 20.5),
+        _protocol.ExecuteDomAction(7, "type_into", "hello", True),
+        _protocol.ExecuteMediaAction("pause"),
+        _protocol.ScrollDom(10.5, 20.5, "down", "large", "start"),
+        _protocol.GetActiveTab(),
+        _protocol.ListTabs(),
+        _protocol.SwitchTabDirection("next"),
+        _protocol.SwitchTabId(4),
+        _protocol.NewTab("https://example.com"),
+    ]
+    variants = set(typing.get_args(_protocol.BridgeCommand))
+    assert {type(sample) for sample in samples} == variants
+
+    expected_keys = {
+        _protocol.GazeUpdate: {"type", "gaze_x", "gaze_y", "mon_x", "mon_y", "mon_w", "mon_h"},
+        _protocol.PointerAnchor: {"type", "global_x", "global_y"},
+        _protocol.GetDomCandidates: {
+            "type", "gaze_x", "gaze_y", "mon_x", "mon_y", "mon_w", "mon_h", "req_id",
+        },
+        _protocol.ExecuteDomAction: {"type", "dom_id", "action", "text", "press_enter", "req_id"},
+        _protocol.ExecuteMediaAction: {"type", "media_action", "req_id"},
+        _protocol.ScrollDom: {
+            "type", "gaze_x", "gaze_y", "direction", "amount", "continuous", "req_id",
+        },
+        _protocol.GetActiveTab: {"type", "req_id"},
+        _protocol.ListTabs: {"type", "req_id"},
+        _protocol.SwitchTabDirection: {"type", "direction", "req_id"},
+        _protocol.SwitchTabId: {"type", "tab_id", "req_id"},
+        _protocol.NewTab: {"type", "url", "req_id"},
+    }
+    wire_types = set()
+    for sample in samples:
+        req_id = None if isinstance(sample, (_protocol.GazeUpdate, _protocol.PointerAnchor)) else "r"
+        wire = _protocol.encode_command(sample, req_id)
+        wire_types.add(wire["type"])
+        assert set(wire) == expected_keys[type(sample)]
+        assert _protocol.decode_command(wire) == sample
+    assert wire_types == {
+        "gaze_update",
+        "pointer_anchor",
+        "get_dom_candidates",
+        "execute_dom_action",
+        "execute_media_action",
+        "scroll_dom",
+        "get_active_tab",
+        "list_tabs",
+        "switch_tab",
+        "new_tab",
+    }
+
+
+def test_bridge_parses_extension_responses_and_selects_tab_commands() -> None:
+    from keyless.ipc.firefox_bridge import FirefoxDOMBridge
+
+    bridge = FirefoxDOMBridge()
+    try:
+        bridge._request_sync = lambda command, timeout: _protocol.CommandResponse(  # type: ignore[method-assign]
+            "r", True, {"id": 7, "windowId": 1, "index": 0, "title": "YouTube", "url": "https://y"}
+        )
+        tab = bridge.get_active_tab()
+        assert tab is not None and (tab.tab_id, tab.title, tab.active) == (7, "YouTube", True)
+
+        tabs = {
+            "tabs": [
+                {"id": 1, "windowId": 1, "index": 0, "active": True, "title": "YouTube", "url": "u1"},
+                {"id": 2, "windowId": 1, "index": 1, "active": False, "title": "Gemini", "url": "u2"},
+            ]
+        }
+        commands: list[Any] = []
+
+        def respond(command: Any, timeout: float) -> Any:
+            commands.append(command)
+            if isinstance(command, _protocol.ListTabs):
+                return _protocol.CommandResponse("r", True, tabs)
+            if isinstance(command, _protocol.SwitchTabId):
+                return _protocol.CommandResponse("r", True, {})
+            return _protocol.CommandResponse("r", False)
+
+        bridge._request_sync = respond  # type: ignore[method-assign]
+        assert [t.tab_id for t in bridge.list_tabs()] == [1, 2]
+        assert bridge.switch_tab("gemini") == "Gemini"
+        assert commands[-1] == _protocol.SwitchTabId(2)
+
+        bridge._request_sync = lambda command, timeout: _protocol.CommandResponse(  # type: ignore[method-assign]
+            "r",
+            True,
+            {
+                "candidates": [
+                    {
+                        "dom_id": 3,
+                        "tag": "button",
+                        "role": "button",
+                        "primary_label": "Play",
+                        "visible_text": "Play",
+                        "aria_label": "",
+                        "icon_hints": "",
+                        "aliases": ["play"],
+                        "gaze_dist_px": 12.5,
+                        "screen_x": 100,
+                        "screen_y": 200,
+                    }
+                ]
+            },
+        )
+        candidates = bridge.get_dom_candidates(300.0, 400.0)
+        assert candidates[0].dom_id == 3 and candidates[0].is_editable is False
+
+        bridge._request_sync = lambda command, timeout: _protocol.CommandResponse("r", False)  # type: ignore[method-assign]
+        assert bridge.get_active_tab() is None
+        assert bridge.list_tabs() == []
+        assert bridge.get_dom_candidates(1.0, 2.0) == []
+    finally:
+        bridge._loop.close()
+
+
+def test_agent_max_steps_and_barge_in_cancellation() -> None:
+    session = _FakeSession()
+
+    async def _navigate(_system: str, _user: str, _img: bytes | None) -> AgentAction:
+        return AgentAction(thought="keep going", tool="navigate", url="https://example.com")
+
+    agent = VoiceBrowserAgent(session, planner=_navigate, max_steps=2)  # type: ignore[arg-type]
+    assert asyncio.run(agent.run_goal("browse around")) == (
+        "Reached the maximum number of browser steps."
+    )
+    assert session.actions == [("navigate", "https://example.com")] * 2
+
+    cancelling = VoiceBrowserAgent(session, planner=_navigate)  # type: ignore[arg-type]
+
+    async def _cancel_after_plan(_system: str, _user: str, _img: bytes | None) -> AgentAction:
+        cancelling.cancel()
+        return AgentAction(thought="never runs", tool="navigate", url="https://example.com")
+
+    cancelling.planner = _cancel_after_plan
+    assert asyncio.run(cancelling.run_goal("open something")) == "Cancelled."
+    assert session.actions == [("navigate", "https://example.com")] * 2
