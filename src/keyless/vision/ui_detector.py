@@ -7,6 +7,7 @@ import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
+import sys
 from pathlib import Path
 
 import cv2
@@ -20,6 +21,14 @@ from keyless.platform.linux.screen import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _host_capturer():  # type: ignore[no-untyped-def]
+    if sys.platform == "darwin":
+        from keyless.platform.macos.screen import macOSScreenSource
+
+        return macOSScreenSource()
+    return WaylandScreenCapturer()
 
 
 @dataclass(frozen=True)
@@ -219,7 +228,7 @@ class GazeUIDetector:
         capture_fn: Callable[[int, int, int, int], np.ndarray] | None = None,
         icon_cache_dir: Path | None = None,
     ) -> None:
-        self.capturer = capturer or WaylandScreenCapturer()
+        self.capturer = capturer or _host_capturer()
         self._capture_fn = capture_fn
         default_cache = None if (capture_fn is not None and icon_cache_dir is None) else (icon_cache_dir or DEFAULT_ICON_CACHE_DIR)
         self.icon_bank = VisualIconBank(default_cache)

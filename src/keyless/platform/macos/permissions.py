@@ -266,7 +266,7 @@ def prompt_accessibility_trust() -> bool | None:
 # One grant per onboarding screen. Accessibility covers both synthetic input
 # and the event taps that voice actions need, so Input Monitoring is never an
 # onboarding step (AGENTS permissions rule).
-EYE_SETUP_STEPS = ("camera", "microphone", "accessibility")
+EYE_SETUP_STEPS = ("camera", "microphone", "accessibility", "screen_capture")
 
 # Explicit, non-onboarding grants the settings surface may still request. A
 # listen-only click tap is a distinct TCC service; it is offered only when the
@@ -334,6 +334,14 @@ def request_eye_permission(step: str) -> str:
             # CGRequestListenEventAccess only prompts once; the list is the way after that.
         elif step == "accessibility" and prompt_accessibility_trust() is not None:
             return "prompted"
+        elif step == "screen_capture":
+            try:
+                from Quartz import CGRequestScreenCaptureAccess  # type: ignore[import-not-found]
+
+                if CGRequestScreenCaptureAccess():
+                    return "granted"
+            except ImportError:
+                pass
     _open_pane(step)
     if step in ("input_monitoring", "accessibility", "screen_capture"):
         try:

@@ -61,6 +61,38 @@ class macOSScreenSource:
         y1 = max(y0 + 1, min(h, int(y + height)))
         return full[y0:y1, x0:x1].copy()
 
+    def capture_rect_with_full(  # type: ignore[no-untyped-def]
+        self, x, y, w, h, desktop_w=None, desktop_h=None, cached_full_bgr=None
+    ):
+        """Crop logical `(x, y, w, h)` from a Retina-scaled full grab; returns `(crop, full)`."""
+        full = cached_full_bgr if cached_full_bgr is not None else self.capture_full_desktop()
+        fh, fw = full.shape[:2]
+        sx = fw / float(desktop_w) if desktop_w else 1.0
+        sy = fh / float(desktop_h) if desktop_h else 1.0
+        x0 = max(0, min(fw - 1, round(x * sx)))
+        y0 = max(0, min(fh - 1, round(y * sy)))
+        x1 = max(x0 + 1, min(fw, round((x + w) * sx)))
+        y1 = max(y0 + 1, min(fh, round((y + h) * sy)))
+        crop = full[y0:y1, x0:x1]
+        if abs(sx - 1.0) > 0.02 or abs(sy - 1.0) > 0.02:
+            import cv2  # type: ignore[import-not-found]
+
+            crop = cv2.resize(crop, (max(1, int(w)), max(1, int(h))), interpolation=cv2.INTER_AREA)
+        return crop.copy(), full
+
+    def get_active_window_context(self, screen_w, screen_h, desktop_atspi=None):  # type: ignore[no-untyped-def]
+        from keyless.platform.linux.screen import ActiveWindowContext
+
+        app_id = ""
+        try:
+            from AppKit import NSWorkspace  # type: ignore[import-not-found]
+
+            front = NSWorkspace.sharedWorkspace().frontmostApplication()
+            app_id = str(front.localizedName() or "").strip().lower() if front else ""
+        except ImportError:
+            pass
+        return ActiveWindowContext(app_id=app_id, title="", rect=None)
+
     def close(self) -> None:
         return None
 
