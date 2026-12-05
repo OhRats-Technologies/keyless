@@ -319,7 +319,6 @@ async function toggleEyes() {
     renderView();
   } catch (err) { showError('Eyes could not turn on', err.message); renderView(); }
 }
-}
 
 function renderHome(root) {
   const st = state.status.state || 'stopped';
