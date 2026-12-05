@@ -22,7 +22,7 @@
   flex-direction: column;
   opacity: 0;
   transition: opacity 320ms ease;
-  overflow: hidden;
+  overflow: clip;
 }
 .ob.in { opacity: 1; }
 .ob.out { opacity: 0; transition-duration: 220ms; }
