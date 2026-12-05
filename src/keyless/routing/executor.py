@@ -7,6 +7,9 @@ Clicks and gaze anchoring are delegated to ``gaze_actions``.
 
 from __future__ import annotations
 
+import re
+import subprocess
+import sys
 import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Protocol
@@ -81,6 +84,53 @@ _APP_SEARCH_ALIASES = {
     "code": "visual studio code",
     "chrome": "google chrome",
 }
+
+_WEB_SHORTCUTS = {
+    "youtube": "https://www.youtube.com",
+    "youtube music": "https://music.youtube.com",
+    "gmail": "https://mail.google.com",
+    "mail": "https://mail.google.com",
+    "google": "https://www.google.com",
+    "github": "https://github.com",
+    "reddit": "https://www.reddit.com",
+    "x": "https://x.com",
+    "twitter": "https://x.com",
+    "gemini": "https://gemini.google.com",
+    "chatgpt": "https://chatgpt.com",
+    "claude": "https://claude.ai",
+    "notion": "https://www.notion.so",
+    "figma": "https://www.figma.com",
+    "linear": "https://linear.app",
+    "netflix": "https://www.netflix.com",
+    "wikipedia": "https://en.wikipedia.org",
+    "hacker news": "https://news.ycombinator.com",
+    "amazon": "https://www.amazon.com",
+    "linkedin": "https://www.linkedin.com",
+    "twitch": "https://www.twitch.tv",
+    "google calendar": "https://calendar.google.com",
+    "google docs": "https://docs.google.com",
+    "google drive": "https://drive.google.com",
+    "google maps": "https://maps.google.com",
+}
+
+_DOMAIN_RE = re.compile(
+    r"^(?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:/[^\s]*)?$",
+    re.IGNORECASE,
+)
+
+
+def _resolve_web_url(target: str) -> str | None:
+    clean = target.strip()
+    if not clean:
+        return None
+    low = clean.lower()
+    if low in _WEB_SHORTCUTS:
+        return _WEB_SHORTCUTS[low]
+    if low.startswith(("http://", "https://")):
+        return clean
+    if _DOMAIN_RE.match(clean):
+        return f"https://{clean}"
+    return None
 
 
 class CommandExecutor(Protocol):
@@ -241,18 +291,58 @@ class SideEffectExecutor:
         self._window_cycle_step = 0
         self.pointer.key_combo("LEFTALT", "LEFTSHIFT", "TAB")
 
+    def _open_url(self, url: str) -> bool:
+        if isinstance(self.pointer, DryRunPointerBackend):
+            return True
+        cmd = ["/usr/bin/open", url] if sys.platform == "darwin" else ["xdg-open", url]
+        try:
+            res = subprocess.run(cmd, capture_output=True, timeout=4.0, check=False)
+            return res.returncode == 0
+        except Exception:
+            return False
+
     def _focus_app(self, command: FocusApp, raw: str) -> DispatchResult:
-        self._focus_os_app_via_overview(command.target)
-        return DispatchResult("os_window_switch", raw, f"OS switch/focus: {command.target}")
+        url = _resolve_web_url(command.target)
+        if url is not None:
+            if self._open_url(url):
+                return DispatchResult(
+                    "open_url",
+                    raw,
+                    f"Opened {url}",
+                    payload={"url": url, "target": command.target, "action": "open_url"},
+                )
+            return DispatchResult(
+                "os_window_miss",
+                raw,
+                f"Could not open {url}",
+                payload={"url": url, "target": command.target},
+            )
+        focused = self._focus_os_app_via_overview(command.target)
+        if not focused and sys.platform == "darwin":
+            return DispatchResult(
+                "os_window_miss",
+                raw,
+                f"App not found: {command.target}",
+                payload={"target": command.target},
+            )
+        return DispatchResult(
+            "os_window_switch",
+            raw,
+            f"Focused {command.target}",
+            payload={"target": command.target},
+        )
 
     def _focus_os_app_via_overview(self, app_name: str) -> bool:
-        """Focus a matching window with AT-SPI, then fall back to desktop search."""
+        """Focus a matching window via AX/AT-SPI, then fall back to Linux overview."""
         if self.desktop_atspi is not None and getattr(self.desktop_atspi, "available", False):
             try:
                 if self.desktop_atspi.focus_window(app_name):  # type: ignore[attr-defined]
                     return True
             except Exception:
                 pass
+
+        if sys.platform == "darwin":
+            return False
 
         query = _APP_SEARCH_ALIASES.get(app_name.strip().lower(), app_name.strip())
         self.pointer.key_combo("LEFTMETA")

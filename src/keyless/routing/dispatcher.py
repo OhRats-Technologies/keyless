@@ -196,7 +196,7 @@ class VoiceCommandRouter:
             return _finish(f"click {target}" if target else "click")
         if intent == "click_here":
             return _finish("click")
-        if intent == "focus_app" and target:
+        if intent in ("focus_app", "open_web") and target:
             return _finish(f"focus {target}")
         if intent == "tab_control":
             low = raw.lower()

@@ -133,7 +133,7 @@ class VoiceDispatcher:
         self.console.print(f"  -> [bold]{result.route}[/bold]: {result.detail}")
         if result.route not in ("empty", "ignored"):
             payload = result.payload if isinstance(getattr(result, "payload", None), dict) else {}
-            failed = result.route in ("error", "unmatched", "gaze_vlm_miss")
+            failed = result.route in ("error", "unmatched", "gaze_vlm_miss", "os_window_miss")
             tier = str(payload.get("via") or payload.get("tier") or "")
             if not tier:
                 if result.route in ("assistant", "terminal", "browser_agent"):

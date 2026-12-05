@@ -177,3 +177,24 @@ def test_targeting_service_uses_d1_select_ax_on_paraphrased_query() -> None:
     assert ranked[0].candidate.id == "ax-2"
     assert ranked[0].center == (95, 96)
     svc.close()
+
+
+def test_open_youtube_routes_to_open_url() -> None:
+    s1 = _FakeSystemOne(
+        route_decision=SystemOneRouteDecision(
+            is_command=0.97,
+            intent="open_web",
+            intent_confidence=0.95,
+            target="YouTube",
+        )
+    )
+    router = VoiceCommandRouter(
+        DryRunPointerBackend(1440, 900),
+        llm_agent=_ExplodingLlmAgent(),  # type: ignore[arg-type]
+        system1=s1,
+    )
+    res = router.dispatch("Open YouTube")
+    assert res.route == "open_url"
+    assert res.detail == "Opened https://www.youtube.com"
+    assert res.payload is not None
+    assert res.payload["url"] == "https://www.youtube.com"
