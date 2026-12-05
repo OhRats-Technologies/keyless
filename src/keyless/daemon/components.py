@@ -32,13 +32,18 @@ logger = logging.getLogger(__name__)
 
 def desktop_bridge():  # type: ignore[no-untyped-def]
     """Accessibility bridge for the host, or an honest unsupported stub."""
-    if current_host() == "macos":
-        from keyless.platform.stub import UnsupportedAccessibilityBridge
+    host = current_host()
+    if host == "macos":
+        from keyless.platform.macos.accessibility import MacOSDesktopAccessibilityBridge
 
-        return UnsupportedAccessibilityBridge("macos")
-    from keyless.platform.linux.accessibility import LinuxDesktopAccessibilityBridge
+        return MacOSDesktopAccessibilityBridge()
+    if host == "linux":
+        from keyless.platform.linux.accessibility import LinuxDesktopAccessibilityBridge
 
-    return LinuxDesktopAccessibilityBridge()
+        return LinuxDesktopAccessibilityBridge()
+    from keyless.platform.stub import UnsupportedAccessibilityBridge
+
+    return UnsupportedAccessibilityBridge(host)
 
 
 def prune_retired_models() -> None:

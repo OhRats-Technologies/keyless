@@ -61,6 +61,15 @@ def build_live_generator(
                 ax_bridge = LinuxDesktopAccessibilityBridge()
             except Exception:
                 ax_bridge = None
+        elif host == "macos":
+            try:
+                from keyless.platform.macos.accessibility import (
+                    MacOSDesktopAccessibilityBridge,
+                )
+
+                ax_bridge = MacOSDesktopAccessibilityBridge()
+            except Exception:
+                ax_bridge = None
         else:
             from keyless.platform.stub import UnsupportedAccessibilityBridge
 

@@ -84,14 +84,32 @@ class macOSScreenSource:
         from keyless.platform.linux.screen import ActiveWindowContext
 
         app_id = ""
-        try:
-            from AppKit import NSWorkspace  # type: ignore[import-not-found]
+        title = ""
+        rect = None
+        if desktop_atspi is not None and getattr(desktop_atspi, "available", False):
+            try:
+                raw_app, raw_title = desktop_atspi.get_active_window_info()
+                app_id = str(raw_app or "").strip().lower()
+                title = str(raw_title or "").strip()
+            except Exception:
+                pass
+            get_rect = getattr(desktop_atspi, "get_active_window_rect", None)
+            if callable(get_rect):
+                try:
+                    r = get_rect()
+                    if r is not None and r[2] > 1 and r[3] > 1:
+                        rect = (int(r[0]), int(r[1]), int(r[2]), int(r[3]))
+                except Exception:
+                    pass
+        if not app_id:
+            try:
+                from AppKit import NSWorkspace  # type: ignore[import-not-found]
 
-            front = NSWorkspace.sharedWorkspace().frontmostApplication()
-            app_id = str(front.localizedName() or "").strip().lower() if front else ""
-        except ImportError:
-            pass
-        return ActiveWindowContext(app_id=app_id, title="", rect=None)
+                front = NSWorkspace.sharedWorkspace().frontmostApplication()
+                app_id = str(front.localizedName() or "").strip().lower() if front else ""
+            except ImportError:
+                pass
+        return ActiveWindowContext(app_id=app_id, title=title, rect=rect)
 
     def close(self) -> None:
         return None
