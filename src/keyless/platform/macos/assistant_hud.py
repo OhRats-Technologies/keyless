@@ -165,6 +165,8 @@ class NativeAssistantHud:
 def _run_panel(data_dir: Path, parent_pid: int) -> None:
     import objc
     from AppKit import (
+        NSAppearance,
+        NSAppearanceNameVibrantDark,
         NSApplication,
         NSApplicationActivationPolicyAccessory,
         NSBackingStoreBuffered,
@@ -181,6 +183,12 @@ def _run_panel(data_dir: Path, parent_pid: int) -> None:
         NSStatusWindowLevel,
         NSTimer,
         NSView,
+        NSViewHeightSizable,
+        NSViewWidthSizable,
+        NSVisualEffectBlendingModeBehindWindow,
+        NSVisualEffectMaterialHUDWindow,
+        NSVisualEffectStateActive,
+        NSVisualEffectView,
         NSWindowCollectionBehaviorCanJoinAllSpaces,
         NSWindowCollectionBehaviorFullScreenAuxiliary,
         NSWindowCollectionBehaviorStationary,
@@ -227,16 +235,13 @@ def _run_panel(data_dir: Path, parent_pid: int) -> None:
             bounds = self.bounds()
             w, h = bounds.size.width, bounds.size.height
 
-            NSColor.clearColor().setFill()
-            NSBezierPath.fillRect_(bounds)
-
-            # Dark frosted capsule background
+            # Semi-transparent dark glass tint + specular rim over NSVisualEffectView blur
             bg = NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
-                NSMakeRect(2, 2, w - 4, h - 4), 16, 16
+                NSMakeRect(0.5, 0.5, w - 1.0, h - 1.0), 18.0, 18.0
             )
-            NSColor.colorWithRed_green_blue_alpha_(0.05, 0.065, 0.06, 0.97).setFill()
+            NSColor.colorWithRed_green_blue_alpha_(0.04, 0.055, 0.05, 0.34).setFill()
             bg.fill()
-            NSColor.colorWithWhite_alpha_(1.0, 0.14).setStroke()
+            NSColor.colorWithWhite_alpha_(1.0, 0.22).setStroke()
             bg.setLineWidth_(1.0)
             bg.stroke()
 
@@ -339,8 +344,21 @@ def _run_panel(data_dir: Path, parent_pid: int) -> None:
         | NSWindowCollectionBehaviorStationary
     )
 
+    panel.setAppearance_(NSAppearance.appearanceNamed_(NSAppearanceNameVibrantDark))
+
+    glass = NSVisualEffectView.alloc().initWithFrame_(NSMakeRect(0, 0, panel_w, pill_h))
+    glass.setMaterial_(NSVisualEffectMaterialHUDWindow)
+    glass.setBlendingMode_(NSVisualEffectBlendingModeBehindWindow)
+    glass.setState_(NSVisualEffectStateActive)
+    glass.setWantsLayer_(True)
+    if glass.layer() is not None:
+        glass.layer().setCornerRadius_(18.0)
+        glass.layer().setMasksToBounds_(True)
+
     view = HudCanvas.alloc().initWithFrame_(NSMakeRect(0, 0, panel_w, pill_h))
-    panel.setContentView_(view)
+    view.setAutoresizingMask_(NSViewWidthSizable | NSViewHeightSizable)
+    glass.addSubview_(view)
+    panel.setContentView_(glass)
 
     def _position_panel(height: float) -> None:
         screen = NSScreen.mainScreen()
@@ -350,6 +368,7 @@ def _run_panel(data_dir: Path, parent_pid: int) -> None:
         x = vf.origin.x + (vf.size.width - panel_w) * 0.5
         y = vf.origin.y + vf.size.height - height - 14.0
         panel.setFrame_display_(NSMakeRect(x, y, panel_w, height), True)
+        glass.setFrame_(NSMakeRect(0, 0, panel_w, height))
         view.setFrame_(NSMakeRect(0, 0, panel_w, height))
 
     class Ticker(objc.lookUpClass("NSObject")):
