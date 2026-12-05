@@ -95,26 +95,41 @@ def serve_voice(request: Request) -> dict[str, object] | None:
 
 
 def _voice_loop(request: Request) -> None:
-    from keyless.ipc.transcript import level_path_for, read_level, read_transcript
+    from keyless.ipc.transcript import (
+        assistant_path_for,
+        level_path_for,
+        read_assistant_state,
+        read_level,
+        read_transcript,
+    )
 
     server = request.server
     _open_sse(request)
     transcript_path = server.paths.transcript_path
     level_path = level_path_for(transcript_path)
-    last: tuple[float, int, bool] | None = None
+    assistant_path = assistant_path_for(transcript_path)
+    last: tuple[float, int, bool, int] | None = None
     idle = 0
     while not server._events_stop.is_set():
         level = read_level(level_path)
         rms = level.rms if level is not None and level.age_s < 0.5 else 0.0
         transcript = read_transcript(transcript_path)
+        assistant = read_assistant_state(assistant_path)
+        assistant_dict = (
+            assistant.as_dict()
+            if assistant is not None and assistant.age_s < 18.0
+            else None
+        )
         frame = {
             "rms": round(min(1.0, rms), 4),
             "text": transcript.text if transcript is not None else "",
             "final": transcript.final if transcript is not None else True,
             "seq": transcript.seq if transcript is not None else 0,
             "age_s": round(transcript.age_s, 2) if transcript is not None else None,
+            "assistant": assistant_dict,
         }
-        key = (frame["rms"], frame["seq"], frame["final"])
+        a_seq = assistant.seq if assistant_dict is not None and assistant is not None else 0
+        key = (frame["rms"], frame["seq"], frame["final"], a_seq)
         idle += 1
         if key != last or idle >= 30:
             request.raw.wfile.write(

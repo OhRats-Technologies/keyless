@@ -106,13 +106,37 @@ class HostMixin:
             pub.start_click_capture()  # picks up a grant made in System Settings
         return {"host": host, "steps": steps}
 
-    def restart_process(self) -> None:
-        """Re-exec this daemon shortly, so a fresh process picks up new OS grants."""
+    def restart_process(self, *, on_before_exit: Any = None) -> None:
+        """Quit and reopen this daemon so macOS grants (Screen Recording/Accessibility) take effect."""
 
-        def _exec() -> None:
+        def _relaunch() -> None:
+            if callable(on_before_exit):
+                try:
+                    on_before_exit()
+                except Exception:
+                    pass
+            if sys.platform == "darwin":
+                import subprocess
+                from keyless.platform.macos.app_bundle import BUNDLE, RUN_SCRIPT
+
+                if BUNDLE.is_dir() and RUN_SCRIPT.is_file():
+                    subprocess.Popen(
+                        [
+                            "/bin/sh",
+                            "-c",
+                            'sleep 0.6; /usr/bin/open -n -g "$1"',
+                            "_",
+                            str(BUNDLE),
+                        ],
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        start_new_session=True,
+                    )
+                    os._exit(0)
             os.execv(sys.executable, [sys.executable, *sys.argv])
 
-        threading.Timer(0.4, _exec).start()
+        threading.Timer(0.35, _relaunch).start()
 
     def request_setup_permission(self, step: str) -> dict[str, Any]:
         from keyless.platform.router import current_host

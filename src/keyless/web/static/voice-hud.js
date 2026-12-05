@@ -222,14 +222,38 @@ export function initVoiceHud() {
   hud.setAttribute('role', 'status');
   hud.setAttribute('aria-live', 'polite');
   hud.hidden = true;
-  hud.innerHTML = `<canvas class="voice-hud-scope" aria-hidden="true" style="width:${PLATE_W}px;height:${PLATE_H + 14}px"></canvas><div class="voice-hud-text"></div>`;
+  hud.innerHTML = `
+    <canvas class="voice-hud-scope" aria-hidden="true" style="width:${PLATE_W}px;height:${PLATE_H + 14}px"></canvas>
+    <div class="voice-hud-text" hidden></div>
+    <div class="voice-hud-card" hidden>
+      <div class="voice-hud-card-head">
+        <span class="voice-hud-badge"></span>
+        <span class="voice-hud-reason"></span>
+        <button class="voice-hud-close" type="button" aria-label="Dismiss">&times;</button>
+      </div>
+      <div class="voice-hud-resp"></div>
+    </div>
+  `;
   document.body.appendChild(hud);
   const textEl = hud.querySelector('.voice-hud-text');
+  const cardEl = hud.querySelector('.voice-hud-card');
+  const badgeEl = hud.querySelector('.voice-hud-badge');
+  const reasonEl = hud.querySelector('.voice-hud-reason');
+  const respEl = hud.querySelector('.voice-hud-resp');
+  const closeBtn = hud.querySelector('.voice-hud-close');
 
   let renderer = null;
   try { renderer = new Renderer(hud.querySelector('canvas')); } catch { renderer = null; }
   const scope = new DotScope();
-  const st = { rms: 0, text: '', final: true, seq: 0, active: false, quietFor: 9, lastSeq: -1, shownAt: 0, last: performance.now() };
+  const st = {
+    rms: 0, text: '', final: true, seq: 0, active: false, quietFor: 9, lastSeq: -1, shownAt: 0,
+    assistant: null, lastAssistantSeq: -1, assistantAt: 0, dismissedSeq: -1, last: performance.now(),
+  };
+
+  closeBtn.addEventListener('click', () => {
+    st.dismissedSeq = st.lastAssistantSeq;
+    cardEl.hidden = true;
+  });
 
   liveSource('/v1/voice/stream', (es) => es.addEventListener('voice', (e) => {
     try {
@@ -241,8 +265,23 @@ export function initVoiceHud() {
         }
         st.lastSeq = f.seq;
       }
+      const a = f.assistant;
+      if (a && a.seq && a.seq !== st.lastAssistantSeq) {
+        if (st.lastAssistantSeq !== -1 || (a.age_s != null && a.age_s < 6)) {
+          st.assistant = a;
+          st.assistantAt = performance.now();
+        }
+        st.lastAssistantSeq = a.seq;
+      }
     } catch { /* ignore a malformed frame */ }
   }));
+
+  const phaseLabels = {
+    thinking: 'Thinking',
+    acting: 'Action',
+    responding: 'Assistant',
+    error: 'Error',
+  };
 
   function frame(now) {
     const dt = Math.min(0.05, (now - st.last) / 1000);
@@ -251,13 +290,29 @@ export function initVoiceHud() {
     const loud = st.rms > 0.012;
     if (loud) st.quietFor = 0; else st.quietFor += dt;
     const recent = st.text && now - st.shownAt < (st.final ? 4500 : 2500);
-    const active = loud || st.quietFor < 0.9 || recent;
+    const a = st.assistant;
+    const aWindow = a && a.phase === 'thinking' ? 20000 : 12000;
+    const showAssistant = Boolean(
+      a && a.seq !== st.dismissedSeq && (now - st.assistantAt < aWindow)
+    );
+    const active = loud || st.quietFor < 0.9 || recent || showAssistant;
     if (active && !st.active) { st.active = true; hud.hidden = false; requestAnimationFrame(() => hud.classList.add('on')); }
     if (!active && st.active) { st.active = false; hud.classList.remove('on'); setTimeout(() => { if (!st.active) hud.hidden = true; }, 260); }
     if (st.active) {
       textEl.textContent = recent ? st.text : '';
       textEl.classList.toggle('partial', !st.final);
       textEl.hidden = !recent;
+      if (showAssistant && a) {
+        cardEl.hidden = false;
+        cardEl.dataset.phase = a.phase || '';
+        badgeEl.textContent = phaseLabels[a.phase] || a.phase || 'Assistant';
+        reasonEl.textContent = a.reasoning || '';
+        const body = a.response || (a.phase === 'thinking' ? (a.transcript || 'Working on it...') : '');
+        respEl.textContent = body;
+        respEl.hidden = !body;
+      } else {
+        cardEl.hidden = true;
+      }
       if (renderer) renderer.draw(scope, Math.min(1, scope.amp * 2), Math.min(1, scope.amp * 1.4));
     }
     requestAnimationFrame(frame);

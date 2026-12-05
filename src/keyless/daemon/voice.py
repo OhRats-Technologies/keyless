@@ -25,7 +25,13 @@ from keyless.voice.audio_io import UnifiedAudioService
 from keyless.config import AppConfig, current_paths
 from keyless.core.history import ActionRecord, HistoryStore
 from keyless.browser.bridge import BrowserBridge
-from keyless.ipc.transcript import level_path_for, write_level, write_transcript
+from keyless.ipc.transcript import (
+    assistant_path_for,
+    level_path_for,
+    write_assistant_state,
+    write_level,
+    write_transcript,
+)
 from keyless.models.providers.selection import resolve_gaze_vlm_role, resolve_text_role
 from keyless.platform.base import DisplayLayout
 from keyless.platform.router import current_host
@@ -99,9 +105,11 @@ class VoiceDispatcher:
         recording: object | None = None,
         speak_replies: bool = False,
         history: HistoryStore | None = None,
+        assistant_path: Path | None = None,
     ) -> None:
         self.router = router
         self.history = history
+        self.assistant_path = assistant_path
         self.console = console
         self.pointer = pointer
         self.recording = recording
@@ -112,15 +120,52 @@ class VoiceDispatcher:
         self.console.print(f"[green]{message}[/green]")
         self.pointer.click(1)  # type: ignore[attr-defined]
 
+    def _publish_hud(
+        self,
+        *,
+        phase: str,
+        transcript: str,
+        reasoning: str = "",
+        response: str = "",
+        action: str = "",
+        target: str = "",
+        coords: tuple[int, int] | None = None,
+    ) -> None:
+        if self.assistant_path is None:
+            return
+        write_assistant_state(
+            self.assistant_path,
+            phase=phase,
+            transcript=transcript,
+            reasoning=reasoning,
+            response=response,
+            action=action,
+            target=target,
+            coords=coords,
+        )
+
     def handle(
         self, transcript: str, *, accepted: bool = True, record: bool = True
     ) -> object | None:
         started = time.monotonic()
+        clean = transcript.strip()
+        if clean:
+            self._publish_hud(
+                phase="thinking",
+                transcript=clean,
+                reasoning="Analyzing command...",
+            )
         try:
             result = self.router.dispatch(transcript)
         except Exception as exc:
             self.console.print(f"  -> [red]Dispatch error: {exc}[/red]")
             self._log(transcript, "error", str(exc), started, success=False)
+            self._publish_hud(
+                phase="error",
+                transcript=clean,
+                reasoning="Command failed",
+                response=str(exc),
+            )
             return None
         self.console.print(f"  -> [bold]{result.route}[/bold]: {result.detail}")
         if result.route != "empty":
@@ -158,6 +203,40 @@ class VoiceDispatcher:
                 tier=tier,
                 target=target,
                 details=details or None,
+            )
+            coords: tuple[int, int] | None = None
+            if payload.get("x") is not None and payload.get("y") is not None:
+                try:
+                    coords = (int(payload["x"]), int(payload["y"]))
+                except (TypeError, ValueError):
+                    coords = None
+            phase = (
+                "error"
+                if failed
+                else "responding"
+                if result.route in ("assistant", "terminal", "browser_agent")
+                else "acting"
+            )
+            via_label = {
+                "llm_vision": "Screenshot LLM",
+                "llm": "LLM",
+                "vlm": "Vision",
+                "direct": "Direct action",
+            }.get(tier, tier or result.route)
+            intent_label = str(payload.get("intent") or payload.get("action") or result.route)
+            reasoning_parts = [via_label, intent_label]
+            if target:
+                reasoning_parts.append(target)
+            if coords is not None:
+                reasoning_parts.append(f"({coords[0]}, {coords[1]})")
+            self._publish_hud(
+                phase=phase,
+                transcript=clean,
+                reasoning=" - ".join(p for p in reasoning_parts if p),
+                response=result.detail,
+                action=str(payload.get("action") or result.route),
+                target=target,
+                coords=coords,
             )
         if record and self.recording is not None:
             self.recording.record_voice(transcript, accepted=accepted)  # type: ignore[attr-defined]
@@ -240,7 +319,64 @@ class VoiceChain:
         self._vlm_provider = None
         self._targeting: TargetingService | None = None
         self._browser_runtime = None
+        self._click_overlay = None
+        self._click_hide_timer: threading.Timer | None = None
+        self._click_lock = threading.Lock()
         self._dispatcher = self._build_router(recording)
+
+    def _on_before_click(self, x: int, y: int) -> None:
+        """Show the cua-driver cursor at ``(x, y)`` when clicking a resolved target."""
+        ack = getattr(self.pointer, "acknowledge", None)
+        if callable(ack):
+            try:
+                ack(float(x), float(y))
+            except Exception:
+                pass
+            return
+        if current_host() != "macos":
+            return
+        from keyless.input.pointer import DryRunPointerBackend
+
+        if isinstance(self.pointer, DryRunPointerBackend):
+            return
+        with self._click_lock:
+            overlay = self._click_overlay
+            if overlay is None:
+                try:
+                    from keyless.platform.cua.agent_cursor.overlay import AgentCursorOverlay
+                    from keyless.platform.macos.gaze_cursor import claim_eye_cursor
+
+                    available, _reason = AgentCursorOverlay.available()
+                    if not available:
+                        return
+                    ownership = claim_eye_cursor(current_paths().cache_dir)
+                    if ownership is None:
+                        return
+                    overlay = AgentCursorOverlay()
+                    overlay.ownership = ownership
+                    self._click_overlay = overlay
+                except Exception:
+                    return
+            if self._click_hide_timer is not None:
+                self._click_hide_timer.cancel()
+            try:
+                overlay.set_visible(True)
+                overlay.acknowledge_at(float(x), float(y))
+            except Exception:
+                return
+
+            def _hide() -> None:
+                with self._click_lock:
+                    if self._click_overlay is not None:
+                        try:
+                            self._click_overlay.set_visible(False)
+                        except Exception:
+                            pass
+
+            timer = threading.Timer(1.2, _hide)
+            timer.daemon = True
+            self._click_hide_timer = timer
+            timer.start()
 
     # -- construction ------------------------------------------------------
 
@@ -306,7 +442,7 @@ class VoiceChain:
             dictate_unprefixed=self._dictate_unprefixed,
             targeting=self._targeting,
             gaze_state_provider=self.hub.vlm_state if self.enable_vision else None,
-            on_before_click=None,
+            on_before_click=self._on_before_click,
             firefox_bridge=self.bridge,
             browser_runtime=self._browser_runtime,
         )
@@ -317,6 +453,7 @@ class VoiceChain:
             recording=recording,
             speak_replies=self.config.tts_speak_replies,
             history=HistoryStore(),
+            assistant_path=assistant_path_for(current_paths().transcript_path),
         )
 
     def _warm_vlm_async(self) -> None:
@@ -529,6 +666,16 @@ class VoiceChain:
             self._targeting.close()
         if self._browser_runtime is not None:
             self._browser_runtime.shutdown()
+        with self._click_lock:
+            if self._click_hide_timer is not None:
+                self._click_hide_timer.cancel()
+                self._click_hide_timer = None
+            if self._click_overlay is not None:
+                try:
+                    self._click_overlay.close()
+                except Exception:
+                    pass
+                self._click_overlay = None
 
 
 def build_voice_runtime(

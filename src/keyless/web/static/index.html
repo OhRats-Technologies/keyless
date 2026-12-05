@@ -10,7 +10,8 @@
   <link rel="stylesheet" href="/assets/eyes.css">
 </head>
 <body>
-  <div class="site-shell">
+  <div id="perm-gate" class="perm-gate" hidden aria-label="Setup"></div>
+  <div id="site-shell" class="site-shell">
     <a class="skip-link" href="#main">Skip to content</a>
     <nav class="sidebar" aria-label="Main">
       <button class="side-link active" data-view="home" type="button" aria-label="Home" title="Home">
@@ -34,7 +35,6 @@
     <main id="main" class="site-content">
       <div class="workspace-body">
         <div class="toast-stack">
-        <section id="setup-card" class="setup-card" hidden aria-label="Finish setup"></section>
         <section id="error-callout" class="error-callout" hidden role="alert">
           <div class="error-callout-head">
             <strong id="error-title">Action required</strong>

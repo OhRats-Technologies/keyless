@@ -62,7 +62,10 @@ def app_restart(request: Request) -> None:
     send_json(request.raw, {"restarting": True})
     manager = request.server.gaze_manager
     if manager is not None:
-        manager.restart_process()
+        try:
+            manager.restart_process(on_before_exit=request.server.controller.quit)
+        except TypeError:
+            manager.restart_process()
 
 
 def commands(_request: Request) -> dict[str, object]:

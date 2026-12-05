@@ -1227,67 +1227,219 @@ async function toggleListening() {
 }
 
 const PERMISSION_INFO = {
-  camera: ['Camera', 'Sees where you look. On only while Eyes is on.', 'camera'],
-  microphone: ['Microphone', 'Hears your voice commands.', 'mic'],
-  accessibility: ['Accessibility', 'Lets Keyless click and type for you.', 'click'],
-  screen_capture: ['Screen Recording', 'Finds buttons and links on screen.', 'flat'],
+  accessibility: [
+    'Allow Keyless to assist',
+    'Keyless uses Accessibility to click, type, and control apps.',
+    'Accessibility',
+    'cursor',
+    'accessibility settings',
+  ],
+  microphone: [
+    'Allow Keyless to hear audio',
+    'Keyless listens for your voice commands on-device.',
+    'Microphone',
+    'mic',
+    'microphone settings',
+  ],
+  screen_capture: [
+    'Allow Keyless to see your screen',
+    'Keyless reads visible buttons and text so you can instruct it by voice.',
+    'Screen & System Audio Recording',
+    'screen',
+    'screen settings',
+  ],
+  camera: [
+    'Allow Keyless to see your eyes',
+    'Keyless uses the camera for local gaze tracking. Video never leaves this Mac.',
+    'Camera',
+    'camera',
+    'camera settings',
+  ],
 };
 
-function renderSetupCard(steps) {
-  const card = document.getElementById('setup-card');
-  // Rebuilding on every poll would swap the buttons out from under a click in progress.
-  const key = JSON.stringify(steps.map((s) => [s.id, s.state, s.needs_restart]));
-  if (card.dataset.key === key) return;
-  card.dataset.key = key;
-  const missing = steps.filter((s) => s.state !== 'granted');
-  const restart = steps.some((s) => s.needs_restart);
-  if (!missing.length && !restart) { card.hidden = true; return; }
-  const done = steps.length - missing.length;
-  const firstOpen = restart ? null : missing[0] && missing[0].id;
-  const rows = steps.filter((s) => s.state !== 'granted').map((s) => {
-    const [name, why, glyph] = PERMISSION_INFO[s.id] || [s.id, '', 'alert'];
-    const action = `<button class="setup-allow${s.id === firstOpen ? ' is-primary' : ''}" type="button" data-step="${esc(s.id)}">${s.state === 'denied' ? 'Open Settings' : 'Allow'}</button>`;
-    return `<li class="setup-row" title="${esc(why)}">${icon(glyph, 'setup-ic')}<strong class="setup-text">${esc(name)}</strong>${action}</li>`;
-  }).join('');
-  card.innerHTML = `<header class="setup-head"><strong>Finish setup</strong>
-    <button class="error-close" type="button" id="setup-dismiss" aria-label="Dismiss">&times;</button></header>
-    <div class="setup-bar" role="progressbar" aria-label="${done} of ${steps.length} allowed" aria-valuenow="${done}" aria-valuemax="${steps.length}"><span style="width:${Math.round(100 * done / steps.length)}%"></span></div>
-    <ul class="setup-list">${rows}</ul>
-    ${restart ? '<button class="setup-restart is-primary" type="button" id="setup-restart">Restart Keyless to apply</button>' : ''}`;
-  card.hidden = false;
-  card.querySelector('#setup-dismiss').addEventListener('click', () => { card.hidden = true; clearInterval(state.setupPoll); });
-  const rb = card.querySelector('#setup-restart');
-  if (rb) rb.addEventListener('click', restartKeyless);
-  card.querySelectorAll('.setup-allow').forEach((btn) => btn.addEventListener('click', async () => {
-    btn.disabled = true;
-    try { await api('/v1/permissions/setup/request', { method: 'POST', body: { id: btn.dataset.step } }); } catch (_err) { /* shown by refresh */ }
-    btn.disabled = false;
-    refreshSetupCard();
-  }));
+const GATE_ORDER = ['accessibility', 'microphone', 'screen_capture', 'camera'];
+
+function gatePreviewHtml(step, needsRestart) {
+  if (needsRestart) {
+    return `
+      <div class="gate-dialog">
+        <strong>"Keyless" may not be able to record the contents of your screen until it is quit.</strong>
+        <p>Keyless will cleanly quit and reopen so macOS applies your new permissions.</p>
+        <div class="gate-dialog-btn is-blue">Quit and Reopen</div>
+        <div class="gate-dialog-btn">Later</div>
+      </div>
+    `;
+  }
+  const id = step ? step.id : 'accessibility';
+  const info = PERMISSION_INFO[id] || PERMISSION_INFO.accessibility;
+  const paneTitle = info[2];
+  const promptTitle = id === 'screen_capture'
+    ? '"Keyless" would like to record this computer\'s screen and audio.'
+    : id === 'accessibility'
+      ? '"Keyless" would like to control this computer using accessibility features.'
+      : id === 'microphone'
+        ? '"Keyless" would like to access the microphone.'
+        : '"Keyless" would like to access the camera.';
+  return `
+    <div class="gate-preview-stack">
+      <div class="gate-prompt-card">
+        <div class="gate-prompt-ic">${icon(info[3])}</div>
+        <div class="gate-prompt-copy">
+          <strong>${esc(promptTitle)}</strong>
+          <p>Grant access in Privacy &amp; Security settings, located in System Settings.</p>
+          <div class="gate-prompt-actions">
+            <span class="gate-chip">Open System Settings</span>
+            <span class="gate-chip is-accent">Allow</span>
+          </div>
+        </div>
+      </div>
+      <div class="gate-settings-card">
+        <div class="gate-settings-head">${esc(paneTitle)}</div>
+        <div class="gate-settings-row is-muted"><span>Other apps</span><span class="gate-mini-sw"></span></div>
+        <div class="gate-settings-row is-active"><strong>Keyless</strong><span class="gate-mini-sw on"></span></div>
+        <div class="gate-settings-row is-muted"><span>Other apps</span><span class="gate-mini-sw"></span></div>
+      </div>
+    </div>
+  `;
 }
 
-async function restartKeyless() {
-  const btn = document.getElementById('setup-restart');
-  if (btn) { btn.disabled = true; btn.textContent = 'Restarting...'; }
-  try { await api('/v1/app/restart', { method: 'POST', body: {} }); } catch (_err) { /* connection drops as it restarts */ }
-  for (let i = 0; i < 40; i++) {
+function renderPermissionGate(steps) {
+  const gate = document.getElementById('perm-gate');
+  const shell = document.getElementById('site-shell');
+  if (!gate || !shell) return false;
+
+  const ordered = [...steps].sort((a, b) => {
+    const ai = GATE_ORDER.indexOf(a.id);
+    const bi = GATE_ORDER.indexOf(b.id);
+    return (ai === -1 ? 99 : ai) - (bi === -1 ? 99 : bi);
+  });
+  const missing = ordered.filter((s) => s.state !== 'granted');
+  const restart = ordered.some((s) => s.needs_restart);
+  const blocked = ordered.length > 0 && (missing.length > 0 || restart);
+
+  if (!blocked) {
+    gate.hidden = true;
+    shell.hidden = false;
+    gate.dataset.key = '';
+    return false;
+  }
+
+  shell.hidden = true;
+  gate.hidden = false;
+  const key = ordered.map((s) => `${s.id}:${s.state}:${s.needs_restart ? 1 : 0}`).join(',');
+  if (gate.dataset.key === key) return true;
+  gate.dataset.key = key;
+
+  const active = restart ? ordered.find((s) => s.needs_restart) : missing[0];
+  const activeInfo = active ? (PERMISSION_INFO[active.id] || [active.id, '', active.id, 'alert', 'settings']) : null;
+  const primaryLabel = restart
+    ? 'Quit and reopen'
+    : active && active.state === 'denied'
+      ? `Open ${activeInfo[4]}`
+      : `Allow ${activeInfo ? activeInfo[2] : 'access'}`;
+
+  const rowsHtml = ordered.map((s) => {
+    const info = PERMISSION_INFO[s.id] || [s.id, '', s.id, 'alert', 'settings'];
+    const ready = s.state === 'granted' && !s.needs_restart;
+    const isCurrent = active && active.id === s.id;
+    return `
+      <button class="gate-row ${isCurrent ? 'is-current' : ''} ${ready ? 'is-ready' : ''}" type="button" data-gate-step="${esc(s.id)}">
+        <span class="gate-row-ic">${icon(info[3])}</span>
+        <span class="gate-row-copy">
+          <strong>${esc(info[0])}</strong>
+          <small>${esc(info[1])}</small>
+        </span>
+        <span class="gate-pill ${ready ? 'on' : ''}" aria-label="${ready ? 'Allowed' : 'Required'}"></span>
+      </button>
+    `;
+  }).join('');
+
+  gate.innerHTML = `
+    <div class="gate-layout">
+      <section class="gate-left">
+        <h1 class="gate-title">Let's get you set up</h1>
+        <div class="gate-rows">${rowsHtml}</div>
+        <button id="gate-primary" class="gate-primary" type="button">${esc(primaryLabel)}</button>
+      </section>
+      <section class="gate-right" aria-hidden="true">
+        ${gatePreviewHtml(active, restart)}
+      </section>
+    </div>
+  `;
+
+  const triggerStep = async (stepId) => {
+    try {
+      await api('/v1/permissions/setup/request', { method: 'POST', body: { id: stepId } });
+    } catch (_err) { /* poll will update */ }
+    await refreshPermissionGate();
+  };
+
+  gate.querySelector('#gate-primary').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    if (restart) {
+      await restartKeyless(btn);
+      return;
+    }
+    if (!active) return;
+    btn.disabled = true;
+    await triggerStep(active.id);
+    btn.disabled = false;
+  });
+
+  gate.querySelectorAll('[data-gate-step]').forEach((row) => {
+    row.addEventListener('click', async () => {
+      const id = row.dataset.gateStep;
+      const step = ordered.find((s) => s.id === id);
+      if (!step) return;
+      if (step.needs_restart) {
+        await restartKeyless(gate.querySelector('#gate-primary'));
+        return;
+      }
+      if (step.state !== 'granted') await triggerStep(id);
+    });
+  });
+
+  return true;
+}
+
+async function restartKeyless(btn = null) {
+  const target = btn || document.getElementById('gate-primary');
+  if (target) { target.disabled = true; target.textContent = 'Reopening Keyless...'; }
+  try { await api('/v1/app/restart', { method: 'POST', body: {} }); } catch (_err) { /* expected as daemon quits */ }
+  for (let i = 0; i < 50; i++) {
     await new Promise((res) => setTimeout(res, 500));
-    try { await api('/v1/status'); await api('/v1/start', { method: 'POST', body: {} }).catch(() => {}); location.reload(); return; } catch (_err) { /* still down */ }
+    try {
+      await api('/v1/status');
+      location.reload();
+      return;
+    } catch (_err) { /* waiting for relaunched Keyless.app */ }
+  }
+  if (target) { target.disabled = false; target.textContent = 'Quit and reopen'; }
+}
+
+async function refreshPermissionGate() {
+  try {
+    const res = await api('/v1/permissions/setup');
+    const blocked = renderPermissionGate(res.steps || []);
+    if (!blocked && state.setupPoll) {
+      clearInterval(state.setupPoll);
+      state.setupPoll = 0;
+    }
+    return blocked;
+  } catch (_err) {
+    return false;
   }
 }
 
-async function refreshSetupCard() {
-  try {
-    const res = await api('/v1/permissions/setup');
-    renderSetupCard(res.steps || []);
-    if (document.getElementById('setup-card').hidden) clearInterval(state.setupPoll);
-  } catch (_err) { /* self-test is advisory */ }
-}
-
-function runStartupSelfTest() {
-  refreshSetupCard();
+function startPermissionGatePolling() {
   clearInterval(state.setupPoll);
-  state.setupPoll = setInterval(refreshSetupCard, 3000);
+  state.setupPoll = setInterval(async () => {
+    const blocked = await refreshPermissionGate();
+    if (!blocked) {
+      await refreshCore();
+      renderView();
+    }
+  }, 1500);
 }
 
 async function requestInputPermission() {
@@ -1356,6 +1508,8 @@ function initEvents() {
 (async function boot() {
   initResizeRedraw();
   initEvents();
+  const blocked = await refreshPermissionGate();
+  if (blocked) startPermissionGatePolling();
   await refreshCore();
   const start = viewFromHash();
   await setView(start.view, { settingsTab: start.settingsTab });
@@ -1363,8 +1517,7 @@ function initEvents() {
     const next = viewFromHash();
     if (next.view !== state.view) setView(next.view, { settingsTab: next.settingsTab });
   });
-  runStartupSelfTest();
   connectStreams();
   initVoiceHud();
-  if (await Onboarding.shouldAutoOpen()) onboarding.open();
+  if (!blocked && await Onboarding.shouldAutoOpen()) onboarding.open();
 })();

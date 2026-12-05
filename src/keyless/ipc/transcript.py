@@ -120,7 +120,124 @@ def write_level(path: Path, rms: float) -> None:
         return
 
 
+
+
+ASSISTANT_FILE_NAME = "assistant.json"
+
+
+@dataclass(frozen=True)
+class AssistantState:
+    """Live LLM reasoning, action, and response state shared with the HUD overlay."""
+
+    phase: str
+    transcript: str = ""
+    reasoning: str = ""
+    response: str = ""
+    action: str = ""
+    target: str = ""
+    coords: tuple[int, int] | None = None
+    seq: int = 0
+    timestamp_s: float = 0.0
+
+    @property
+    def age_s(self) -> float:
+        return max(0.0, time.time() - self.timestamp_s)
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "phase": self.phase,
+            "transcript": self.transcript,
+            "reasoning": self.reasoning,
+            "response": self.response,
+            "action": self.action,
+            "target": self.target,
+            "coords": list(self.coords) if self.coords is not None else None,
+            "seq": self.seq,
+            "age_s": round(self.age_s, 2),
+        }
+
+
+def assistant_path_for(transcript_path: Path) -> Path:
+    return transcript_path.with_name(ASSISTANT_FILE_NAME)
+
+
+def read_assistant_state(path: Path) -> AssistantState | None:
+    try:
+        data = json.loads(path.read_text())
+        phase = str(data.get("phase", "")).strip()
+        if not phase:
+            return None
+        raw_coords = data.get("coords")
+        coords: tuple[int, int] | None = None
+        if isinstance(raw_coords, list) and len(raw_coords) == 2:
+            coords = (int(raw_coords[0]), int(raw_coords[1]))
+        return AssistantState(
+            phase=phase,
+            transcript=str(data.get("transcript", "")),
+            reasoning=str(data.get("reasoning", "")),
+            response=str(data.get("response", "")),
+            action=str(data.get("action", "")),
+            target=str(data.get("target", "")),
+            coords=coords,
+            seq=int(data.get("seq", 0)),
+            timestamp_s=float(data.get("timestamp_s", 0.0)),
+        )
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def write_assistant_state(
+    path: Path,
+    *,
+    phase: str,
+    transcript: str = "",
+    reasoning: str = "",
+    response: str = "",
+    action: str = "",
+    target: str = "",
+    coords: tuple[int, int] | None = None,
+) -> AssistantState | None:
+    previous = read_assistant_state(path)
+    state = AssistantState(
+        phase=phase,
+        transcript=transcript.strip(),
+        reasoning=reasoning.strip(),
+        response=response.strip(),
+        action=action.strip(),
+        target=target.strip(),
+        coords=coords,
+        seq=(previous.seq + 1) if previous is not None else 1,
+        timestamp_s=time.time(),
+    )
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(
+            json.dumps(
+                {
+                    "phase": state.phase,
+                    "transcript": state.transcript,
+                    "reasoning": state.reasoning,
+                    "response": state.response,
+                    "action": state.action,
+                    "target": state.target,
+                    "coords": list(state.coords) if state.coords is not None else None,
+                    "seq": state.seq,
+                    "timestamp_s": state.timestamp_s,
+                }
+            )
+        )
+        os.replace(tmp, path)
+    except OSError:
+        return None
+    return state
+
+
 __all__ = [
+    "AssistantState",
+    "assistant_path_for",
+    "read_assistant_state",
+    "write_assistant_state",
     "LevelState",
     "TranscriptState",
     "level_path_for",
