@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import copy
 
-import pytest
 from hypothesis import given, settings, strategies as st
 
 from keyless.gaze.metrics import (

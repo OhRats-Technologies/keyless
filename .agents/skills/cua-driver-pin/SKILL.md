@@ -19,7 +19,7 @@ state machine.
 
 ## Where the pin lives
 
-Single source of truth: `src/keyless/models/runtimes.py`.
+Single source of truth: `src/keyless/platform/cua/runtime.py`.
 
 - `CUA_DRIVER_VERSION` — current pin (e.g. `0.59.2`)
 - `CUA_DRIVER_TAG` / `CUA_DRIVER_BASE` — GitHub release tag/download base
@@ -65,7 +65,7 @@ Verify the binary reports the pinned version:
 
 1. Pick the new upstream release tag `cua-driver-rs-v<NEW>` from trycua/cua.
    Confirm the distribution is MIT core only — skip any AGPL perception bundle.
-2. In `src/keyless/models/runtimes.py`, bump `CUA_DRIVER_VERSION`. The tag/base
+2. In `src/keyless/platform/cua/runtime.py`, bump `CUA_DRIVER_VERSION`. The tag/base
    and asset filenames are f-strings derived from it, so they update automatically.
 3. For **every** label in `CUA_DRIVER_TARGETS`, download the new asset and
    recompute `bytes` and `sha256` from the actual bytes:

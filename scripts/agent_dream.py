@@ -225,9 +225,6 @@ def run_eval(repo_root: Path = REPO_ROOT, *, include_ui: bool = True) -> dict[st
                 "pytest",
                 "tests",
                 "-q",
-                "--ignore=tests/unit/test_packaging.py",
-                "--ignore=tests/unit/test_release_assets.py",
-                "--ignore=tests/ui/test_instance_lock.py",
             ],
             repo_root,
         ),
@@ -236,7 +233,7 @@ def run_eval(repo_root: Path = REPO_ROOT, *, include_ui: bool = True) -> dict[st
         checks.append(
             _run_subprocess_check(
                 "pytest_web",
-                [py, "-m", "pytest", "tests/unit/test_web_ui.py", "-q"],
+                [py, "-m", "pytest", "tests/unit/test_control_routes.py", "-q"],
                 repo_root,
             )
         )

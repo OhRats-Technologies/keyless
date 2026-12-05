@@ -44,18 +44,20 @@ History lives in git.
 9. **No universal architecture claims.** "Provably best" is conditional; state the assumptions.
 10. **UI changes are verified by sight, and aesthetics is a requirement.** Before reporting any UI change done, restart the daemon, load the page in a browser (Claude Browser pane at `http://127.0.0.1:8766`), trigger every state you touched (empty, error, with/without optional parts, dark and light), and look at a screenshot. Check for layout shift, `hidden` attributes overridden by `display`, shouty uppercase buttons, redundant controls, and empty boxes. Fix what looks bad before showing the user. Messages that ask the user to do something are structured UI (one row per item, status, and its own action button), never a text blob with unicode bullets. Read `.agents/skills/ohrats-ui/SKILL.md` (one primary action per surface, sentence case, no unicode separators, no decoration) and `.agents/skills/permissions-flow/SKILL.md` (Accessibility only, never Input Monitoring; one pane at a time; restart hint) before touching UI or permissions. Also consult the design guidance (`mcp__claude-artifacts__guide` topic `design`) when building new UI. 
 
-## Current state (2026-11-23)
+## Current state (2026-12-05)
 
-- Legacy model deleted: `calibrator.py`, `geo_gaze.py`, `online_learner.py`, `cursor_gimbal.py`, click harvester, calibration overlay, gaze-dot overlay, screen cursor, recenter/steer routes, calibration paths and migrations.
+- Legacy model deleted, including the pursuit warm-up stack (`gaze/calibration.py`, `pursuit.py`, `stage.py`, `profile.py`). The `/v1/calibration*` routes still answer with a fixed `legacy_removed` notice and the onboarding "Follow the light" step still calls them; removing that UI flow is open.
 - New seam: `src/keyless/gaze/` (`GazeFrame`, `GazeSource`, `SharedMemoryGazeSource`, `run_gaze_loop`).
 - Flywheel CLIs exist and work: `keyless gaze record|replay|eval-candidates|probe`. Schema v0 events, `SessionCollector`, replay + metrics, `CandidateGenerator` (AX/DOM/OCR/visual), nearest-pixel baseline.
 - Probe harness: `gaze/experiment.py` + `gaze probe` CLI (frozen-embedding head vs `baseline_top1`, session-level split, explicit beats/falsified verdict). No backbone wired yet.
 - Live-preview policy (user decision 2026-11-23): predictions displayed in real time from Phase 1 with whatever scorer exists, display-only; frozen-eval gate for online updates deferred to Phase 4; reversibility always required.
 - OpenSpec initialized (`openspec/`): change proposals + verifiable requirement deltas.
 - Daemon: attaches to the shared-memory gaze channel if present; otherwise voice-only. No in-process model. **No real gaze source publishes to that channel yet — that is the current gap.**
-- Single cursor: `src/keyless/platform/macos/pointer_mode.py` + `src/keyless/platform/cua/agent_cursor.py`.
-- UI: one web UI (`src/keyless/web/static/`) served by the daemon on `127.0.0.1:8766`; macOS menu-bar item via `keyless ui`. No Qt or SwiftUI.
-- Tests: Python suite passes (excluding the known ARM packaging/release failures and the pre-existing Unix-socket path test).
+- Single cursor: `src/keyless/platform/macos/pointer_mode.py` is an explicit `CursorState` transition table (hardware, eye overlay, degraded) with rollback when an OS hide/show call fails; overlay in `src/keyless/platform/cua/agent_cursor/`.
+- Layering is enforced by `tests/unit/test_architecture.py`: config < platform, input < gaze, voice, models, vision < routing, browser < ipc, web < daemon < cli. No cycles, no file over 800 lines, empty allowlists. Keep them empty.
+- State machines with transition tables: cursor, daemon lifecycle and session phase, onboarding, voice listener, model download, updater. Lean models of cursor, lifecycle, listener and the shared-memory seqlock in `proofs/lean` (`lake build`).
+- UI: one web UI (`src/keyless/web/static/`) served by the daemon on `127.0.0.1:8766`; macOS menu-bar item via `keyless ui`.
+- Tests: a small suite (~170 tests, a few seconds) that guards only invariants and contracts: architecture, cursor safety, state-machine tables, voice-only startup, wire formats, metrics, config round-trip, CLI command tree. Prefer making an illegal state unrepresentable over adding a test; do not add example tests that pin implementation details.
 
 ## Next tasks (in order)
 
@@ -70,11 +72,8 @@ History lives in git.
 ## Commands
 
 ```bash
-# Python tests (known unrelated failures excluded)
-.venv/bin/python -m pytest tests -q \
-  --ignore=tests/unit/test_packaging.py \
-  --ignore=tests/unit/test_release_assets.py \
-  --ignore=tests/ui/test_instance_lock.py
+# Python tests
+.venv/bin/python -m pytest tests -q
 
 # Compile check
 .venv/bin/python -m compileall -q src
@@ -94,12 +93,13 @@ tail -f ~/Library/Logs/Keyless/daemon.log
 | Area | Path |
 |---|---|
 | Gaze seam | `src/keyless/gaze/` |
-| Daemon composition | `src/keyless/daemon.py` |
-| cua eye overlay | `src/keyless/platform/cua/agent_cursor.py` |
+| CLI | `src/keyless/cli/` |
+| Daemon composition | `src/keyless/daemon/` |
+| cua eye overlay | `src/keyless/platform/cua/agent_cursor/` |
 | Single-cursor arbitration | `src/keyless/platform/macos/pointer_mode.py` |
-| Shared-memory channel | `src/keyless/ipc/state.py`, `src/keyless/gaze/shared_memory.py` |
-| Control plane | `src/keyless/ipc/control.py` |
-| Voice routing | `src/keyless/router/`, `src/keyless/audio/` |
+| Shared-memory channel | `src/keyless/gaze/channel.py`, `src/keyless/gaze/shared_memory.py` |
+| Control plane | `src/keyless/ipc/control.py`, routes in `src/keyless/ipc/routes.py` |
+| Voice routing | `src/keyless/routing/`, `src/keyless/voice/` |
 | UI detector / candidates | `src/keyless/vision/ui_detector.py` |
 | Web UI | `src/keyless/web/` |
 
@@ -108,7 +108,7 @@ tail -f ~/Library/Logs/Keyless/daemon.log
 Before ending a session:
 
 - [ ] Working tree clean; commits on `alt`, not `main`.
-- [ ] Tests run; known failures documented.
+- [ ] Tests run and green (`pytest tests -q`).
 - [ ] New model work has a baseline, metric, and kill criterion.
 - [ ] This file's "Current state" and "Next tasks" still match reality.
 - [ ] No old-model imports or calibration gates reintroduced.
