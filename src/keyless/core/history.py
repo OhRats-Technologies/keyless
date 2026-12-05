@@ -38,19 +38,6 @@ class ActionRecord:
     success: bool = True
     created_at: str = ""
 
-    def as_dict(self) -> dict[str, object]:
-        return {
-            "created_at": self.created_at,
-            "transcript": self.transcript,
-            "route": self.route,
-            "target": self.target,
-            "result": self.result,
-            "latency_ms": self.latency_ms,
-            "tier": self.tier,
-            "app": self.app,
-            "success": self.success,
-        }
-
 
 class HistoryStore:
     """Retention is user-configurable later; the schema stays small."""
@@ -114,7 +101,3 @@ class HistoryStore:
     def clear(self) -> None:
         with self._connect() as conn:
             conn.execute("DELETE FROM actions")
-
-    def delete(self, action_id: int) -> None:
-        with self._connect() as conn:
-            conn.execute("DELETE FROM actions WHERE id = ?", (int(action_id),))

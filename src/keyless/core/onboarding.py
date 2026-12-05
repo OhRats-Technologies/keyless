@@ -1,7 +1,10 @@
-"""Resumable onboarding state machine .
+"""Resumable onboarding state machine.
 
-Streamlined 4-step flow: Welcome -> Devices -> Calibration -> Ready.
-Legacy step names saved by older versions map cleanly onto the nearest step.
+Four steps: Welcome -> Devices -> Permissions -> Ready. Navigation is a
+transition table (:data:`ONBOARDING_TRANSITIONS`) so every (step, event) pair is
+enumerated in ``tests/unit/test_onboarding.py`` instead of being buried in
+``min``/``max`` arithmetic. Legacy step names saved by older versions map onto
+the nearest step, and an unknown or obsolete payload resets to Welcome.
 """
 
 from __future__ import annotations
@@ -25,6 +28,16 @@ class OnboardingStep(str, Enum):
     READY = "ready"
 
 
+class OnboardingEvent(str, Enum):
+    ADVANCE = "advance"
+    BACK = "back"
+    RESET = "reset"
+    GO_WELCOME = "go_welcome"
+    GO_DEVICES = "go_devices"
+    GO_PERMISSIONS = "go_permissions"
+    GO_READY = "go_ready"
+
+
 STEPS: tuple[OnboardingStep, ...] = (
     OnboardingStep.WELCOME,
     OnboardingStep.DEVICES,
@@ -32,7 +45,37 @@ STEPS: tuple[OnboardingStep, ...] = (
     OnboardingStep.READY,
 )
 
-OPTIONAL_STEPS: set[OnboardingStep] = set()
+_GO_EVENT: dict[OnboardingStep, OnboardingEvent] = {
+    OnboardingStep.WELCOME: OnboardingEvent.GO_WELCOME,
+    OnboardingStep.DEVICES: OnboardingEvent.GO_DEVICES,
+    OnboardingStep.PERMISSIONS: OnboardingEvent.GO_PERMISSIONS,
+    OnboardingStep.READY: OnboardingEvent.GO_READY,
+}
+
+ONBOARDING_TRANSITIONS: dict[tuple[OnboardingStep, OnboardingEvent], OnboardingStep] = {}
+for _index, _step in enumerate(STEPS):
+    ONBOARDING_TRANSITIONS[(_step, OnboardingEvent.ADVANCE)] = STEPS[
+        min(len(STEPS) - 1, _index + 1)
+    ]
+    ONBOARDING_TRANSITIONS[(_step, OnboardingEvent.BACK)] = STEPS[max(0, _index - 1)]
+    ONBOARDING_TRANSITIONS[(_step, OnboardingEvent.RESET)] = OnboardingStep.WELCOME
+    for _target in STEPS:
+        ONBOARDING_TRANSITIONS[(_step, _GO_EVENT[_target])] = _target
+
+
+class IllegalOnboardingTransition(RuntimeError):
+    def __init__(self, step: OnboardingStep, event: object) -> None:
+        super().__init__(f"{step.value!r} does not accept {getattr(event, 'value', event)!r}")
+        self.step = step
+        self.event = event
+
+
+def next_step(step: OnboardingStep, event: OnboardingEvent) -> OnboardingStep:
+    try:
+        return ONBOARDING_TRANSITIONS[(step, event)]
+    except KeyError:
+        raise IllegalOnboardingTransition(step, event) from None
+
 
 _LEGACY_STEP_MAP: dict[str, OnboardingStep] = {
     "welcome": OnboardingStep.WELCOME,
@@ -81,7 +124,7 @@ class OnboardingFlow:
             payload = json.loads(self.state_path.read_text())
         except (OSError, json.JSONDecodeError):
             return OnboardingState()
-        if payload.get("version") != STATE_VERSION:
+        if not isinstance(payload, dict) or payload.get("version") != STATE_VERSION:
             return OnboardingState()
         raw_step = str(payload.get("step", "welcome"))
         step = _LEGACY_STEP_MAP.get(raw_step, OnboardingStep.WELCOME)
@@ -98,20 +141,8 @@ class OnboardingFlow:
         return self.state.step
 
     @property
-    def index(self) -> int:
-        return STEPS.index(self.state.step)
-
-    @property
-    def total(self) -> int:
-        return len(STEPS)
-
-    @property
     def is_complete(self) -> bool:
         return self.state.step is OnboardingStep.READY and "ready" in self.state.completed
-
-    @property
-    def progress(self) -> float:
-        return (self.index + 1) / len(STEPS)
 
     def save(self) -> None:
         self.state.updated_at = datetime.now(timezone.utc).isoformat()
@@ -120,38 +151,32 @@ class OnboardingFlow:
         partial.write_text(json.dumps(self.state.as_dict(), indent=2) + "\n")
         os.replace(partial, self.state_path)
 
-    def advance(self, *, skipped: bool = False, unresolved: bool = False) -> OnboardingStep:
-        current = self.state.step.value
+    def _mark(self, step: OnboardingStep, *, skipped: bool) -> None:
+        name = step.value
         if skipped:
-            if current not in self.state.skipped:
-                self.state.skipped.append(current)
-        elif current not in self.state.completed:
-            self.state.completed.append(current)
-        if unresolved:
-            if current not in self.state.unresolved:
-                self.state.unresolved.append(current)
-        elif current in self.state.unresolved:
-            self.state.unresolved.remove(current)
-        next_index = min(len(STEPS) - 1, self.index + 1)
-        self.state.step = STEPS[next_index]
+            if name not in self.state.skipped:
+                self.state.skipped.append(name)
+        elif name not in self.state.completed:
+            self.state.completed.append(name)
+
+    def apply(self, event: OnboardingEvent, *, skipped: bool = False) -> OnboardingStep:
+        current = self.state.step
+        if event is OnboardingEvent.ADVANCE:
+            self._mark(current, skipped=skipped)
+        next_state = next_step(current, event)
+        if next_state is not current:
+            self.state.step = next_state
         self.save()
         return self.state.step
+
+    def advance(self, *, skipped: bool = False) -> OnboardingStep:
+        return self.apply(OnboardingEvent.ADVANCE, skipped=skipped)
 
     def back(self) -> OnboardingStep:
-        self.state.step = STEPS[max(0, self.index - 1)]
-        self.save()
-        return self.state.step
+        return self.apply(OnboardingEvent.BACK)
 
     def go_to(self, step: OnboardingStep) -> OnboardingStep:
-        self.state.step = step
-        self.save()
-        return self.state.step
-
-    def mark_unresolved(self, step: OnboardingStep | None = None) -> None:
-        name = (step or self.state.step).value
-        if name not in self.state.unresolved:
-            self.state.unresolved.append(name)
-            self.save()
+        return self.apply(_GO_EVENT[step])
 
     def reset(self) -> None:
         self.state = OnboardingState()
