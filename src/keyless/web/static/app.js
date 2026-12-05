@@ -184,12 +184,25 @@ async function refreshCore() {
   updateChrome();
 }
 
+const VIEWS = ['home', 'gaze', 'sessions', 'activity', 'settings'];
+
+function syncHash() {
+  const h = state.view === 'settings' && state.settingsAdvanced ? `settings/${state.settingsTab}` : state.view;
+  if (location.hash !== '#' + h) history.replaceState(null, '', '#' + h);
+}
+
+function viewFromHash() {
+  const [view, tab] = location.hash.slice(1).split('/');
+  return VIEWS.includes(view) ? { view, settingsTab: tab || null } : { view: 'home', settingsTab: null };
+}
+
 async function setView(view, { settingsTab = null } = {}) {
   if (view !== 'settings' && state.view !== 'settings') state.prevView = view;
   else if (view === 'settings' && state.view !== 'settings') state.prevView = state.view;
   if (view === 'settings' && state.view !== 'settings') { state.confirmDelete = false; state.settingsNote = ''; if (!settingsTab) state.settingsAdvanced = false; }
   state.view = view;
   if (settingsTab) { state.settingsTab = settingsTab; state.settingsAdvanced = true; }
+  syncHash();
 
   document.querySelectorAll('.nav-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.view === view);
@@ -1280,7 +1293,7 @@ function renderSimpleSettings(root) {
     } catch (err) { showError('Could not delete history', err.message); }
   });
   document.getElementById('set-sounds').addEventListener('change', (e) => { setSoundsEnabled(e.target.checked); if (e.target.checked) playSound('start'); });
-  document.getElementById('set-more').addEventListener('click', () => { state.settingsAdvanced = true; renderSettings(root); });
+  document.getElementById('set-more').addEventListener('click', () => { state.settingsAdvanced = true; syncHash(); renderSettings(root); });
   root.querySelectorAll('[data-setting-key]').forEach((el) => el.addEventListener('change', async () => {
     const key = el.dataset.settingKey;
     const val = el.dataset.settingType === 'bool' ? el.checked : el.value;
@@ -1371,7 +1384,7 @@ function renderAdvancedSettings(root) {
     </div>
   `;
 
-  document.getElementById('settings-back-btn').addEventListener('click', () => { state.settingsAdvanced = false; renderSettings(root); });
+  document.getElementById('settings-back-btn').addEventListener('click', () => { state.settingsAdvanced = false; syncHash(); renderSettings(root); });
   document.getElementById('settings-search').addEventListener('input', (e) => {
     state.settingsQuery = e.target.value;
     renderSettings(root);
@@ -1381,7 +1394,7 @@ function renderAdvancedSettings(root) {
   root.querySelectorAll('[data-set-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
       state.settingsQuery = '';
-      state.settingsTab = btn.dataset.setTab;
+      state.settingsTab = btn.dataset.setTab; syncHash();
       renderSettings(root);
       if (state.settingsTab === 'llm' && state.llmProviders) {
         const aid = state.llmProviders.active_id;
@@ -2019,7 +2032,12 @@ function initEvents() {
   initThemeAndSidebar();
   initEvents();
   await refreshCore();
-  await setView('home');
+  const start = viewFromHash();
+  await setView(start.view, { settingsTab: start.settingsTab });
+  window.addEventListener('hashchange', () => {
+    const next = viewFromHash();
+    if (next.view !== state.view) setView(next.view, { settingsTab: next.settingsTab });
+  });
   connectStreams();
   initVoiceHud();
   if (await Onboarding.shouldAutoOpen()) onboarding.open('hello');
