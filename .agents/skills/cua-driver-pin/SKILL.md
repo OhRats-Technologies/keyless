@@ -13,9 +13,9 @@ description: >-
 Keyless ships a pinned `cua-driver` binary for discrete actions (click, type,
 scroll, hotkey) and for the macOS eye cursor. Eye motion draws on cua-driver's
 per-session agent overlay at 60 Hz through fire-and-forget `move_cursor`
-targets; it never warps the real pointer. Discrete actions use the hybrid
-pointer in `src/keyless/platform/cua/pointer.py`, and the eye overlay pump lives
-in `src/keyless/platform/cua/agent_cursor.py`.
+targets; it never warps the real pointer. Discrete actions and the eye overlay
+pump both live in `src/keyless/platform/cua/`, which owns the cursor-ownership
+state machine.
 
 ## Where the pin lives
 
@@ -83,7 +83,7 @@ Verify the binary reports the pinned version:
 
 ## Embedded mode (how the driver is launched)
 
-`src/keyless/platform/cua/driver.py` runs the pinned binary as a direct child:
+`src/keyless/platform/cua/` runs the pinned binary as a direct child:
 
 - `serve --embedded --socket <path>` launches the daemon in embedded mode.
 - `mcp --embedded` is a stdio MCP proxy for tool calls.

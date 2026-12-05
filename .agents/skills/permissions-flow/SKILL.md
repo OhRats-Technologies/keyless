@@ -24,8 +24,8 @@ with `tccutil reset <service> party.ohrats.Keyless`.
 ## Web setup card
 
 `GET /v1/permissions/setup` returns
-`{host, steps:[{id, state, needs_restart}]}`; the web UI (`renderSetupCard` in
-`src/keyless/web/static/app.js`) shows a checklist with one row per missing
+`{host, steps:[{id, state, needs_restart}]}`; the web UI shows a checklist
+(`renderSetupCard` in `src/keyless/web/static/`) with one row per missing
 grant. Rules:
 
 - Input Monitoring is filtered out on macOS (Accessibility covers it).

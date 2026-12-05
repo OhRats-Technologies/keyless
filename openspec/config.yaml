@@ -7,10 +7,12 @@ context: |
   target-level intent (not pixel calibration), the pointer never moves
   implicitly, exactly one cursor, the app must start voice-only, and no
   legacy-gaze-v1 code, losses, gates, or anchors may return.
-  Designs must cover Linux, macOS, and Windows through the src/keyless/
-  platform/ seam; dev-time tooling is not a runtime
-  dependency.  Any change claiming model improvement must state a baseline,
-  a session-held-out metric, and a falsifier.
+  Designs must state which operating systems they support; src/keyless/
+  platform/ is the only OS seam (Linux and macOS are supported, Windows is
+  not).  Dev-time tooling is not a runtime dependency.  Changes must preserve
+  the dependency direction, module-size limit and explicit state-machine rules
+  in the architecture spec.  Any change claiming model improvement must state
+  a baseline, a session-held-out metric, and a falsifier.
 
 rules:
   proposal:
