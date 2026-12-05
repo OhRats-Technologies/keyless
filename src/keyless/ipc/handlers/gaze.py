@@ -93,35 +93,3 @@ def apply_rig_preset(request: Request) -> dict[str, object]:
         gap_mm=float(payload.get("gap_mm", 25.0)),
         distance_mm=float(payload.get("distance_mm", 600.0)),
     )
-
-
-def calibration_status(request: Request) -> dict[str, object]:
-    return _manager(request).calibration_status()
-
-
-def calibration_start(request: Request) -> dict[str, object]:
-    payload = _body(request)
-    try:
-        return _manager(request).start_calibration(
-            connector=payload.get("connector") or None,
-            use_overlay=bool(payload.get("use_overlay", True)),
-        )
-    except Exception as exc:
-        raise RequestRejected(500, {"error": str(exc)}) from exc
-
-
-def calibration_viewport(request: Request) -> dict[str, object]:
-    payload = _body(request)
-    return _manager(request).set_calibration_viewport(
-        bool(payload.get("fullscreen"))
-    )
-
-
-def calibration_cancel(request: Request) -> dict[str, object]:
-    _body(request)
-    return _manager(request).cancel_calibration()
-
-
-def calibration_forget(request: Request) -> dict[str, object]:
-    _body(request)
-    return _manager(request).forget_calibration()

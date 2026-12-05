@@ -1,7 +1,6 @@
-/* Keyless onboarding — a calm dark stage that flows straight into the dimmed
-   calibration theatre. Motion vocabulary: things spring in from slightly below
-   (420 ms, gentle overshoot), leave faster (200 ms), and every success gets a
-   physical "pop". Reduced motion swaps all of it for fades. */
+/* Keyless onboarding: a calm dark stage in the OLED palette. Motion vocabulary:
+   things spring in from slightly below (420 ms, gentle overshoot), leave faster
+   (200 ms), and every success gets a physical "pop". Reduced motion fades. */
 
 .ob {
   --ob-bg: #0c0907;
@@ -37,7 +36,6 @@
   animation: ob-breathe 7s ease-in-out infinite;
   pointer-events: none;
 }
-.ob[data-step='run'] .ob-glow { animation: none; opacity: 0; transition: opacity 600ms ease; }
 @keyframes ob-breathe {
   0%, 100% { transform: scale(1); opacity: 0.85; }
   50% { transform: scale(1.06); opacity: 1; }
@@ -51,9 +49,7 @@
   justify-content: center;
   padding: 22px 24px 0;
   min-height: 56px;
-  transition: opacity 300ms ease;
 }
-.ob[data-step='run'] .ob-top { opacity: 0; pointer-events: none; }
 .ob-pips { display: flex; gap: 8px; }
 .ob-pips i {
   width: 8px;
@@ -89,9 +85,6 @@
   padding: 16px;
   overflow-y: auto;
 }
-.ob[data-step='done'] .ob-hero,
-.ob[data-step='retry'] .ob-hero { height: 150px; margin-bottom: 10px; }
-.ob[data-step='done'] .ob-actions { margin-top: 24px; }
 .ob-card {
   grid-area: 1 / 1;
   display: flex;
@@ -114,25 +107,22 @@
   transition: opacity 180ms var(--ob-out), transform 200ms var(--ob-out);
   pointer-events: none;
 }
-.ob-card > * { transition-delay: 0ms; }
 .ob-card.enter .ob-title { animation: ob-rise 520ms var(--ob-spring) 60ms both; }
 .ob-card.enter .ob-sub { animation: ob-rise 520ms var(--ob-spring) 110ms both; }
-.ob-card.enter .ob-actions,
-.ob-card.enter .ob-stats,
-.ob-card.enter .ob-tips { animation: ob-rise 520ms var(--ob-spring) 170ms both; }
+.ob-card.enter .ob-rows,
+.ob-card.enter .ob-actions { animation: ob-rise 520ms var(--ob-spring) 170ms both; }
 @keyframes ob-rise {
   from { opacity: 0; transform: translateY(10px); }
   to { opacity: 1; transform: none; }
 }
 
 .ob-hero {
-  height: 240px;
+  height: 150px;
   width: 100%;
   display: grid;
   place-items: center;
-  margin-bottom: 18px;
+  margin-bottom: 10px;
 }
-.ob-orb { width: 240px; height: 240px; display: block; }
 
 .ob-title {
   margin: 0;
@@ -141,21 +131,16 @@
   font-weight: 650;
   letter-spacing: -0.025em;
 }
-.ob-title.pop { animation: ob-pop 360ms var(--ob-spring); }
-@keyframes ob-pop {
-  0% { transform: scale(0.96); opacity: 0.4; }
-  100% { transform: none; opacity: 1; }
-}
 .ob-sub {
   margin: 14px 0 0;
   font-size: 17px;
   line-height: 1.5;
   color: var(--ob-dim);
+  max-width: 46ch;
 }
-.ob-foot { margin: 18px 0 0; font-size: 14px; color: var(--ob-dim); }
 
 /* --- buttons -------------------------------------------------------------- */
-.ob-actions { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-top: 34px; }
+.ob-actions { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-top: 30px; }
 .ob-btn {
   min-width: 220px;
   height: 56px;
@@ -179,161 +164,71 @@
 .ob-primary:hover { background: var(--ob-amber-hi); box-shadow: 0 14px 36px -10px rgba(226, 122, 59, 0.85), inset 0 1px 0 rgba(255, 255, 255, 0.3); }
 .ob-ghost { background: transparent; color: var(--ob-dim); height: 44px; min-width: 0; font-weight: 500; font-size: 15px; }
 .ob-ghost:hover { color: var(--ob-ink); background: var(--ob-faint); }
+.ob-restart { margin-top: 26px; }
 
-/* --- ready: screen choice -------------------------------------------------- */
-/* Base styling so the control stays legible even if .ob-select is missing. */
-.ob select {
-  color: var(--ob-ink);
-  background-color: #262220;
+/* --- intro LED ------------------------------------------------------------ */
+.ob-led {
+  width: 18px;
+  height: 18px;
+  border-radius: 99px;
+  background: var(--ob-amber);
+  box-shadow: 0 0 0 8px rgba(226, 122, 59, 0.08), 0 0 28px rgba(226, 122, 59, 0.85);
+  animation: ob-led 2.4s ease-in-out infinite;
+}
+@keyframes ob-led {
+  0%, 100% { opacity: 0.55; transform: scale(0.92); }
+  50% { opacity: 1; transform: scale(1); }
+}
+
+/* --- permission rows ------------------------------------------------------ */
+.ob-rows {
+  width: 100%;
+  margin-top: 26px;
+  text-align: left;
+  padding: 2px 16px;
   border: 1px solid var(--ob-faint);
-  border-radius: 12px;
-  padding: 10px 16px;
-  font: inherit;
-  font-size: 15px;
+  border-radius: 18px;
+  background: rgba(244, 243, 223, 0.03);
 }
-.ob-select {
-  margin-top: 22px;
-  appearance: none;
-  border: 1px solid var(--ob-faint);
-  background: var(--ob-faint);
-  color: var(--ob-ink);
-  border-radius: 99px;
-  padding: 11px 42px 11px 20px;
-  font: inherit;
-  font-size: 15px;
-  font-weight: 600;
-  cursor: pointer;
-  background-image: linear-gradient(45deg, transparent 50%, var(--ob-dim) 50%),
-    linear-gradient(135deg, var(--ob-dim) 50%, transparent 50%);
-  background-position: calc(100% - 21px) 50%, calc(100% - 16px) 50%;
-  background-size: 5px 5px, 5px 5px;
-  background-repeat: no-repeat;
-}
-.ob-select:hover { color: var(--ob-ink); border-color: var(--ob-dim); }
-.ob-select:focus-visible { outline: 3px solid rgba(240, 154, 92, 0.55); outline-offset: 2px; }
-.ob-card.enter .ob-select { animation: ob-rise 520ms var(--ob-spring) 150ms both; }
-
-/* --- camera: face guide --------------------------------------------------- */
-.ob-face { position: relative; width: 220px; height: 220px; --fill: 0; }
-.ob-face-ring { position: absolute; inset: 0; transform: rotate(-90deg); }
-.ob-face-ring circle { fill: none; stroke-width: 5; }
-.ob-face-ring .track { stroke: var(--ob-faint); }
-.ob-face-ring .fill {
-  stroke: var(--ob-ok);
-  stroke-linecap: round;
-  stroke-dasharray: 1;
-  stroke-dashoffset: calc(1 - var(--fill));
-  transition: stroke-dashoffset 160ms linear;
-}
-.ob-face.err .ob-face-ring .track { stroke: rgba(226, 100, 100, 0.5); }
-.ob-face-puck {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 96px;
-  height: 120px;
-  margin: -60px 0 0 -48px;
-  border-radius: 48% 48% 46% 46%;
-  background: radial-gradient(70% 70% at 50% 35%, rgba(244, 243, 223, 0.2), rgba(244, 243, 223, 0.06));
-  border: 1.5px solid rgba(244, 243, 223, 0.35);
-  opacity: 0.25;
-  transition: transform 140ms ease-out, opacity 300ms ease, border-color 300ms ease;
-}
-.ob-face-puck.seen { opacity: 1; }
-.ob-face-puck i {
-  position: absolute;
-  top: 46px;
-  width: 16px;
-  height: 9px;
-  border-radius: 99px;
-  background: var(--ob-ink);
-  transition: transform 90ms ease;
-}
-.ob-face-puck i:first-child { left: 22px; }
-.ob-face-puck i:last-child { right: 22px; }
-.ob-face-puck.blink i { transform: scaleY(0.15); }
-.ob-face.ok .ob-face-puck { border-color: var(--ob-ok); }
-.ob-check {
-  position: absolute;
-  right: 6px;
-  bottom: 6px;
-  width: 52px;
-  height: 52px;
-  border-radius: 99px;
-  background: var(--ob-ok);
-  transform: scale(0);
-  transition: transform 420ms var(--ob-spring);
-}
-.ob-check path { fill: none; stroke: #0c2416; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 1; }
-.ob-face.ok .ob-check { transform: scale(1); }
-.ob-face.ok .ob-check path { stroke-dashoffset: 0; transition: stroke-dashoffset 360ms ease 160ms; }
-
-/* --- allow: one macOS permission per screen -------------------------------- */
-.ob-allow { position: relative; width: 150px; height: 150px; border-radius: 50%; background: var(--ob-faint);
-  display: grid; place-items: center; transition: background 300ms ease; }
-.ob-allow > svg:first-child { width: 72px; height: 72px; fill: none; stroke: var(--ob-amber-hi);
-  stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; }
-.ob-allow.ok { background: rgba(95, 208, 143, 0.16); }
-.ob-allow .ob-check { right: -2px; bottom: -2px; }
-.ob-allow.ok .ob-check { transform: scale(1); }
-.ob-allow.ok .ob-check path { stroke-dashoffset: 0; transition: stroke-dashoffset 360ms ease 160ms; }
-
-/* --- ready: display preview ------------------------------------------------ */
-.ob-map svg { display: block; max-width: 100%; height: auto; }
-.ob-map .mon { fill: rgba(244, 243, 223, 0.04); stroke: rgba(244, 243, 223, 0.28); stroke-width: 1.5; }
-.ob-map .spark { fill: var(--ob-ink); }
-.ob-map .spark-halo { fill: rgba(226, 122, 59, 0.45); filter: blur(4px); }
-
-.ob-count {
-  grid-area: 1 / 1;
-  font-size: 120px;
-  font-weight: 700;
-  letter-spacing: -0.04em;
-  color: var(--ob-ink);
-}
-.ob-count span { display: block; animation: ob-count 640ms var(--ob-spring) both; }
-@keyframes ob-count {
-  0% { transform: scale(0.4); opacity: 0; }
-  35% { transform: scale(1.06); opacity: 1; }
-  75% { transform: scale(1); opacity: 1; }
-  100% { transform: scale(0.9); opacity: 0; }
-}
-
-/* --- run ------------------------------------------------------------------- */
-.ob[data-step='run'] .ob-card { max-width: none; position: fixed; inset: 0; }
-.ob-run { position: fixed; inset: 0; }
-.ob-run-orb { position: absolute; left: 0; top: 0; width: 0; height: 0; will-change: transform; }
-.ob[data-mode='overlay'] .ob-run-orb { display: none; }
-.ob-run-hud {
-  position: absolute;
-  left: 50%;
-  bottom: 40px;
-  transform: translateX(-50%);
+.ob-row {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 12px 22px 12px 14px;
+  gap: 12px;
+  padding: 14px 2px;
+}
+.ob-row + .ob-row { border-top: 1px solid var(--ob-faint); }
+.ob-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
   border-radius: 99px;
-  background: rgba(244, 243, 223, 0.06);
-  backdrop-filter: blur(10px);
-  white-space: nowrap;
-  transition: background-color 300ms ease;
+  background: var(--ob-faint);
 }
-.ob[data-mode='overlay'] .ob-run-hud { bottom: 50%; transform: translate(-50%, 50%) scale(1.15); }
-.ob-run-hud strong { display: block; font-size: 16px; font-weight: 600; }
-.ob-run-hud span { display: block; font-size: 13px; color: var(--ob-dim); }
-.ob-card.paused .ob-run-hud { background: rgba(226, 122, 59, 0.24); animation: ob-pulse 1.6s ease-in-out infinite; }
-@keyframes ob-pulse { 0%, 100% { opacity: 0.78; } 50% { opacity: 1; } }
-.ob-progress { width: 44px; height: 44px; transform: rotate(-90deg); }
-.ob-progress circle { fill: none; stroke-width: 4; }
-.ob-progress .track { stroke: var(--ob-faint); }
-.ob-progress .fill {
-  stroke: var(--ob-amber);
-  stroke-linecap: round;
-  stroke-dasharray: 1;
-  stroke-dashoffset: calc(1 - var(--p));
-  transition: stroke-dashoffset 120ms linear;
+.ob-row.is-granted .ob-dot { background: var(--ob-ok); box-shadow: 0 0 8px var(--ob-ok); }
+.ob-row-text { flex: 1; min-width: 0; }
+.ob-row-text strong { display: block; font-size: 16px; font-weight: 600; }
+.ob-row-text small { display: block; margin-top: 2px; font-size: 13.5px; color: var(--ob-dim); }
+.ob-row-action {
+  flex: none;
+  height: 36px;
+  padding: 0 16px;
+  border: 1px solid var(--ob-faint);
+  border-radius: 99px;
+  background: transparent;
+  color: var(--ob-ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 150ms ease, border-color 150ms ease, transform 160ms var(--ob-spring);
 }
+.ob-row-action:hover:not(:disabled) { background: var(--ob-faint); border-color: var(--ob-dim); }
+.ob-row-action:active { transform: scale(0.96); }
+.ob-row-action:disabled { opacity: 0.45; cursor: default; }
+.ob-row-action:focus-visible { outline: 3px solid rgba(240, 154, 92, 0.55); outline-offset: 2px; }
+.ob-row-action.is-primary { background: var(--ob-amber); border-color: transparent; color: #170c05; }
+.ob-row-action.is-primary:hover:not(:disabled) { background: var(--ob-amber-hi); }
+.ob-row-state { flex: none; font-size: 13.5px; color: var(--ob-dim); }
 
 /* --- done ------------------------------------------------------------------ */
 .ob-burst { position: relative; width: 140px; height: 140px; }
@@ -359,32 +254,10 @@
   0% { opacity: 1; transform: rotate(var(--a)) translateY(-40px) scale(1); }
   100% { opacity: 0; transform: rotate(var(--a)) translateY(-98px) scale(0.3); }
 }
-.ob-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; width: 100%; margin-top: 30px; }
-.ob-stat { padding: 14px 10px; border-radius: 18px; background: rgba(244, 243, 223, 0.05); }
-.ob-stat b { display: block; font-size: 15px; font-weight: 600; line-height: 1.25; }
-.ob-stat span { display: block; margin-top: 4px; font-size: 12.5px; color: var(--ob-dim); }
-.ob-rig { margin-top: 14px; }
-.ob-rig svg { display: block; max-width: 100%; height: auto; overflow: visible; }
-.ob-rig .seg { stroke: var(--ob-ink); stroke-width: 5; stroke-linecap: round; animation: ob-rise 500ms var(--ob-spring) calc(300ms + var(--d)) both; }
-.ob-rig .ray { stroke: rgba(226, 122, 59, 0.35); stroke-width: 1.5; stroke-dasharray: 3 4; animation: ob-rise 500ms ease calc(240ms + var(--d)) both; }
-.ob-rig text { fill: var(--ob-dim); font-size: 11px; text-anchor: middle; font-family: var(--or-font-mono, monospace); paint-order: stroke; stroke: var(--ob-bg); stroke-width: 4px; }
-.ob-rig .you { fill: var(--ob-amber); }
-
-/* --- retry ----------------------------------------------------------------- */
-.ob-hmm { position: relative; width: 120px; height: 120px; border-radius: 50%; background: rgba(244, 243, 223, 0.08); animation: ob-wobble 1.8s ease-in-out infinite; }
-.ob-hmm i { position: absolute; top: 46px; width: 12px; height: 12px; border-radius: 99px; background: var(--ob-ink); }
-.ob-hmm i:first-child { left: 36px; }
-.ob-hmm i:nth-child(2) { right: 36px; }
-.ob-hmm b { position: absolute; left: 44px; top: 78px; width: 32px; height: 4px; border-radius: 4px; background: var(--ob-ink); transform: rotate(-8deg); }
-@keyframes ob-wobble { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } }
-.ob-tips { list-style: none; margin: 22px 0 0; padding: 0; display: grid; gap: 8px; }
-.ob-tips li { font-size: 15px; color: var(--ob-dim); }
-.ob-tips li::before { content: ''; display: inline-block; width: 6px; height: 6px; margin: 0 10px 2px 0; border-radius: 99px; background: var(--ob-amber); }
 
 @media (max-width: 560px) {
-  .ob-stats { grid-template-columns: 1fr; }
-  .ob-hero { height: 190px; }
-  .ob-orb { width: 190px; height: 190px; }
+  .ob-row { align-items: flex-start; flex-wrap: wrap; }
+  .ob-row-action, .ob-row-state { margin-left: 20px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from keyless.core.ui_contract.capabilities import permission_rows
-from keyless.core.ui_contract.rows import Row, Section, StatusRow, TextRow
+from keyless.core.ui_contract.rows import PermissionRow, Row, Section, StatusRow, TextRow
 
 _ACTIVITY_LIMIT = 10
 
@@ -28,40 +27,58 @@ def activity_sections(history: list[dict[str, Any]]) -> list[Section]:
     return [Section("Recent activity", tuple(rows))]
 
 
-def setup_screen(*, capabilities: dict[str, Any], setup: dict[str, Any]) -> dict[str, Any]:
-    steps = [str(step) for step in setup.get("steps") or ()]
-    state = setup.get("state") if isinstance(setup.get("state"), dict) else {}
-    current = str(state.get("step", ""))
-    completed = {str(item) for item in state.get("completed") or ()}
+def _setup_steps(setup: dict[str, Any]) -> list[Section]:
+    steps = [step for step in setup.get("steps") or () if isinstance(step, dict)]
+    current = str((setup.get("current") or {}).get("id", ""))
     complete = bool(setup.get("complete"))
-
-    sections: list[Section] = []
-    step_rows: list[Row] = []
+    rows: list[Row] = []
     for step in steps:
-        if complete or step in completed:
-            step_rows.append(StatusRow(title=step.capitalize(), state="ok", detail="Done"))
-        elif step == current:
-            step_rows.append(StatusRow(title=step.capitalize(), state="idle", detail="Current step"))
+        step_id = str(step.get("id", ""))
+        title = str(step.get("title") or step_id)
+        if complete:
+            rows.append(StatusRow(title=title, state="ok", detail="Done"))
+        elif step_id == current:
+            rows.append(StatusRow(title=title, state="idle", detail="Current step"))
         else:
-            step_rows.append(StatusRow(title=step.capitalize(), state="idle", detail="Not started"))
-    if step_rows:
-        sections.append(Section("Steps", tuple(step_rows)))
+            rows.append(StatusRow(title=title, state="idle", detail="Not started"))
+    return [Section("Steps", tuple(rows))] if rows else []
 
-    permissions = permission_rows(capabilities)
-    if permissions:
-        sections.append(Section("Permissions", tuple(permissions)))
 
-    sections.append(
+def _permission_sections(setup: dict[str, Any]) -> list[Section]:
+    rows: list[Row] = []
+    for step in setup.get("permissions") or ():
+        if not isinstance(step, dict):
+            continue
+        state = str(step.get("state", "unknown"))
+        rows.append(
+            PermissionRow(
+                id=str(step.get("id", "")),
+                title=str(step.get("title") or step.get("id", "")),
+                state=state,
+                optional=False,
+                needs_restart=bool(step.get("needs_restart")),
+            )
+        )
+    return [Section("Permissions", tuple(rows))] if rows else []
+
+
+def setup_screen(*, setup: dict[str, Any]) -> dict[str, Any]:
+    steps = [str(step.get("id", "")) for step in setup.get("steps") or () if isinstance(step, dict)]
+    current = str((setup.get("current") or {}).get("id", ""))
+    complete = bool(setup.get("complete"))
+    sections: list[Section] = [
+        *_setup_steps(setup),
+        *_permission_sections(setup),
         Section(
             "Gaze engine",
             (
                 TextRow(
                     title="Voice control is ready",
-                    detail="Gaze v2 learns from natural clicks when it ships. No calibration.",
+                    detail="Gaze v2 learns from natural clicks when it ships.",
                 ),
             ),
-        )
-    )
+        ),
+    ]
     return {
         "title": "Set up Keyless",
         "steps": steps,

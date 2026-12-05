@@ -1,8 +1,8 @@
 """Backend service layer backing the unified Keyless HTTP web UI.
 
 The manager is assembled from one mixin per responsibility: live gaze,
-recording, warm-up, sessions, display rig, language-model settings and host
-probes. ``ControlServer`` owns a single instance behind its routes.
+recording, sessions, display rig, language-model settings and host probes.
+``ControlServer`` owns a single instance behind its routes.
 """
 
 from __future__ import annotations
@@ -18,7 +18,6 @@ from keyless.web.llm import LlmMixin
 from keyless.web.recording import RecordingMixin
 from keyless.web.rig import RigMixin
 from keyless.web.sessions import SessionsMixin
-from keyless.web.warmup import WarmupMixin
 
 __all__ = ["WebGazeManager", "manual_input_command"]
 
@@ -26,7 +25,6 @@ __all__ = ["WebGazeManager", "manual_input_command"]
 class WebGazeManager(
     GazeMixin,
     RecordingMixin,
-    WarmupMixin,
     SessionsMixin,
     RigMixin,
     LlmMixin,
