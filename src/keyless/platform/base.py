@@ -2,20 +2,34 @@
 
 OS packages under ``keyless.platform.<os>`` implement these protocols.
 The engine imports only from this module; no OS module is imported by shared code.
+
+Direction rule: this module imports nothing from ``keyless``. It is the bottom
+of the platform layer.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
-
-if TYPE_CHECKING:
-    from keyless.config.paths import AppPaths
+from typing import Any, Protocol, runtime_checkable
 
 
 class NotSupportedError(RuntimeError):
-    """Raised by a platform stub whose OS capability is not implemented yet."""
+    """Raised when the current host has no implementation for a capability."""
+
+
+class Permission(str, Enum):
+    """The OS privacy grants Keyless can ask for.
+
+    Accessibility is the only input-related grant: it also authorises the event
+    taps and synthetic input that would otherwise need Input Monitoring. There
+    is deliberately no ``INPUT_MONITORING`` member.
+    """
+
+    ACCESSIBILITY = "accessibility"
+    CAMERA = "camera"
+    MICROPHONE = "microphone"
+    SCREEN_CAPTURE = "screen_capture"
 
 
 class PermissionState(str, Enum):
@@ -177,12 +191,6 @@ class CameraInfo:
     capabilities: dict[str, Any] = field(default_factory=dict)
 
 
-@dataclass(frozen=True)
-class HotkeyEvent:
-    key: str
-    pressed: bool
-
-
 @runtime_checkable
 class PointerBackend(Protocol):
     def move_absolute(self, x: float, y: float) -> None: ...
@@ -196,76 +204,9 @@ class PointerBackend(Protocol):
 
 
 @runtime_checkable
-class HotkeySource(Protocol):
-    def start(self, on_event: Any) -> int: ...
-    def stop(self) -> None: ...
-
-
-@runtime_checkable
-class CameraSource(Protocol):
-    def list_devices(self) -> list[CameraInfo]: ...
-
-
-@runtime_checkable
-class CameraControls(Protocol):
-    def set_exposure(self, device: CameraInfo, value: int) -> bool: ...
-    def set_gain(self, device: CameraInfo, value: int) -> bool: ...
-
-
-@runtime_checkable
-class AudioSource(Protocol):
-    def list_inputs(self) -> list[dict[str, Any]]: ...
-    def start(self) -> None: ...
-    def stop(self) -> None: ...
-
-
-@runtime_checkable
-class ScreenSource(Protocol):
-    def permission_state(self) -> PermissionState: ...
-    def capture_rect(self, x: int, y: int, width: int, height: int) -> Any: ...
-    def capture_full_desktop(self) -> Any: ...
-
-
-@runtime_checkable
 class AccessibilityBridge(Protocol):
+    @property
     def available(self) -> bool: ...
     def scan_active_window(self, max_nodes: int = 160) -> list[Any]: ...
     def invoke(self, node_id: str, action: str = "click") -> bool: ...
-
-
-@runtime_checkable
-class PermissionService(Protocol):
-    def check(self, need: str) -> PermissionInfo: ...
-
-
-@runtime_checkable
-class Tray(Protocol):
-    def start(self) -> None: ...
-    def set_state(self, state: str, detail: str = "") -> None: ...
-    def stop(self) -> None: ...
-
-
-@runtime_checkable
-class Autostart(Protocol):
-    def enabled(self) -> bool: ...
-    def enable(self) -> None: ...
-    def disable(self) -> None: ...
-
-
-@runtime_checkable
-class Notifier(Protocol):
-    def notify(self, title: str, body: str) -> None: ...
-
-
-@runtime_checkable
-class SingleInstance(Protocol):
-    def acquire(self) -> bool: ...
-    def release(self) -> None: ...
-
-
-@dataclass(frozen=True)
-class PlatformContext:
-    """Everything an OS package needs from the shared app."""
-
-    paths: AppPaths
-    env: dict[str, str]
+    def close(self) -> None: ...

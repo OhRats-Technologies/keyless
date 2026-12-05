@@ -8,13 +8,17 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
-
-from keyless.config.paths import AppPaths, current_paths
-from keyless.ipc.state import SHM_NAME
+from typing import Protocol
 
 logger = logging.getLogger(__name__)
 
 _C_SOURCE = Path(__file__).with_name("overlay_wayland.c")
+
+
+class DataPaths(Protocol):
+    """Only the path field the overlay needs; avoids importing config upward."""
+
+    data_dir: Path
 
 
 def _discover_wayland_env() -> dict[str, str] | None:
@@ -34,7 +38,7 @@ def _discover_wayland_env() -> dict[str, str] | None:
     return None
 
 
-def ensure_overlay_binary(paths: AppPaths | None = None) -> tuple[Path | None, str]:
+def ensure_overlay_binary(paths: DataPaths) -> tuple[Path | None, str]:
     """Compile ``overlay_wayland.c`` once (cached by SHA256) and return its path."""
     if not _C_SOURCE.exists():
         return None, "overlay_wayland.c source not found"
@@ -42,8 +46,7 @@ def ensure_overlay_binary(paths: AppPaths | None = None) -> tuple[Path | None, s
     if not cc:
         return None, "gcc/cc compiler not installed"
 
-    resolved = paths or current_paths()
-    bin_dir = resolved.data_dir / "bin"
+    bin_dir = Path(paths.data_dir) / "bin"
     bin_dir.mkdir(parents=True, exist_ok=True)
     digest = hashlib.sha256(_C_SOURCE.read_bytes()).hexdigest()[:12]
     out_bin = bin_dir / f"keyless-overlay-{digest}"
@@ -65,7 +68,6 @@ def ensure_overlay_binary(paths: AppPaths | None = None) -> tuple[Path | None, s
         return None, (proc.stderr or proc.stdout or "compilation failed").strip()
 
     tmp_bin.replace(out_bin)
-    # Clean older cached builds
     for old in bin_dir.glob("keyless-overlay-*"):
         if old != out_bin:
             try:
@@ -78,8 +80,8 @@ def ensure_overlay_binary(paths: AppPaths | None = None) -> tuple[Path | None, s
 class LinuxGazeOverlay:
     """Runs the click-through Wayland gaze reticle as a managed child process."""
 
-    def __init__(self, paths: AppPaths | None = None, *, shm_name: str = SHM_NAME) -> None:
-        self.paths = paths or current_paths()
+    def __init__(self, paths: DataPaths, *, shm_name: str) -> None:
+        self.paths = paths
         self.shm_name = shm_name
         self._proc: subprocess.Popen[bytes] | None = None
         self.error: str = ""
@@ -127,4 +129,4 @@ class LinuxGazeOverlay:
                 proc.wait(timeout=1.0)
 
 
-__all__ = ["LinuxGazeOverlay", "ensure_overlay_binary"]
+__all__ = ["DataPaths", "LinuxGazeOverlay", "ensure_overlay_binary"]

@@ -1,19 +1,25 @@
 """Per-OS dispatch: shared code imports from here, never from linux/macos directly.
 
-A capability with no implementation on the current host raises
-``NotSupportedError`` instead of silently running another OS's code.
+Only Linux and macOS have implementations. Every other host raises
+``NotSupportedError`` naming the capability, so an unsupported platform is
+reported honestly instead of silently running another OS's code.
 """
 
 from __future__ import annotations
 
+import logging
 import sys
+from typing import Any, Callable
 
 from keyless.platform.base import NotSupportedError
 
-_SUPPORTED_HOSTS = ("linux", "macos")
+logger = logging.getLogger(__name__)
+
+SUPPORTED_HOSTS: tuple[str, ...] = ("linux", "macos")
 
 
 def current_host(platform_name: str | None = None) -> str:
+    """Normalise ``sys.platform`` (or an explicit name) to a host id."""
     name = platform_name or sys.platform
     if name.startswith("linux"):
         return "linux"
@@ -25,28 +31,31 @@ def current_host(platform_name: str | None = None) -> str:
 
 
 def _require_host(host: str, capability: str) -> None:
-    if host not in _SUPPORTED_HOSTS:
-        raise NotSupportedError(f"{capability} is not implemented on {host}")
+    if host not in SUPPORTED_HOSTS:
+        raise NotSupportedError(
+            f"{capability} is not implemented on {host} "
+            f"(supported hosts: {', '.join(SUPPORTED_HOSTS)})"
+        )
+
+
+def _os_module(host: str, name: str, capability: str):  # type: ignore[no-untyped-def]
+    _require_host(host, capability)
+    if host == "macos":
+        from keyless.platform.macos import cameras, display, screen
+    else:
+        from keyless.platform.linux import cameras, display, screen
+
+    return {"cameras": cameras, "display": display, "screen": screen}[name]
 
 
 def get_display_layout(platform_name: str | None = None):  # type: ignore[no-untyped-def]
     host = current_host(platform_name)
-    _require_host(host, "display layout")
-    if host == "macos":
-        from keyless.platform.macos.display import get_display_layout as get
-    else:
-        from keyless.platform.linux.display import get_display_layout as get
-    return get()
+    return _os_module(host, "display", "display layout").get_display_layout()
 
 
 def list_cameras(platform_name: str | None = None):  # type: ignore[no-untyped-def]
     host = current_host(platform_name)
-    _require_host(host, "camera enumeration")
-    if host == "macos":
-        from keyless.platform.macos.cameras import list_cameras as list_c
-    else:
-        from keyless.platform.linux.cameras import list_cameras as list_c
-    return list_c()
+    return _os_module(host, "cameras", "camera enumeration").list_cameras()
 
 
 def resolve_camera_config(
@@ -57,22 +66,13 @@ def resolve_camera_config(
     **kwargs,  # type: ignore[no-untyped-def]
 ):
     host = current_host(platform_name)
-    _require_host(host, "camera configuration")
-    if host == "macos":
-        from keyless.platform.macos.cameras import resolve_camera_config as resolve
-    else:
-        from keyless.platform.linux.cameras import resolve_camera_config as resolve
-    return resolve(requested_mode, cam1, cam2, **kwargs)
+    module = _os_module(host, "cameras", "camera configuration")
+    return module.resolve_camera_config(requested_mode, cam1, cam2, **kwargs)
 
 
 def monitor_at_point(layout, x: float, y: float, platform_name: str | None = None):  # type: ignore[no-untyped-def]
     host = current_host(platform_name)
-    _require_host(host, "monitor hit testing")
-    if host == "macos":
-        from keyless.platform.macos.screen import monitor_at_point as at_point
-    else:
-        from keyless.platform.linux.screen import monitor_at_point as at_point
-    return at_point(layout, x, y)
+    return _os_module(host, "screen", "monitor hit testing").monitor_at_point(layout, x, y)
 
 
 def pointer_position() -> tuple[float, float] | None:
@@ -88,11 +88,21 @@ def pointer_position() -> tuple[float, float] | None:
         return None
 
 
+def _cua_status() -> Any:
+    # Lazy: the pinned binary's receipts belong to the models layer, so the app
+    # may inject a checker instead of this default.
+    from keyless.models import runtimes
+
+    return runtimes.status()
+
+
 def create_pointer_backend(
     layout_width: int,
     layout_height: int,
     action_backend: str = "native",
     platform_name: str | None = None,
+    *,
+    cua_status: Callable[[], Any] | None = None,
 ):  # type: ignore[no-untyped-def]
     host = current_host(platform_name)
     if action_backend == "cua":
@@ -101,21 +111,16 @@ def create_pointer_backend(
 
         native = _native_pointer_backend(host, layout_width, layout_height)
         try:
-            from keyless.models import runtimes
-
-            info = runtimes.status()
+            info = (cua_status or _cua_status)()
             if not info.get("ready"):
+                version = info.get("version", "pinned")
                 raise NotImplementedError(
-                    f"cua-driver {runtimes.CUA_DRIVER_VERSION} not downloaded "
+                    f"cua-driver {version} not downloaded "
                     f"(run `keyless models download cua-driver`)."
                 )
             return CuaDriverPointerBackend(native, CuaDriverManager())
         except Exception as exc:
-            import logging
-
-            logging.getLogger(__name__).warning(
-                "cua action backend unavailable, staying native: %s", exc
-            )
+            logger.warning("cua action backend unavailable, staying native: %s", exc)
             return native
     return _native_pointer_backend(host, layout_width, layout_height)
 

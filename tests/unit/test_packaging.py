@@ -14,7 +14,7 @@ from keyless.config.paths import HOME_ENV, default_paths
 from keyless.platform.base import CapabilityStatus, NotSupportedError, PermissionState
 from keyless.platform.capabilities import detect_capabilities
 from keyless.platform.macos.pointer import macOSPointerBackend
-from keyless.platform.windows.pointer import WindowsPointerBackend
+from keyless.platform.stub import UnsupportedPointer as WindowsPointerBackend
 
 ROOT = Path(__file__).resolve().parents[2]
 LINUX = ROOT / "packaging" / "linux"
@@ -92,7 +92,7 @@ def test_windows_is_an_honest_capability_stub(tmp_path: Path) -> None:
     assert report.status("pointer") is CapabilityStatus.UNSUPPORTED_PLATFORM
     assert report.status("cameras") is CapabilityStatus.UNSUPPORTED_PLATFORM
     assert report.permissions["camera"].state is PermissionState.UNKNOWN
-    for backend in (WindowsPointerBackend(),):
+    for backend in (WindowsPointerBackend("windows"),):
         with pytest.raises(NotSupportedError):
             backend.move_absolute(1.0, 2.0)
         with pytest.raises(NotSupportedError):

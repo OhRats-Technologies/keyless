@@ -612,10 +612,15 @@ class MonocularGazePublisher:
 
                 ov: Any = LinuxGazeOverlay(self.paths, shm_name=self.shm_name)
             elif host == "macos":
+                from keyless.ipc.state import FLAG_FACE_DETECTED, SharedGazeReader
                 from keyless.platform.macos.gaze_cursor import MacGazeCursor
 
-                ov = MacGazeCursor(self.paths.cache_dir, shm_name=self.shm_name,
-                                   hold=lambda: self.calibrating)
+                ov = MacGazeCursor(
+                    self.paths.cache_dir,
+                    reader_factory=lambda: SharedGazeReader(self.shm_name),
+                    face_flag=FLAG_FACE_DETECTED,
+                    hold=lambda: self.calibrating,
+                )
             else:
                 return
             if ov.start():
