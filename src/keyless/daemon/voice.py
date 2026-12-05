@@ -18,6 +18,7 @@ import numpy as np
 from rich.console import Console
 
 from keyless.voice.active_listener import ActiveVoiceListener
+from keyless.voice.earcons import Earcon, Earcons
 from keyless.voice.pop_detector import PopTriggerStateMachine
 from keyless.voice.audio_io import UnifiedAudioService
 from keyless.config import AppConfig, current_paths
@@ -164,6 +165,7 @@ class VoiceChain:
         self._event_thread: threading.Thread | None = None
         self._audio_svc: UnifiedAudioService | None = None
         self._ptt = None
+        self._earcons = Earcons(enabled=lambda: AppConfig.load().sound_effects)
         self._vlm_provider = None
         self._vlm_clicker: GazeVLMClicker | None = None
         self._browser_runtime = None
@@ -270,10 +272,12 @@ class VoiceChain:
         self.console.print(f"STT: {status.name} ({status.device}/{status.compute_type})")
         self._start_tts()
         self._dispatcher.speaker = self._speaker
+        self._earcons.prerender()
         if self.config.always_on_voice:
             self._start_always_on()
         else:
             self._start_push_to_talk()
+        self._earcons.play(Earcon.START)
         return True
 
     def _start_tts(self) -> None:
@@ -391,8 +395,14 @@ class VoiceChain:
 
         def on_ptt_press() -> None:
             assert self._audio_svc is not None
+            self._earcons.play(Earcon.START)
             self._audio_svc.begin_ptt()
             self._prewarm()
+
+        def on_ptt_release() -> None:
+            assert self._audio_svc is not None
+            self._earcons.play(Earcon.STOP)
+            self._audio_svc.end_ptt()
 
         if current_host() == "macos":
             # No macOS PTT tap yet; voice runs always-on.
@@ -405,7 +415,7 @@ class VoiceChain:
             self._ptt = EvdevHotkeyMonitor(
                 hotkey_code=resolve_hotkey_code(self.config.ptt_hotkey),
                 on_press=on_ptt_press,
-                on_release=self._audio_svc.end_ptt,
+                on_release=on_ptt_release,
             )
             devices = self._ptt.start()
             if devices == 0:
@@ -422,6 +432,7 @@ class VoiceChain:
         self._audio_svc.start()
 
     def stop(self) -> None:
+        self._earcons.play(Earcon.STOP)
         if self._event_stop is not None:
             self._event_stop.set()
         if self._event_thread is not None and self._event_thread.is_alive():

@@ -1,6 +1,6 @@
 import { Viewport3D } from '/assets/viewport3d.js';
 import { Onboarding } from '/assets/onboarding.js';
-import { initVoiceHud, playSound, soundsEnabled, setSoundsEnabled } from '/assets/voice-hud.js';
+import { initVoiceHud } from '/assets/voice-hud.js';
 
 const viewport3d = new Viewport3D();
 const onboarding = new Onboarding({ onClose: () => { refreshCore().then(() => renderView()); } });
@@ -1208,7 +1208,7 @@ function renderSimpleSettings(root) {
       ${always ? '' : setRow('Key to hold', 'Hold this key while you speak.', pttControl)}
       ${setRow('Eyes', 'Camera and learning.', '<button id="set-open-eyes" class="key" type="button">Open Eyes</button>')}
       ${setRow('Show where I’m looking', 'A soft ring only. It never moves your mouse.', setSwitch('gaze_cursor_overlay', 'Show where I am looking'))}
-      ${setRow('Click sounds', 'A soft click when listening starts and stops, and a tone when text is ready.', `<label class="sw"><input id="set-sounds" type="checkbox" role="switch" aria-label="Click sounds" ${soundsEnabled() ? 'checked' : ''}><span class="trk"></span><span class="st"></span></label>`)}
+      ${setRow('Click sounds', 'A key click when listening starts and stops.', setSwitch('sound_effects', 'Click sounds'))}
       ${setRow('Delete history', state.settingsNote || 'Removes the list of actions on the Activity page. This cannot be undone.', state.deleteState === 'confirm'
         ? '<span class="row-gap"><button id="set-del-yes" class="btn btn-danger" type="button">Delete it</button><button id="set-del-no" class="key" type="button">Keep it</button></span>'
         : '<button id="set-del" class="key" type="button">Delete history…</button>')}
@@ -1243,7 +1243,6 @@ function renderSimpleSettings(root) {
       renderSettings(root);
     } catch (err) { showError('Could not delete history', err.message); }
   });
-  document.getElementById('set-sounds').addEventListener('change', (e) => { setSoundsEnabled(e.target.checked); if (e.target.checked) playSound('start'); });
   document.getElementById('set-more').addEventListener('click', () => { state.settingsMode = 'advanced'; syncHash(); renderSettings(root); });
   root.querySelectorAll('[data-setting-key]').forEach((el) => el.addEventListener('change', async () => {
     const key = el.dataset.settingKey;
@@ -1662,7 +1661,6 @@ async function toggleListening() {
   try {
     clearError();
     const action = state.status.state === 'listening' ? 'pause' : 'start';
-    playSound(action === 'start' ? 'start' : 'stop');
     await api('/v1/ui/action', { method: 'POST', body: JSON.stringify({ action }) });
     await refreshCore();
     renderView();

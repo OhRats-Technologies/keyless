@@ -1,7 +1,5 @@
-# Sound and shader attribution
+# Shader attribution
 
-`start.wav`, `stop.wav`, `done.wav` and `error.wav` are the "Signature" sound set from
-Hex (`resources/audio/sounds/signature/`).
 `voice-hud.js` ports the dot-scope plate and dot shading from Hex's `src/rune_hud.wgsl`
 (`dot_scope_fragment`) to GLSL.
 

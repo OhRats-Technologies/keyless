@@ -1,5 +1,5 @@
 // Voice HUD: a floating capsule with a dot-scope (WebGL port of Hex's dot plate shader), the
-// live transcript, and the start/stop/done sounds. Attribution: see sounds/NOTICE.md.
+// live transcript. Shader attribution: see NOTICE.md.
 
 const COLS = 44;
 const ROWS = 7;
@@ -211,39 +211,6 @@ class Renderer {
   }
 }
 
-// ---- sounds (Hex "Signature" set) ------------------------------------------------------
-
-let audioCtx = null;
-const buffers = {};
-const SOUND_KEY = 'keyless-sounds';
-export const soundsEnabled = () => localStorage.getItem(SOUND_KEY) !== 'off';
-export function setSoundsEnabled(on) { localStorage.setItem(SOUND_KEY, on ? 'on' : 'off'); }
-
-function ensureAudio() {
-  if (audioCtx) return audioCtx;
-  const Ctx = window.AudioContext || window.webkitAudioContext;
-  if (!Ctx) return null;
-  audioCtx = new Ctx();
-  for (const name of ['start', 'stop', 'done', 'error']) {
-    fetch(`/assets/sounds/${name}.wav`).then((r) => r.arrayBuffer()).then((b) => audioCtx.decodeAudioData(b))
-      .then((buf) => { buffers[name] = buf; }).catch(() => {});
-  }
-  return audioCtx;
-}
-
-export function playSound(name) {
-  if (!soundsEnabled()) return;
-  const ctx = ensureAudio();
-  if (!ctx || !buffers[name]) return;
-  if (ctx.state === 'suspended') ctx.resume().catch(() => {});
-  const src = ctx.createBufferSource();
-  src.buffer = buffers[name];
-  const gain = ctx.createGain();
-  gain.gain.value = 0.7;
-  src.connect(gain).connect(ctx.destination);
-  src.start();
-}
-
 // ---- the capsule -----------------------------------------------------------------------
 
 export function initVoiceHud() {
@@ -256,9 +223,6 @@ export function initVoiceHud() {
   hud.innerHTML = `<canvas class="voice-hud-scope" aria-hidden="true" style="width:${PLATE_W}px;height:${PLATE_H + 14}px"></canvas><div class="voice-hud-text"></div>`;
   document.body.appendChild(hud);
   const textEl = hud.querySelector('.voice-hud-text');
-  const unlock = () => { ensureAudio(); window.removeEventListener('pointerdown', unlock); window.removeEventListener('keydown', unlock); };
-  window.addEventListener('pointerdown', unlock);
-  window.addEventListener('keydown', unlock);
 
   let renderer = null;
   try { renderer = new Renderer(hud.querySelector('canvas')); } catch { renderer = null; }
@@ -273,7 +237,6 @@ export function initVoiceHud() {
       if (f.seq !== st.lastSeq) {
         if (st.lastSeq !== -1 && f.text && f.age_s != null && f.age_s < 3) {
           st.text = f.text; st.final = f.final; st.shownAt = performance.now();
-          if (f.final) playSound('done');
         }
         st.lastSeq = f.seq;
       }
@@ -288,8 +251,8 @@ export function initVoiceHud() {
     if (loud) st.quietFor = 0; else st.quietFor += dt;
     const recent = st.text && now - st.shownAt < (st.final ? 4500 : 2500);
     const active = loud || st.quietFor < 0.9 || recent;
-    if (active && !st.active) { st.active = true; hud.hidden = false; requestAnimationFrame(() => hud.classList.add('on')); if (!recent) playSound('start'); }
-    if (!active && st.active) { st.active = false; hud.classList.remove('on'); playSound('stop'); setTimeout(() => { if (!st.active) hud.hidden = true; }, 260); }
+    if (active && !st.active) { st.active = true; hud.hidden = false; requestAnimationFrame(() => hud.classList.add('on')); }
+    if (!active && st.active) { st.active = false; hud.classList.remove('on'); setTimeout(() => { if (!st.active) hud.hidden = true; }, 260); }
     if (st.active) {
       textEl.textContent = recent ? st.text : '';
       textEl.classList.toggle('partial', !st.final);

@@ -130,6 +130,7 @@ class AppConfig:
     playwright_auto_seed_firefox: bool = True
     # Phase 4: Local Underdog-Woof TTS & t3code-style update checks
     tts_enabled: bool = False
+    sound_effects: bool = True
     tts_voice: str = "juno"
     tts_onboarding_help: bool = True
     tts_speak_replies: bool = True

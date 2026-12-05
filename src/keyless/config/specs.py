@@ -196,6 +196,7 @@ SETTING_SPECS: tuple[SettingSpec, ...] = (
     _bool("always_on_voice", True, "Always-on voice", "Listen for commands without holding the push-to-talk key.", "Voice & audio"),
     _bool("enable_pop_click", False, "Mouth-pop clicks", "Treat a detected mouth pop as a click.", "Voice & audio"),
     _bool("require_command_prefix", True, "Require command prefix", "Only route speech that starts with a command word.", "Voice & audio"),
+    _bool("sound_effects", True, "Click sounds", "A key click when listening starts and stops.", "Voice & audio"),
     _bool("tts_enabled", False, "Spoken replies", "Speak short replies through the local voice.", "Voice & audio"),
     _select("tts_voice", "juno", "Voice", "Local text-to-speech voice.", "Voice & audio", _TTS_VOICES, visible_when="tts_enabled"),
     _bool("tts_onboarding_help", True, "Speak setup hints", "Read onboarding hints aloud.", "Voice & audio", visible_when="tts_enabled"),
