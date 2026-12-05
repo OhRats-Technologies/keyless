@@ -22,9 +22,13 @@ def run_gaze_loop(
     stop_event: threading.Event | None = None,
     duration_sec: float | None = None,
     hz: float = 60.0,
-    move_enabled: bool = True,
+    move_enabled: bool = False,
 ) -> None:
-    """Read ``source`` at ``hz`` and, when enabled, move ``pointer``."""
+    """Read ``source`` at ``hz`` and, when enabled, move ``pointer``.
+
+    ``move_enabled`` defaults to False: the hardware pointer moves only when
+    the user moves it, so a caller must opt in explicitly (AGENTS rule 3).
+    """
     period = 1.0 / max(1.0, float(hz))
     started = time.monotonic()
     while stop_event is None or not stop_event.is_set():

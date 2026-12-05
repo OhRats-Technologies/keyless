@@ -12,12 +12,14 @@ from keyless.config.paths import HOME_ENV, AppPaths, default_paths
 from keyless.config.schema import AppConfig
 from keyless.gaze.candidate_generator import CandidateGenerator
 from keyless.gaze.collect import SessionCollector
-from keyless.gaze.monocular import (
+from keyless.gaze.estimator import (
     FEATURE_DIM,
     MonocularGazeEstimator,
+    observation_to_frame_section,
+)
+from keyless.gaze.monocular import (
     MonocularGazePublisher,
     apply_display_mode,
-    observation_to_frame_section,
     restrict_layout_to_screen,
 )
 from keyless.gaze.recorder import ScreenSnapshot, SessionRecorder
@@ -186,7 +188,7 @@ def test_shared_memory_writer_and_source_roundtrip() -> None:
 
 
 def test_binocular_20d_cold_start_and_ridge_adaptation() -> None:
-    from keyless.gaze.monocular import BINOCULAR_FEATURE_DIM
+    from keyless.gaze.estimator import BINOCULAR_FEATURE_DIM
 
     rng = np.random.default_rng(7)
     est = MonocularGazeEstimator(

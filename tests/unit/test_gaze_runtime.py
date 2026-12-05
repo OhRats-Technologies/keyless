@@ -25,13 +25,20 @@ class _Pointer:
         self.moves.append((x, y))
 
 
-def test_gaze_loop_moves_the_cursor_when_enabled() -> None:
+def test_gaze_loop_leaves_the_pointer_alone_by_default() -> None:
     pointer = _Pointer()
     run_gaze_loop(_Source(), pointer, duration_sec=0.01, hz=1000.0)
+    assert pointer.moves == []
+
+
+def test_gaze_loop_moves_the_cursor_only_when_enabled() -> None:
+    pointer = _Pointer()
+    run_gaze_loop(_Source(), pointer, duration_sec=0.01, hz=1000.0, move_enabled=True)
     assert pointer.moves == [(10.0, 20.0), (11.0, 21.0)]
 
 
-def test_gaze_loop_leaves_the_pointer_alone_when_disabled() -> None:
-    pointer = _Pointer()
-    run_gaze_loop(_Source(), pointer, duration_sec=0.01, hz=1000.0, move_enabled=False)
-    assert pointer.moves == []
+def test_frame_confidence_is_bounded() -> None:
+    import pytest
+
+    with pytest.raises(ValueError):
+        GazeFrame(x=0.0, y=0.0, confidence=1.5)

@@ -9,8 +9,9 @@ from types import SimpleNamespace as NS
 import numpy as np
 import pytest
 
-from keyless.gaze.displays import DisplayRig, place_displays
+from keyless.gaze.displays import DisplayRig
 from keyless.gaze.layout_solver import os_rows, pava, solve_chain, solve_row
+from keyless.gaze.placement import place_displays
 
 
 def _kkt_optimal(x, t, w, g, tol=1e-7) -> bool:

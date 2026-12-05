@@ -10,9 +10,9 @@ over minutes), so this is a Kalman filter on ``W`` with a matrix-normal
 posterior ``W ~ MN(M, P, r I_2)``. Both outputs share ``P`` because they share
 the same regressors.
 
-Prior. Either the pursuit-calibration solution (tight ``P``) or the linear
-cold-start prior (wide ``P``). There is no ``min_clicks`` switch and no
-prior/ridge blend ramp: the posterior moves smoothly from prior to data.
+Prior. The linear cold-start prior (wide ``P``). There is no ``min_clicks``
+switch and no prior/ridge blend ramp: the posterior moves smoothly from prior
+to data.
 
 Label gate. For a click at target angles ``t`` the predictive distribution is
 ``N(M^T x, s I)`` with ``s = x^T P x + r + r_click``. The label weight is the
@@ -152,18 +152,6 @@ class GazeLearner:
             self._log.pop(0)
             self._rebase_from_log()
         return w
-
-    def fit_batch(self, X: np.ndarray, Y: np.ndarray, weights: np.ndarray | None = None) -> None:
-        """Set the prior to a weighted batch posterior (used by pursuit calibration)."""
-        X = np.asarray(X, dtype=np.float64)
-        Y = np.asarray(Y, dtype=np.float64)
-        w = np.ones(X.shape[0]) if weights is None else np.asarray(weights, dtype=np.float64)
-        P0_inv = np.linalg.inv(self.P0)
-        A = P0_inv + (X.T * w) @ X / self.r
-        P = np.linalg.inv(A)
-        M = P @ (P0_inv @ self.M0 + (X.T * w) @ Y / self.r)
-        self.M0, self.P0 = M, 0.5 * (P + P.T)
-        self.reset()
 
     def _rebase_from_log(self) -> None:
         self.M, self.P = self.M0.copy(), self.P0.copy()
