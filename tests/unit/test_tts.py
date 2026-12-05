@@ -14,7 +14,7 @@ from keyless.input.pointer import DryRunPointerBackend
 from keyless.models.catalog import UNDERDOG_WOOF, get_asset, tts_assets
 from keyless.models.receipts import FileReceipt, ModelReceipt
 from keyless.models.store import ModelStore, sha256_file
-from keyless.router.dispatcher import VoiceCommandRouter
+from keyless.routing.dispatcher import VoiceCommandRouter
 from keyless.voice.tts import WoofSpeaker, clean_text_for_speech, tts_report
 
 

@@ -23,7 +23,7 @@ from keyless.input.pointer import DryRunPointerBackend
 from keyless.main import app
 from keyless.models.providers.ollama import OllamaProvider
 from keyless.models.providers.openai_compat import OpenAICompatProvider
-from keyless.router.dispatcher import VoiceCommandRouter
+from keyless.routing.dispatcher import VoiceCommandRouter
 
 
 def test_find_and_sync_firefox_profile(tmp_path: Path) -> None:

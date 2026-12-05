@@ -1,0 +1,414 @@
+"""Executor: the only place where routed commands touch the outside world.
+
+``CommandExecutor.execute`` returns ``None`` when a command parsed but could not
+be carried out, which lets the router fall through to its generic fallbacks.
+Clicks and gaze anchoring are delegated to ``gaze_actions``.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Protocol
+
+from keyless.input.pointer import DryRunPointerBackend, PointerBackend
+from keyless.ipc.firefox_bridge import FirefoxDOMBridge
+from keyless.routing.commands import (
+    KEY_BINDINGS,
+    AmbiguousSwitch,
+    Ask,
+    BrowserInstruction,
+    ClickIntent,
+    Command,
+    DictateText,
+    DispatchResult,
+    Empty,
+    FocusApp,
+    GazeClick,
+    KeyAction,
+    Media,
+    NewTab,
+    SaveIcon,
+    Scroll,
+    SwitchTab,
+    SyncWindow,
+    Terminal,
+    TypeText,
+    Unmatched,
+    WindowControl,
+    WindowCycle,
+    WindowSnap,
+)
+from keyless.routing.gaze_actions import GazeActionExecutor
+from keyless.routing.gaze_tracker import GazeTracker
+
+if TYPE_CHECKING:
+    import numpy as np
+
+    from keyless.routing.gaze_clicker import GazeVLMClicker
+    from keyless.routing.llm import LLMAgent
+
+ORDINAL_KEYS = {
+    "1": "1",
+    "first": "1",
+    "one": "1",
+    "2": "2",
+    "second": "2",
+    "two": "2",
+    "3": "3",
+    "third": "3",
+    "three": "3",
+    "4": "4",
+    "fourth": "4",
+    "four": "4",
+    "5": "5",
+    "fifth": "5",
+    "five": "5",
+    "6": "6",
+    "sixth": "6",
+    "six": "6",
+    "7": "7",
+    "seventh": "7",
+    "seven": "7",
+    "8": "8",
+    "eighth": "8",
+    "eight": "8",
+}
+
+_APP_SEARCH_ALIASES = {
+    "vscode": "visual studio code",
+    "vs code": "visual studio code",
+    "code": "visual studio code",
+    "chrome": "google chrome",
+}
+
+
+class CommandExecutor(Protocol):
+    """Side-effect boundary for typed commands."""
+
+    def execute(
+        self, command: Command, *, raw: str, norm: str
+    ) -> DispatchResult | None: ...
+
+
+class SideEffectExecutor:
+    """Concrete executor bound to the pointer, bridge, clicker and LLM agent."""
+
+    def __init__(
+        self,
+        pointer: PointerBackend,
+        *,
+        llm_agent: LLMAgent | None = None,
+        gaze_vlm_clicker: GazeVLMClicker | None = None,
+        gaze_provider: Callable[[], tuple[float, float] | None] | None = None,
+        gaze_state_provider: Callable[
+            [], tuple[float, float, np.ndarray | None] | None
+        ]
+        | None = None,
+        on_before_click: Callable[[int, int], None] | None = None,
+        firefox_bridge: FirefoxDOMBridge | None = None,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self.pointer = pointer
+        self.llm_agent = llm_agent
+        self.gaze_vlm_clicker = gaze_vlm_clicker
+        self.firefox_bridge = (
+            firefox_bridge
+            if firefox_bridge is not None
+            else (
+                gaze_vlm_clicker.firefox_bridge
+                if gaze_vlm_clicker is not None
+                else None
+            )
+        )
+        self.gaze = GazeTracker(
+            gaze_provider, gaze_state_provider, gaze_vlm_clicker
+        )
+        self._gaze_actions = GazeActionExecutor(
+            pointer,
+            gaze=self.gaze,
+            clicker=gaze_vlm_clicker,
+            firefox_bridge=self.firefox_bridge,
+            on_before_click=on_before_click,
+        )
+        self._clock = clock
+        self._window_cycle_step = 0
+        self._window_cycle_last_t = 0.0
+
+    def execute(
+        self, command: Command, *, raw: str, norm: str
+    ) -> DispatchResult | None:
+        if isinstance(command, (Empty, Unmatched)):
+            return None
+
+        if not isinstance(command, (GazeClick, Media)):
+            self._reset_window_cycle_if_needed(norm)
+
+        if isinstance(command, GazeClick):
+            return self._gaze_actions.click(command, raw)
+        if isinstance(command, Media):
+            return self._media(command, raw)
+        if isinstance(command, SyncWindow):
+            return self._gaze_actions.sync_window(raw)
+        if isinstance(command, WindowControl):
+            return self._window_control(command, raw)
+        if isinstance(command, WindowSnap):
+            return self._window_snap(command, raw)
+        if isinstance(command, WindowCycle):
+            return self._window_cycle(command, raw)
+        if isinstance(command, FocusApp):
+            return self._focus_app(command, raw)
+        if isinstance(command, SwitchTab):
+            return self._switch_tab(command, raw)
+        if isinstance(command, AmbiguousSwitch):
+            return self._ambiguous_switch(command, raw)
+        if isinstance(command, NewTab):
+            return self._new_tab(command, raw)
+        if isinstance(command, SaveIcon):
+            return self._gaze_actions.save_icon(command, raw)
+        if isinstance(command, Scroll):
+            return self._scroll(command, raw, norm)
+        if isinstance(command, KeyAction):
+            return self._key_action(command, raw)
+        if isinstance(command, ClickIntent):
+            return self._gaze_actions.click_intent(command, raw)
+        if isinstance(command, TypeText):
+            self.pointer.type_text(command.text)
+            return DispatchResult("type", raw, f"Typed {len(command.text)} chars")
+        if isinstance(command, Terminal):
+            return self._terminal(command, raw)
+        if isinstance(command, Ask):
+            return self._ask(command, raw)
+        if isinstance(command, BrowserInstruction):
+            return self._browser_instruction(command, raw)
+        if isinstance(command, DictateText):
+            self.pointer.type_text(command.text)
+            return DispatchResult(
+                "type_fallback", raw, f"Dictated {len(command.text.rstrip())} chars"
+            )
+        return None
+
+    def _reset_window_cycle_if_needed(self, norm: str) -> None:
+        if not norm.endswith("window") and norm not in ("switch tab", "switch app"):
+            self._window_cycle_step = 0
+
+    def _media(self, command: Media, raw: str) -> DispatchResult:
+        if self.gaze_vlm_clicker is not None:
+            self.gaze_vlm_clicker.clear_pending_snapshot()
+        if self.firefox_bridge is not None and self.firefox_bridge.is_connected:
+            if self.firefox_bridge.execute_media_action(command.dom_action):
+                return DispatchResult(
+                    "media_dom", raw, f"Firefox DOM media: {command.dom_action}"
+                )
+        self.pointer.key_combo(command.fallback_key)
+        return DispatchResult("deterministic", raw, f"media_key:{command.dom_action}")
+
+    def _window_control(self, command: WindowControl, raw: str) -> DispatchResult:
+        if command.kind == "close":
+            self.pointer.key_combo("LEFTALT", "F4")
+        elif command.kind == "minimize":
+            self.pointer.key_combo("LEFTMETA", "H")
+        else:
+            self.pointer.key_combo("LEFTALT", "F10")
+        return DispatchResult("deterministic", raw, f"{command.kind}_window")
+
+    def _window_snap(self, command: WindowSnap, raw: str) -> DispatchResult:
+        key_map = {"left": "LEFT", "right": "RIGHT", "up": "UP", "down": "DOWN"}
+        self.pointer.key_combo("LEFTMETA", key_map[command.direction])
+        return DispatchResult("deterministic", raw, f"window_snap_{command.direction}")
+
+    def _window_cycle(self, command: WindowCycle, raw: str) -> DispatchResult:
+        if command.direction == "next":
+            self._cycle_next_window()
+            return DispatchResult("deterministic", raw, "os_window_next")
+        self._cycle_prev_window()
+        return DispatchResult("deterministic", raw, "os_window_prev")
+
+    def _cycle_next_window(self) -> None:
+        """Step through open windows via Alt+Tab, incrementing within an 8s burst."""
+        now = self._clock()
+        if now - self._window_cycle_last_t <= 8.0 and self._window_cycle_step > 0:
+            self._window_cycle_step = (self._window_cycle_step % 8) + 1
+        else:
+            self._window_cycle_step = 1
+        self._window_cycle_last_t = now
+        self.pointer.hold_and_tap("LEFTALT", "TAB", count=self._window_cycle_step)
+
+    def _cycle_prev_window(self) -> None:
+        self._window_cycle_step = 0
+        self.pointer.key_combo("LEFTALT", "LEFTSHIFT", "TAB")
+
+    def _focus_app(self, command: FocusApp, raw: str) -> DispatchResult:
+        self._focus_os_app_via_overview(command.target)
+        return DispatchResult("os_window_switch", raw, f"OS switch/focus: {command.target}")
+
+    def _focus_os_app_via_overview(self, app_name: str) -> bool:
+        """Focus a matching window with AT-SPI, then fall back to desktop search."""
+        if self.gaze_vlm_clicker is not None:
+            desktop_atspi = self.gaze_vlm_clicker.desktop_atspi
+            if desktop_atspi is not None and desktop_atspi.available:
+                try:
+                    if desktop_atspi.focus_window(app_name):
+                        return True
+                except Exception:
+                    pass
+
+        query = _APP_SEARCH_ALIASES.get(app_name.strip().lower(), app_name.strip())
+        self.pointer.key_combo("LEFTMETA")
+        if not isinstance(self.pointer, DryRunPointerBackend):
+            time.sleep(0.18)
+        self.pointer.type_text(query)
+        if not isinstance(self.pointer, DryRunPointerBackend):
+            time.sleep(0.15)
+        self.pointer.key_combo("ENTER")
+        return False
+
+    def _switch_tab(self, command: SwitchTab, raw: str) -> DispatchResult:
+        if self.firefox_bridge is not None and self.firefox_bridge.is_connected:
+            title = self.firefox_bridge.switch_tab(command.target)
+            if title is not None:
+                return DispatchResult("tab_switch", raw, f"Firefox tab: {title}")
+        if command.target in ORDINAL_KEYS:
+            self.pointer.key_combo("LEFTALT", ORDINAL_KEYS[command.target])
+            return DispatchResult(
+                "deterministic", raw, f"tab_ordinal:{command.target}"
+            )
+        if self.gaze_vlm_clicker is not None:
+            vlm_tab = self._gaze_actions.click_tab_text(command.target)
+            if vlm_tab is not None and vlm_tab.route == "gaze_vlm_click":
+                return vlm_tab
+        return DispatchResult(
+            "tab_miss", raw, f"No matching browser tab: {command.target}"
+        )
+
+    def _ambiguous_switch(self, command: AmbiguousSwitch, raw: str) -> DispatchResult:
+        target = command.target
+        if target in ("next", "next tab"):
+            self.pointer.key_combo("LEFTCTRL", "TAB")
+            return DispatchResult("deterministic", raw, "next_tab")
+        if target in ("prev", "previous", "previous tab"):
+            self.pointer.key_combo("LEFTCTRL", "LEFTSHIFT", "TAB")
+            return DispatchResult("deterministic", raw, "prev_tab")
+        if (
+            target
+            and self.firefox_bridge is not None
+            and self.firefox_bridge.is_connected
+        ):
+            title = self.firefox_bridge.switch_tab(target)
+            if title is not None:
+                return DispatchResult("tab_switch", raw, f"Firefox tab: {title}")
+        if target and command.wants_tab and self.gaze_vlm_clicker is not None:
+            vlm_tab = self._gaze_actions.click_tab_text(target)
+            if vlm_tab is not None and vlm_tab.route == "gaze_vlm_click":
+                return vlm_tab
+        self._focus_os_app_via_overview(target)
+        return DispatchResult("os_window_switch", raw, f"OS switch/focus: {target}")
+
+    def _new_tab(self, command: NewTab, raw: str) -> DispatchResult | None:
+        if (
+            command.query is not None
+            and self.firefox_bridge is not None
+            and self.firefox_bridge.is_connected
+        ):
+            if self.firefox_bridge.new_tab(command.query):
+                return DispatchResult(
+                    "tab_new", raw, f"Firefox new tab ({command.query})"
+                )
+        if command.query is None:
+            self.pointer.key_combo("LEFTCTRL", "T")
+            return DispatchResult("deterministic", raw, "new_tab")
+        return None
+
+    def _scroll(self, command: Scroll, raw: str, norm: str) -> DispatchResult:
+        if self.gaze_vlm_clicker is not None:
+            self.gaze_vlm_clicker.clear_pending_snapshot()
+        scroll_cmd = command.command
+        gx, gy, _ = self.gaze.current_state()
+        firefox_active = (
+            self.gaze_vlm_clicker._is_firefox_active()
+            if self.gaze_vlm_clicker is not None
+            else True
+        )
+        if (
+            firefox_active
+            and self.firefox_bridge is not None
+            and self.firefox_bridge.is_connected
+            and hasattr(self.firefox_bridge, "scroll_page")
+        ):
+            if self.firefox_bridge.scroll_page(
+                gaze_x=gx,
+                gaze_y=gy,
+                direction=scroll_cmd.direction,
+                amount=scroll_cmd.amount,
+                continuous=scroll_cmd.continuous,
+            ):
+                return DispatchResult(
+                    "scroll_dom",
+                    raw,
+                    f"Firefox DOM scroll ({scroll_cmd.direction}, amount={scroll_cmd.amount}, continuous='{scroll_cmd.continuous}')",
+                )
+        if norm in KEY_BINDINGS and not self.gaze.has_live_gaze:
+            return self._key_action(KEY_BINDINGS[norm], raw)
+        if scroll_cmd.wheel_ticks != 0:
+            if self.gaze.has_live_gaze:
+                self.pointer.move_absolute(int(gx), int(gy))
+            if scroll_cmd.direction in ("left", "right"):
+                self.pointer.scroll(dx=scroll_cmd.wheel_ticks, dy=0)
+            else:
+                self.pointer.scroll(dx=0, dy=scroll_cmd.wheel_ticks)
+        return DispatchResult(
+            "scroll",
+            raw,
+            f"scroll:{scroll_cmd.direction}:{scroll_cmd.amount}:{scroll_cmd.continuous}",
+        )
+
+    def _key_action(self, command: KeyAction, raw: str) -> DispatchResult:
+        if self.gaze_vlm_clicker is not None:
+            self.gaze_vlm_clicker.clear_pending_snapshot()
+        if command.kind == "scroll":
+            dy = -4 if "SCROLL_DOWN" in command.keys else 4
+            self.pointer.scroll(dy=dy)
+        elif command.kind == "cycle_next":
+            self._cycle_next_window()
+        elif command.kind == "cycle_prev":
+            self._cycle_prev_window()
+        elif command.kind == "delete_line":
+            self.pointer.key_combo("HOME")
+            self.pointer.key_combo("LEFTSHIFT", "END")
+            self.pointer.key_combo("BACKSPACE")
+        else:
+            self.pointer.key_combo(*command.keys)
+        return DispatchResult("deterministic", raw, command.detail)
+
+    def _terminal(self, command: Terminal, raw: str) -> DispatchResult:
+        if self.llm_agent is None:
+            return DispatchResult(
+                "error", raw, "No LLMAgent configured for Terminal route."
+            )
+        cmd = self.llm_agent.generate_shell_command(command.instruction)
+        self.pointer.type_text(cmd)
+        return DispatchResult("terminal", raw, cmd, payload={"command": cmd})
+
+    def _ask(self, command: Ask, raw: str) -> DispatchResult:
+        if self.llm_agent is None:
+            return DispatchResult(
+                "assistant_unavailable",
+                raw,
+                "No AI assistant provider is configured.",
+                payload={"spoken": True},
+            )
+        reply = self.llm_agent.answer_question(command.question)
+        return DispatchResult(
+            "assistant", raw, reply, payload={"reply": reply, "spoken": True}
+        )
+
+    def _browser_instruction(
+        self, command: BrowserInstruction, raw: str
+    ) -> DispatchResult:
+        gaze_xy = self.gaze.current_xy()
+        payload = {
+            "type": "browser_command",
+            "instruction": command.instruction,
+            "gaze": {"x": gaze_xy[0], "y": gaze_xy[1]} if gaze_xy else None,
+        }
+        return DispatchResult("browser", raw, command.instruction, payload=payload)
