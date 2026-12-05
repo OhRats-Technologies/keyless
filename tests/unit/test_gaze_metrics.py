@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 
 import pytest
+from hypothesis import given, settings, strategies as st
 
 from keyless.gaze.metrics import (
     NearestCandidateToPixelBaseline,
@@ -326,3 +327,147 @@ def test_pixel_mse_is_not_decision_sufficient() -> None:
     assert baseline_pick == "A"
     assert bbox_centroid(candidates[0]["bbox"]) == (-6.0, 0.0)
     assert bbox_centroid(candidates[1]["bbox"]) == (6.0, 0.0)
+
+
+# --- properties ----------------------------------------------------------
+
+_coordinate = st.floats(
+    min_value=-1_000.0, max_value=1_000.0, allow_nan=False, allow_infinity=False, width=32
+)
+_extent = st.floats(
+    min_value=0.0, max_value=1_000.0, allow_nan=False, allow_infinity=False, width=32
+)
+_point = st.tuples(_coordinate, _coordinate)
+_score = st.floats(min_value=0.0, max_value=1.0, allow_nan=False, allow_infinity=False)
+
+
+@st.composite
+def _candidate_lists(draw: st.DrawFn) -> list[dict]:
+    count = draw(st.integers(min_value=0, max_value=4))
+    return [
+        {
+            "id": f"c{index}",
+            "bbox": [draw(_coordinate), draw(_coordinate), draw(_extent), draw(_extent)],
+            "score": draw(_score),
+        }
+        for index in range(count)
+    ]
+
+
+@st.composite
+def _click_events(draw: st.DrawFn) -> dict:
+    candidates = draw(_candidate_lists())
+    ids = [candidate["id"] for candidate in candidates]
+    target = draw(st.none() | st.sampled_from(ids)) if ids else None
+
+    prediction: dict = {}
+    if draw(st.booleans()):
+        prediction["top"] = draw(st.none() | st.sampled_from(ids)) if ids else None
+    if draw(st.booleans()):
+        prediction["pixel"] = draw(_point)
+    if not prediction:
+        prediction["top"] = None
+
+    screen = (
+        {"display_id": 0, "app": "demo", "candidates": candidates}
+        if candidates or draw(st.booleans())
+        else None
+    )
+    return make_event(
+        "s",
+        draw(st.integers(min_value=0, max_value=10**9)),
+        screen=screen,
+        prediction=prediction,
+        interaction={
+            "kind": "click",
+            "mouse": draw(st.none() | _point),
+            "target": target,
+            "accepted": draw(st.none() | st.booleans()),
+        },
+    )
+
+
+@given(st.lists(_click_events(), max_size=8))
+@settings(max_examples=150, deadline=None)
+def test_recall_is_bounded_and_monotone_in_k(events: list[dict]) -> None:
+    max_k = 1 + max(
+        (
+            len((event.get("screen") or {}).get("candidates") or [])
+            for event in events
+        ),
+        default=0,
+    )
+    values = [candidate_recall_at_k(events, k) for k in range(1, max_k + 1)]
+
+    for value in values:
+        assert value is None or 0.0 <= value <= 1.0
+    for earlier, later in zip(values, values[1:]):
+        if earlier is not None and later is not None:
+            assert earlier <= later
+
+
+@given(st.lists(_click_events(), max_size=8))
+@settings(max_examples=100, deadline=None)
+def test_rates_stay_in_their_domains(events: list[dict]) -> None:
+    for value in (
+        top1_target_accuracy(events),
+        abstention_rate(events),
+        hit_rate_at_px(events, 25.0),
+    ):
+        assert value is None or 0.0 <= value <= 1.0
+    per_correction = actions_per_correction(events)
+    assert per_correction is None or per_correction >= 0.0
+    misclicks = misclick_rate_per_hour(events)
+    assert misclicks is None or misclicks >= 0.0
+
+
+@given(st.lists(_click_events(), max_size=8))
+@settings(max_examples=100, deadline=None)
+def test_hit_rate_is_monotone_in_tolerance(events: list[dict]) -> None:
+    rates = [hit_rate_at_px(events, px) for px in (0.0, 25.0, 50.0, 100.0, 500.0)]
+
+    for earlier, later in zip(rates, rates[1:]):
+        if earlier is not None and later is not None:
+            assert earlier <= later
+
+
+@given(st.lists(_click_events(), max_size=8))
+@settings(max_examples=100, deadline=None)
+def test_baseline_picks_a_candidate_or_abstains(events: list[dict]) -> None:
+    baseline = NearestCandidateToPixelBaseline()
+    for event in events:
+        screen = event.get("screen") or {}
+        ids = {candidate["id"] for candidate in screen.get("candidates") or []}
+        pick = baseline.predict(event)
+
+        assert pick is None or pick in ids
+        if not ids:
+            assert pick is None
+        prediction = event.get("prediction")
+        has_pixel = isinstance(prediction, dict) and prediction.get("pixel") is not None
+        if has_pixel and ids:
+            assert pick is not None
+
+
+@given(st.lists(_click_events(), max_size=8))
+@settings(max_examples=100, deadline=None)
+def test_baseline_evaluate_matches_the_standard_metric_definitions(
+    events: list[dict],
+) -> None:
+    baseline = NearestCandidateToPixelBaseline()
+    result = baseline.evaluate(events)
+
+    derived = []
+    for event in events:
+        prediction = event.get("prediction")
+        if isinstance(prediction, dict):
+            derived.append(
+                {**event, "prediction": {**prediction, "top": baseline.predict(event)}}
+            )
+        else:
+            derived.append(dict(event))
+
+    assert result["top1"] == top1_target_accuracy(derived)
+    assert result["abstention"] == abstention_rate(derived)
+    assert result["hit@25"] == hit_rate_at_px(events, 25.0)
+    assert metric_table(events)["baseline_top1"] == result["top1"]

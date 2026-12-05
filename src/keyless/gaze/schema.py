@@ -1,15 +1,16 @@
-"""Gaze v2 event schema v0.
+"""Gaze v0 event wire schema and versioning.
 
 One event is one observation of the whole loop: the frame the cameras saw, the
 candidate set the screen offered, the model's target distribution, and what the
 user actually did.  Collection (:mod:`keyless.gaze.collect`) and replay
-(:mod:`keyless.gaze.replay`) share this validator so a recorded session is the
-same contract everywhere.
+(:mod:`keyless.gaze.replay`) share this contract; the typed projection lives in
+:mod:`keyless.gaze.event_types`.
 
-Sections are optional but at least one must be present.  Validation is strict
-about the fields that downstream metrics depend on (ids, ``ts_ns``, bbox, pixel,
-``accepted``) and permissive about unknown keys so the schema can grow without
-invalidating old sessions.
+The dict form is the wire format on disk (``events.jsonl``).  A section is
+tagged by its key (``frame``, ``screen``, ``prediction``, ``interaction``) and at
+least one must be present.  Validation is strict about the fields downstream
+metrics depend on (ids, ``ts_ns``, bbox, pixel, ``accepted``) and permissive
+about unknown keys so the schema can grow without invalidating old sessions.
 """
 
 from __future__ import annotations
@@ -17,11 +18,20 @@ from __future__ import annotations
 import math
 import time
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, Literal
 
 SCHEMA_VERSION = 0
+SUPPORTED_SCHEMA_VERSIONS: frozenset[int] = frozenset({SCHEMA_VERSION})
 
 SECTIONS: tuple[str, ...] = ("frame", "screen", "prediction", "interaction")
+SectionTag = Literal["frame", "screen", "prediction", "interaction"]
+
+BBox = tuple[float, float, float, float]
+Point = tuple[float, float]
+
+
+class SchemaViolation(ValueError):
+    """A mapping or a schema version does not satisfy the v0 contract."""
 
 
 # --- primitive checks ---------------------------------------------------
@@ -114,9 +124,8 @@ def _validate_candidate(errors: list[str], index: int, candidate: Any) -> None:
         or not all(_is_number(item) for item in bbox)
     ):
         errors.append(f"{where}.bbox must be [x, y, w, h] with four numbers")
-    _check_optional_str(errors, where, candidate, "role")
-    _check_optional_str(errors, where, candidate, "text")
-    _check_optional_str(errors, where, candidate, "visual")
+    for key in ("role", "text", "visual", "source"):
+        _check_optional_str(errors, where, candidate, key)
     _check_number(errors, where, candidate, "score")
 
 
@@ -208,17 +217,25 @@ def validate_event(event: Mapping[str, Any]) -> list[str]:
     elif ts_ns < 0:
         errors.append("ts_ns must be non-negative")
 
-    present = [
-        name for name in SECTIONS if event.get(name) is not None
-    ]
+    present = [name for name in SECTIONS if event.get(name) is not None]
     if not present:
-        errors.append(
-            "event needs at least one section: frame, screen, prediction, interaction"
-        )
+        errors.append("event needs at least one section: " + ", ".join(SECTIONS))
     for name in present:
         _VALIDATORS[name](errors, event[name])
 
     return errors
+
+
+def check_schema_version(version: Any, *, where: str = "schema_version") -> int:
+    """Return ``version`` when this build can read it; raise otherwise."""
+    if not _is_int(version):
+        raise SchemaViolation(f"{where} must be an integer")
+    if version not in SUPPORTED_SCHEMA_VERSIONS:
+        raise SchemaViolation(
+            f"unsupported {where} {version}; this build reads "
+            f"{sorted(SUPPORTED_SCHEMA_VERSIONS)}"
+        )
+    return version
 
 
 def make_event(
@@ -253,3 +270,17 @@ def make_event(
     if errors:
         raise ValueError("; ".join(errors))
     return event
+
+
+__all__ = [
+    "BBox",
+    "Point",
+    "SCHEMA_VERSION",
+    "SECTIONS",
+    "SUPPORTED_SCHEMA_VERSIONS",
+    "SectionTag",
+    "SchemaViolation",
+    "check_schema_version",
+    "make_event",
+    "validate_event",
+]

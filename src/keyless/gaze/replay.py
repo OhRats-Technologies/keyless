@@ -17,9 +17,11 @@ import random
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
-from keyless.gaze.schema import validate_event
+from keyless.gaze.schema import SchemaViolation, check_schema_version, validate_event
+
+T = TypeVar("T")
 
 
 class SchemaError(ValueError):
@@ -42,6 +44,10 @@ def _read_meta(meta_path: Path) -> dict[str, Any]:
         raise SchemaError(f"meta.json is not valid JSON: {exc}") from exc
     if not isinstance(meta, dict):
         raise SchemaError("meta.json must contain an object")
+    try:
+        check_schema_version(meta.get("schema_version"))
+    except SchemaViolation as exc:
+        raise SchemaError(f"meta.json: {exc}") from exc
     return meta
 
 
@@ -111,13 +117,13 @@ def _floor_count(fraction: float, total: int) -> int:
 
 
 def split_sessions(
-    session_ids: Sequence[str],
+    session_ids: Sequence[T],
     *,
     train: float = 0.6,
     val: float = 0.2,
     test: float = 0.2,
     seed: int = 0,
-) -> dict[str, list[str]]:
+) -> dict[str, list[T]]:
     """Split whole sessions into train/val/test (never frames).
 
     Ids are sorted, shuffled with ``random.Random(seed)``, then sliced: train

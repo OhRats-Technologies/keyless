@@ -142,15 +142,6 @@ def iou(a: Sequence[Any], b: Sequence[Any]) -> float:
     return intersection / union
 
 
-def offset_bbox(bbox: Sequence[Any], dx: int, dy: int) -> BBox:
-    """Translate a box by ``(dx, dy)`` in canonical global pixels."""
-    parsed = _parse_bbox(bbox)
-    if parsed is None:
-        raise ValueError(f"bbox must be four integers, got {bbox!r}")
-    x, y, w, h = parsed
-    return (_integer(dx, "dx") + x, _integer(dy, "dy") + y, w, h)
-
-
 def scale_bbox(bbox: Sequence[Any], scale: float) -> BBox:
     """Multiply a box by ``scale`` and round to whole pixels.
 
@@ -265,7 +256,6 @@ __all__ = [
     "deduplicate",
     "iou",
     "null_candidate",
-    "offset_bbox",
     "scale_bbox",
     "to_global_bbox",
     "with_null",
