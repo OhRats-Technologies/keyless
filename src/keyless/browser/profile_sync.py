@@ -8,7 +8,7 @@ import sqlite3
 from pathlib import Path
 from typing import Sequence
 
-from keyless.config.paths import current_paths
+from keyless.browser.target import BrowserKind, default_profile_dir
 
 _FIREFOX_ROOTS: tuple[Path, ...] = (
     Path.home() / "snap" / "firefox" / "common" / ".mozilla" / "firefox",  # Ubuntu Snap
@@ -25,11 +25,6 @@ _SQLITE_STORES: tuple[str, ...] = (
     "key4.db",
     "cert9.db",
 )
-
-
-def default_playwright_firefox_profile() -> Path:
-    """Resolve the persistent Playwright Firefox profile path (respects KEYLESS_HOME)."""
-    return current_paths().data_dir / "playwright-firefox"
 
 
 def _sqlite_safe_copy(src: Path, dst: Path) -> None:
@@ -89,7 +84,11 @@ def sync_firefox_profile(
             "Pass --profile /path/to/profile explicitly."
         )
 
-    target = dst_profile if dst_profile is not None else default_playwright_firefox_profile()
+    target = (
+        dst_profile
+        if dst_profile is not None
+        else default_profile_dir(BrowserKind.FIREFOX)
+    )
     target.mkdir(parents=True, exist_ok=True)
     copied: list[str] = []
 

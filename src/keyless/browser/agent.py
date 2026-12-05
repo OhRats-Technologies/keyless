@@ -11,7 +11,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from keyless.browser.page_tools import web_search_url, youtube_search_url
-from keyless.browser.session import PageObservation, PlaywrightFirefoxSession
+from keyless.browser.session import PageObservation, PlaywrightSession
 
 logger = logging.getLogger(__name__)
 
@@ -61,7 +61,7 @@ class AgentAction(BaseModel):
 PlannerFn = Callable[[str, str, bytes | None], Awaitable[AgentAction]]
 SpeakFn = Callable[[str], Any]
 
-_SYSTEM_PROMPT = """You are Keyless, an agentic hands-free voice browser assistant controlling a visible Firefox window.
+_SYSTEM_PROMPT = """You are Keyless, an agentic hands-free voice browser assistant controlling a visible browser window.
 At each step you receive the user's goal, recent step history, and a ref-tagged DOM snapshot ([e1], [e2], ...) of the active tab.
 Return ONLY valid JSON matching the AgentAction schema.
 
@@ -136,11 +136,11 @@ class _GoalRun:
 
 
 class VoiceBrowserAgent:
-    """Executes multi-step voice goals against a live PlaywrightFirefoxSession."""
+    """Executes multi-step voice goals against a live PlaywrightSession."""
 
     def __init__(
         self,
-        session: PlaywrightFirefoxSession,
+        session: PlaywrightSession,
         planner: PlannerFn,
         speak: SpeakFn | None = None,
         max_steps: int = 10,

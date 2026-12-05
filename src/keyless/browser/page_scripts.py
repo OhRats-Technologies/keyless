@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-
 SNAPSHOT_JS = r"""
 (maxItems) => {
   const SELECTOR = [
@@ -252,43 +250,3 @@ INIT_JS = """
   window.addEventListener("pointerdown", () => { window.__kkLastFocusAt = Date.now(); }, true);
 })();
 """
-
-def split_view_js(act: str) -> str:
-    return f"""(() => {{
-          const win = Services.wm.getMostRecentBrowserWindow();
-          if (!win || !win.gBrowser) return false;
-          const gb = win.gBrowser;
-          const act = {json.dumps(act)};
-          if (act === "add") {{
-            const cmd = win.document.getElementById("Browser:AddTabSplitView");
-            if (!cmd) return false;
-            cmd.doCommand();
-            return Boolean(gb.activeSplitView);
-          }}
-          if (act === "separate") {{
-            const cmd = win.document.getElementById("Browser:SeparateTabSplitView")
-              || win.document.getElementById("splitViewCmd_separateTabs");
-            if (!cmd) return false;
-            cmd.doCommand();
-            return true;
-          }}
-          if (act === "reverse") {{
-            const cmd = win.document.getElementById("splitViewCmd_reverseTabs");
-            if (!cmd) return false;
-            cmd.doCommand();
-            return true;
-          }}
-          const sv = gb.activeSplitView;
-          if (!sv || !sv.tabs || sv.tabs.length < 2) return false;
-          let targetTab = null;
-          if (act === "left") targetTab = sv.tabs[0];
-          else if (act === "right") targetTab = sv.tabs[1];
-          else if (act === "switch") {{
-            const idx = sv.tabs.indexOf(gb.selectedTab);
-            targetTab = sv.tabs[idx === 0 ? 1 : 0];
-          }}
-          if (!targetTab) return false;
-          gb.selectedTab = targetTab;
-          if (gb.selectedBrowser) gb.selectedBrowser.focus();
-          return true;
-        }})()"""

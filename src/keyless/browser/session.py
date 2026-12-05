@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
-import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -12,36 +10,12 @@ from typing import Any
 from playwright.async_api import BrowserContext, Page, Playwright, async_playwright
 
 from keyless.browser import page_tools
-from keyless.browser.extension import (
-    cdp_load_unpacked_extension,
-    chrome_extension_dir,
-    eval_firefox_chrome_js,
-    firefox_extension_dir,
-    install_firefox_temp_addon,
-    pick_free_localhost_port,
-    prefer_system_chrome,
-)
-from keyless.browser.page_scripts import INIT_JS, SNAPSHOT_JS, split_view_js
-from keyless.browser.profile_sync import (
-    default_playwright_firefox_profile,
-    sync_firefox_profile,
-)
+from keyless.browser.extension import extension_dir
+from keyless.browser.page_scripts import INIT_JS, SNAPSHOT_JS
+from keyless.browser.target import BrowserKind, BrowserTarget, default_profile_dir, detect_browser
+from keyless.browser.targets import build_target
 
 logger = logging.getLogger(__name__)
-
-_FIREFOX_PREFS: dict[str, Any] = {
-    "browser.startup.page": 3,
-    "browser.sessionstore.resume_from_crash": True,
-    "media.autoplay.default": 0,
-    "media.hardware-video-decoding.enabled": True,
-    "gfx.webrender.all": True,
-    "browser.shell.checkDefaultBrowser": False,
-    "browser.aboutwelcome.enabled": False,
-    "devtools.debugger.remote-enabled": True,
-    "devtools.debugger.prompt-connection": False,
-    "devtools.chrome.enabled": True,
-    "xpinstall.signatures.required": False,
-}
 
 
 @dataclass
@@ -55,8 +29,8 @@ class PageObservation:
     text_excerpt: str
 
 
-class PlaywrightFirefoxSession:
-    """Persistent, visible Playwright Firefox instance backed by cloned local Firefox stores."""
+class PlaywrightSession:
+    """Persistent, visible Playwright browser; all browser differences live in the target."""
 
     def __init__(
         self,
@@ -65,23 +39,28 @@ class PlaywrightFirefoxSession:
         headless: bool = False,
         extension_dir: Path | None = None,
         install_extension: bool = True,
+        kind: BrowserKind | None = None,
+        target: BrowserTarget | None = None,
     ) -> None:
-        self.profile_dir = (
-            profile_dir if profile_dir is not None else default_playwright_firefox_profile()
+        self._target = target or build_target(
+            kind or detect_browser(), autoseed_profile=auto_seed_on_first_run
         )
-        self.auto_seed_on_first_run = auto_seed_on_first_run
+        self.profile_dir = (
+            profile_dir if profile_dir is not None else default_profile_dir(self._target.kind)
+        )
         self.headless = headless
         self.extension_dir = extension_dir
         self.install_extension = install_extension
         self._pw: Playwright | None = None
         self._context: BrowserContext | None = None
         self._last_page: Page | None = None
-        self._installed_addon_id: str | None = None
-        self._rdp_port: int | None = None
-        self._cdp_ws: Any = None
         self.active_window_title: str = ""
         self.active_tab_url: str = ""
         self.active_tab_title: str = ""
+
+    @property
+    def kind(self) -> BrowserKind:
+        return self._target.kind
 
     @property
     def is_running(self) -> bool:
@@ -91,91 +70,22 @@ class PlaywrightFirefoxSession:
         if self._context is not None:
             return
 
-        # Seed once from the user's normal Firefox profile if this directory has no cookies yet
-        if self.auto_seed_on_first_run and not (self.profile_dir / "cookies.sqlite").exists():
-            try:
-                _, copied = sync_firefox_profile(dst_profile=self.profile_dir)
-                logger.info(
-                    "Seeded Playwright Firefox profile (%s) with: %s",
-                    self.profile_dir,
-                    ", ".join(copied),
-                )
-            except FileNotFoundError as exc:
-                logger.info("Starting fresh Playwright Firefox profile (%s)", exc)
-                self.profile_dir.mkdir(parents=True, exist_ok=True)
-        else:
-            self.profile_dir.mkdir(parents=True, exist_ok=True)
-
         self._pw = await async_playwright().start()
-        if prefer_system_chrome():
-            await self._start_chrome()
-        else:
-            await self._start_firefox()
-
-        assert self._context is not None
+        ext_dir = (
+            extension_dir(self._target.kind, self.extension_dir) if self.install_extension else None
+        )
+        self._context = await self._target.launch(
+            self._pw,
+            profile_dir=self.profile_dir,
+            headless=self.headless,
+            extension_dir=ext_dir,
+        )
         await self._context.add_init_script(INIT_JS)
         self._context.on("page", self._on_new_page)
         self._context.on("close", self._on_context_close)
         self._last_page = (
             self._context.pages[-1] if self._context.pages else await self._context.new_page()
         )
-
-    async def _start_chrome(self) -> None:
-        assert self._pw is not None
-        chrome_profile = self.profile_dir.parent / "playwright-chrome-profile"
-        chrome_profile.mkdir(parents=True, exist_ok=True)
-        cdp_port = pick_free_localhost_port()
-        self._context = await self._pw.chromium.launch_persistent_context(
-            user_data_dir=str(chrome_profile.resolve()),
-            channel="chrome",
-            headless=self.headless,
-            no_viewport=True,
-            ignore_default_args=["--disable-extensions"],
-            args=[
-                f"--remote-debugging-port={cdp_port}",
-                "--enable-unsafe-extension-debugging",
-                "--no-default-browser-check",
-            ],
-        )
-        ext_dir = chrome_extension_dir() if self.install_extension else None
-        if ext_dir is None:
-            return
-        try:
-            ext_id, self._cdp_ws = await cdp_load_unpacked_extension(cdp_port, ext_dir)
-        except Exception as exc:
-            logger.warning("Chrome extension auto-install failed: %s", exc)
-            return
-        if ext_id:
-            self._installed_addon_id = ext_id
-            logger.info("Installed Keyless Chrome extension %s from %s", ext_id, ext_dir)
-            print(f"[Browser] Auto-installed Chrome extension: {ext_id}")
-
-    async def _start_firefox(self) -> None:
-        assert self._pw is not None
-        env = dict(os.environ)
-        env.setdefault("MOZ_ENABLE_WAYLAND", "1")
-        self._rdp_port = pick_free_localhost_port()
-        self._context = await self._pw.firefox.launch_persistent_context(
-            user_data_dir=str(self.profile_dir.resolve()),
-            headless=self.headless,
-            no_viewport=True,  # Normal resizable window; never locked to 1280x720
-            env=env,
-            args=["--start-debugger-server", str(self._rdp_port)],
-            firefox_user_prefs=_FIREFOX_PREFS,
-        )
-        ext_dir = firefox_extension_dir(self.extension_dir) if self.install_extension else None
-        if ext_dir is None or self._rdp_port is None:
-            return
-        self._installed_addon_id = await asyncio.to_thread(
-            install_firefox_temp_addon, self._rdp_port, ext_dir
-        )
-        if self._installed_addon_id:
-            logger.info(
-                "Installed Keyless Firefox extension %s from %s",
-                self._installed_addon_id,
-                ext_dir,
-            )
-            print(f"[Browser] Auto-installed Firefox extension: {self._installed_addon_id}")
 
     def _on_new_page(self, page: Page) -> None:
         self._last_page = page
@@ -185,12 +95,7 @@ class PlaywrightFirefoxSession:
         self._last_page = None
 
     async def stop(self) -> None:
-        if self._cdp_ws is not None:
-            try:
-                await self._cdp_ws.close()
-            except Exception:
-                pass
-            self._cdp_ws = None
+        await self._target.close()
         if self._context is not None:
             try:
                 await self._context.close()
@@ -204,11 +109,10 @@ class PlaywrightFirefoxSession:
         self._context = None
         self._pw = None
         self._last_page = None
-        self._rdp_port = None
 
     async def _new_page_after_relaunch(self) -> Page:
-        # Firefox destroys its browser window when the last tab closes, leaving a zombie
-        # BrowserContext ("delayedStartupPromise, window is null"). Cleanly relaunch it.
+        # Closing the last tab destroys the browser window, leaving a zombie context
+        # ("delayedStartupPromise, window is null"). Cleanly relaunch it.
         await self.stop()
         await self.start()
         assert self._context is not None
@@ -411,7 +315,7 @@ class PlaywrightFirefoxSession:
         ]
         await p.close()
         if len(remaining) <= 1:
-            # Closing the last tab destroys the XUL window; reset so the next command relaunches.
+            # Closing the last tab destroys the browser window; reset so the next command relaunches.
             await self.stop()
         return "Closed current tab"
 
@@ -426,18 +330,9 @@ class PlaywrightFirefoxSession:
         return f"Invalid tab index {index}"
 
     async def split_view(self, action: str = "add") -> bool:
-        """Control native Firefox Split View ('add', 'separate', 'reverse', 'left', 'right', 'switch')."""
+        """Control native split view ('add', 'separate', 'reverse', 'left', 'right', 'switch')."""
         await self.start()
-        if self._rdp_port is None:
-            return False
-        act = (action or "add").strip().lower()
-        js = split_view_js(act)
-        try:
-            res = await asyncio.to_thread(eval_firefox_chrome_js, self._rdp_port, js)
-            return bool(res)
-        except Exception as exc:
-            logger.warning("split_view(%s) failed: %s", act, exc)
-            return False
+        return await self._target.split_view(action)
 
     async def screenshot_jpeg(self) -> bytes:
         return await page_tools.screenshot_jpeg(await self.get_active_page())

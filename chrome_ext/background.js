@@ -1,1 +1,1 @@
-../firefox_ext/background.js
+../extension/background.js

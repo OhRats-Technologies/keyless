@@ -1,20 +1,24 @@
-"""Locating and installing the Keyless browser extensions into a Playwright session."""
+"""Locating the Keyless extension directories and talking to browser debug transports."""
 
 from __future__ import annotations
 
 import asyncio
 import json
 import logging
-import os
-import shutil
 import socket
 import time
 from pathlib import Path
 from typing import Any
 
+from keyless.browser.target import BrowserKind
 from keyless.config.paths import current_paths
 
 logger = logging.getLogger(__name__)
+
+_EXTENSION_DIRS: dict[BrowserKind, str] = {
+    BrowserKind.CHROMIUM: "chrome_ext",
+    BrowserKind.FIREFOX: "firefox_ext",
+}
 
 
 def pick_free_localhost_port() -> int:
@@ -23,36 +27,16 @@ def pick_free_localhost_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def prefer_system_chrome() -> bool:
-    """Use installed Google Chrome unless KEYLESS_BROWSER=firefox or Chrome is absent."""
-    if os.environ.get("KEYLESS_BROWSER", "").lower() == "firefox":
-        return False
-    has_chrome = Path("/Applications/Google Chrome.app").exists() or any(
-        shutil.which(n) for n in ("google-chrome", "google-chrome-stable")
-    )
-    return has_chrome
-
-
-def firefox_extension_dir(explicit_dir: Path | None = None) -> Path | None:
-    """Locate the Keyless Firefox WebExtension directory (`firefox_ext/manifest.json`)."""
+def extension_dir(kind: BrowserKind, explicit_dir: Path | None = None) -> Path | None:
+    """Locate the per-browser WebExtension directory (`<dir>/manifest.json`)."""
+    name = _EXTENSION_DIRS[kind]
     candidates: list[Path] = []
     if explicit_dir is not None:
         candidates.append(explicit_dir)
-    candidates.append(Path(__file__).resolve().parents[3] / "firefox_ext")
-    candidates.append(Path.cwd() / "firefox_ext")
-    candidates.append(current_paths().data_dir / "firefox_ext")
+    candidates.append(Path(__file__).resolve().parents[3] / name)
+    candidates.append(Path.cwd() / name)
+    candidates.append(current_paths().data_dir / name)
     for cand in candidates:
-        if (cand / "manifest.json").is_file():
-            return cand.resolve()
-    return None
-
-
-def chrome_extension_dir() -> Path | None:
-    for cand in (
-        Path(__file__).resolve().parents[3] / "chrome_ext",
-        Path.cwd() / "chrome_ext",
-        current_paths().data_dir / "chrome_ext",
-    ):
         if (cand / "manifest.json").is_file():
             return cand.resolve()
     return None
@@ -147,7 +131,7 @@ def install_firefox_temp_addon(
     return None
 
 
-def eval_firefox_chrome_js(port: int, js_expr: str, timeout_sec: float = 3.0) -> Any:
+def eval_privileged_js(port: int, js_expr: str, timeout_sec: float = 3.0) -> Any:
     """Evaluate a privileged browser-chrome JS expression via Firefox's local RDP server."""
     with socket.create_connection(("127.0.0.1", port), timeout=timeout_sec) as sock:
         sock.settimeout(timeout_sec)

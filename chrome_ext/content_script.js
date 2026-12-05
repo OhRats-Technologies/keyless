@@ -1,1 +1,1 @@
-../firefox_ext/content_script.js
+../extension/content_script.js
