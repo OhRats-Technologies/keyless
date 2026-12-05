@@ -96,22 +96,16 @@ def _readiness(capabilities: dict[str, Any], model: dict[str, Any]) -> list[Row]
             StatusRow(
                 title=label,
                 state="ok" if ready else "warn",
-                detail="Ready offline" if ready else "Download in Setup",
+                detail="" if ready else "Needs download",
             )
         )
     permissions = permission_rows(capabilities)
     if permissions:
         states = [row.state for row in permissions]
         if any(item in ("denied", "needs_restart") for item in states):
-            rows.append(
-                StatusRow(
-                    title="Permissions",
-                    state="warn",
-                    detail="Some permissions need attention in Setup.",
-                )
-            )
+            rows.append(StatusRow(title="Permissions", state="warn", detail="Needs attention"))
         elif all(item == "granted" for item in states):
-            rows.append(StatusRow(title="Permissions", state="ok", detail="All granted."))
+            rows.append(StatusRow(title="Permissions", state="ok"))
     return rows
 
 
@@ -220,7 +214,7 @@ def home_sections(
 
     pickers = _pickers(capabilities, doctor, config, specs)
     if pickers:
-        sections.append(Section("Devices and provider", tuple(pickers)))
+        sections.append(Section("Devices", tuple(pickers)))
 
     recent = _recent(history)
     if recent:

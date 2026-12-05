@@ -70,10 +70,7 @@ def settings_sections(
         Section(
             "Diagnostics",
             (
-                TextRow(
-                    title="Full report",
-                    detail="Capabilities, cameras, audio, speech, and providers.",
-                ),
+                TextRow(title="Full report"),
                 ActionRow(title="Run diagnostics", action="diagnostics", style="link"),
             ),
         )

@@ -80,12 +80,49 @@ function esc(v) {
     .replaceAll('"', '&quot;');
 }
 
-function showError(title, message, { command = '', showGrant = false } = {}) {
+function permissionFix(message) {
+  const text = String(message || '');
+  if (/camera/i.test(text)) return { id: 'camera', label: 'Allow camera' };
+  if (/microphone|audio input/i.test(text)) return { id: 'microphone', label: 'Allow microphone' };
+  if (/screen recording|screen capture/i.test(text)) return { id: 'screen_capture', label: 'Allow screen recording' };
+  if (/accessibility|input monitoring|not authorized|permission|denied|tcc/i.test(text)) {
+    return { id: 'accessibility', label: 'Allow access' };
+  }
+  return null;
+}
+
+function showError(title, message, { command = '', showGrant = false, action = null } = {}) {
+  const fix = action || permissionFix(message);
+  const body = String(message || '').trim();
   document.getElementById('error-title').textContent = title;
-  document.getElementById('error-body').textContent = message;
+  document.getElementById('error-body').textContent = fix
+    ? body
+    : body ? `${body.replace(/[.\s]+$/, '')}. Try again.` : 'Try again.';
   const grantBtn = document.getElementById('error-grant-btn');
-  grantBtn.hidden = !showGrant;
+  grantBtn.hidden = !showGrant || Boolean(fix);
   grantBtn.textContent = state.host === 'macos' ? 'Open System Settings' : 'Grant input access';
+  const actions = grantBtn.parentElement;
+  actions.querySelectorAll('[data-error-action]').forEach((btn) => btn.remove());
+  if (fix) {
+    const btn = document.createElement('button');
+    btn.className = 'btn btn-primary btn-sm';
+    btn.type = 'button';
+    btn.dataset.errorAction = fix.id;
+    btn.textContent = fix.label;
+    btn.addEventListener('click', async () => {
+      btn.disabled = true;
+      try {
+        await api('/v1/permissions/setup/request', { method: 'POST', body: { id: fix.id } });
+        clearError();
+        await refreshCore();
+        renderView();
+      } catch (err) {
+        btn.disabled = false;
+        showError('Could not allow access', err.message);
+      }
+    });
+    actions.prepend(btn);
+  }
   const cmdWrap = document.getElementById('error-cmd-wrap');
   if (command) {
     document.getElementById('error-cmd-text').textContent = command;
@@ -825,21 +862,21 @@ function renderSessions(root) {
   root.innerHTML = `
     <div class="viewport-bar">
       <div class="row-gap">
-        <span class="eyebrow">Phase 1 Recall Gate (>95%)</span>
+        <strong>Recall</strong>
         <span class="badge ${r.gate_met ? 'ok' : r.clicks > 0 ? 'warn' : ''}">
-          ${r.overall_recall != null ? `${(r.overall_recall * 100).toFixed(1)}% (${r.hits}/${r.clicks})` : 'NO DATA'}
+          ${r.overall_recall != null ? `${(r.overall_recall * 100).toFixed(1)}% (${r.hits}/${r.clicks})` : 'No data'}
         </span>
       </div>
       <div class="row-gap">
         <button id="sess-sample-btn" class="btn btn-sm" type="button">Create sample</button>
-        <button id="sess-export-btn" class="btn btn-sm btn-primary" type="button" ${state.sessions.length ? '' : 'disabled'}>Export split</button>
+        <button id="sess-export-btn" class="btn btn-sm btn-primary" type="button" ${state.sessions.length ? '' : 'disabled'}>Export</button>
       </div>
     </div>
     <div class="sessions-deck">
       <div class="sessions-col">
         <div class="panel-section" style="padding:12px 14px;">
           <div class="row-between">
-            <span class="eyebrow">Sessions (${state.sessions.length})</span>
+            <strong>Sessions</strong>
             <button id="sess-del-btn" class="btn btn-sm" type="button" ${state.selectedSessionId ? '' : 'disabled'}>Delete</button>
           </div>
         </div>
@@ -850,29 +887,29 @@ function renderSessions(root) {
               <span class="telemetry">${s.click_count} clicks (${s.recall != null ? `${Math.round(s.recall * 100)}%` : '--'})</span>
               <span class="telemetry">${esc((s.apps || []).slice(0, 2).join(', ') || 'no apps')}</span>
             </button>
-          `).join('') || '<span class="muted" style="padding:12px;">No sessions recorded.</span>'}
+          `).join('') || '<span class="muted" style="padding:12px;">No sessions</span>'}
         </div>
       </div>
       <div class="sessions-col" style="background:var(--or-bg);">
         <div class="viewport-bar">
-          <span class="eyebrow">Inspector (click box to assign target)</span>
+          <strong>Inspector</strong>
           <span class="telemetry">${activeRow ? `#${activeRow.idx} | ${esc(screen.app || 'unknown')} | ${(screen.candidates || []).length} boxes` : 'No event'}</span>
         </div>
         <div class="viewport-stage">
           <div class="viewport-canvas-wrap"><canvas id="session-canvas" style="cursor:crosshair;"></canvas></div>
         </div>
         <div class="telemetry-strip">
-          <div class="telemetry-cell"><span class="eyebrow">top1</span><span class="telemetry">${fmtMetric(state.sessionDetail && state.sessionDetail.metrics && state.sessionDetail.metrics.top1)}</span></div>
-          <div class="telemetry-cell"><span class="eyebrow">baseline_top1</span><span class="telemetry">${fmtMetric(state.sessionDetail && state.sessionDetail.metrics && state.sessionDetail.metrics.baseline_top1)}</span></div>
-          <div class="telemetry-cell"><span class="eyebrow">hit@50px</span><span class="telemetry">${fmtMetric(state.sessionDetail && state.sessionDetail.metrics && state.sessionDetail.metrics['hit@50px'])}</span></div>
-          <div class="telemetry-cell"><span class="eyebrow">recall@3</span><span class="telemetry">${fmtMetric(state.sessionDetail && state.sessionDetail.metrics && state.sessionDetail.metrics['candidate_recall@3'])}</span></div>
+          <div class="telemetry-cell"><span class="telemetry">top1</span><span class="telemetry">${fmtMetric(state.sessionDetail && state.sessionDetail.metrics && state.sessionDetail.metrics.top1)}</span></div>
+          <div class="telemetry-cell"><span class="telemetry">baseline_top1</span><span class="telemetry">${fmtMetric(state.sessionDetail && state.sessionDetail.metrics && state.sessionDetail.metrics.baseline_top1)}</span></div>
+          <div class="telemetry-cell"><span class="telemetry">hit@50px</span><span class="telemetry">${fmtMetric(state.sessionDetail && state.sessionDetail.metrics && state.sessionDetail.metrics['hit@50px'])}</span></div>
+          <div class="telemetry-cell"><span class="telemetry">recall@3</span><span class="telemetry">${fmtMetric(state.sessionDetail && state.sessionDetail.metrics && state.sessionDetail.metrics['candidate_recall@3'])}</span></div>
         </div>
       </div>
       <div class="sessions-col">
         <div class="panel-section" style="padding:12px 14px;">
           <div class="row-between">
-            <span class="eyebrow">Events (${rows.length})</span>
-            <select id="sess-filter">
+            <strong>Events</strong>
+            <select id="sess-filter" aria-label="Event filter">
               <option value="all" ${state.eventFilter === 'all' ? 'selected' : ''}>All</option>
               <option value="clicks" ${state.eventFilter === 'clicks' ? 'selected' : ''}>Clicks</option>
               <option value="missed" ${state.eventFilter === 'missed' ? 'selected' : ''}>Missed</option>
@@ -886,7 +923,7 @@ function renderSessions(root) {
             const tag = it.accepted === true ? 'OK' : it.accepted === false ? 'REJ' : 'NEW';
             const hit = it.kind === 'click' ? (row.covered ? ' [HIT]' : ' [MISS]') : '';
             return `<button class="list-item ${pos === state.selectedEventIdx ? 'selected' : ''}" data-pos="${pos}" type="button"><span class="telemetry">#${String(row.idx).padStart(3, '0')} ${esc(it.kind || 'frame')} ${tag}${hit}</span></button>`;
-          }).join('') || '<span class="muted" style="padding:12px;">No matching events.</span>'}
+          }).join('') || '<span class="muted" style="padding:12px;">No events</span>'}
         </div>
         <div class="panel-section" style="border-top:1px solid var(--or-border-soft);padding:14px;">
           <div class="telemetry">Target: ${esc(inter.target || 'none')}</div>
@@ -895,7 +932,7 @@ function renderSessions(root) {
             <button id="ev-accept-btn" class="btn btn-sm" type="button" ${activeRow ? '' : 'disabled'}>Accept (A)</button>
             <button id="ev-reject-btn" class="btn btn-sm" type="button" ${activeRow ? '' : 'disabled'}>Reject (R)</button>
             <button id="ev-clear-btn" class="btn btn-sm" type="button" ${activeRow ? '' : 'disabled'}>Clear</button>
-            <button id="ev-del-btn" class="btn btn-sm btn-danger" type="button" ${activeRow ? '' : 'disabled'}>Del</button>
+            <button id="ev-del-btn" class="btn btn-sm btn-danger" type="button" ${activeRow ? '' : 'disabled'}>Delete</button>
           </div>
         </div>
       </div>
@@ -1032,19 +1069,62 @@ async function deleteCurrentEvent() {
 
 // ---- ACTIVITY VIEW -----------------------------------------------------
 
+let commandsCache = null;
+
+async function loadCommands() {
+  if (!commandsCache) {
+    const res = await api('/v1/commands').catch(() => null);
+    if (!res) return;
+    commandsCache = res.categories || [];
+  }
+  const body = document.getElementById('commands-body');
+  const details = document.getElementById('commands-ref');
+  if (!body || !details) return;
+  if (!commandsCache.length) { details.hidden = true; return; }
+  body.innerHTML = commandsCache.map((cat) => `
+    <div>
+      <div class="telemetry">${esc(cat.title)}</div>
+      ${(cat.commands || []).map((cmd) => `<div class="field-row"><div class="field-label"><strong>${esc(cmd.phrase)}</strong><small>${esc(cmd.description || '')}</small></div></div>`).join('')}
+    </div>`).join('');
+}
+
+function activityOutcome(item) {
+  if (item.success === false) return { name: 'alert', label: 'Failed', color: 'var(--or-negative)' };
+  if (String(item.route || '') === 'undo' || /^undo\b/i.test(String(item.transcript || ''))) {
+    return { name: 'undo', label: 'Undone', color: 'var(--or-warning)' };
+  }
+  return { name: 'check', label: 'Done', color: 'var(--or-positive)' };
+}
+
+function activityTime(iso) {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
+function activityRow(item) {
+  const outcome = activityOutcome(item);
+  const heard = String(item.transcript || '').trim() || String(item.result || '').trim();
+  const done = String(item.target || item.result || '').trim();
+  const detail = done && done !== heard ? `<br><span class="n">${esc(done)}</span>` : '';
+  return `<li><span role="img" aria-label="${outcome.label}" title="${outcome.label}" style="display:inline-flex;color:${outcome.color}">${icon(outcome.name)}</span>
+        <span class="m" style="flex:1 1 120px;min-width:0">${esc(heard)}${detail}</span>
+        <time class="t" datetime="${esc(item.created_at || '')}">${esc(activityTime(item.created_at))}</time></li>`;
+}
+
 function renderActivity(root) {
   const items = state.history || [];
   root.innerHTML = `
-    <section class="oled on-dark" aria-label="Recent actions">
-      <div class="silk">Recent</div>
-      ${items.length ? `<ul class="log" tabindex="0" aria-label="Recent actions">${items.map((it) => `
-        <li><span class="t">${esc(timeLabel(it.created_at))}</span>
-        <span class="m">${esc(it.transcript || it.result || '')}${it.success === false ? '<br><span class="n">That didn’t work. Nothing was changed.</span>' : (it.target || it.result) && it.transcript ? `<br><span class="n">${esc(it.target || it.result)}</span>` : ''}</span></li>`).join('')}</ul>`
-      : '<div style="padding:56px 0;text-align:center;color:var(--oled-muted);font-size:1.3rem">Nothing yet. Say “click” to try it.</div>'}
+    <section class="oled" aria-label="Activity">
+      <details id="commands-ref">
+        <summary style="cursor:pointer;padding:8px 0">Commands</summary>
+        <div id="commands-body"></div>
+      </details>
+      ${items.length
+        ? `<ul class="log" aria-label="Recent actions">${items.map(activityRow).join('')}</ul>`
+        : '<div class="muted" style="padding:48px 0;text-align:center">No activity yet</div>'}
     </section>
-    <div class="on-dark"><button id="act-manage" class="key quiet" type="button">Delete history in Settings</button></div>
   `;
-  document.getElementById('act-manage').addEventListener('click', () => setView('settings'));
+  loadCommands();
 }
 
 // ---- SETTINGS TWO-PANE SUB-NAVIGATION + 3D DISPLAY RIG EDITOR ----------
@@ -1082,11 +1162,11 @@ function renderSettings(root) {
 }
 
 function setRow(label, help, control) {
-  return `<div class="row-rule"><div class="txt"><strong>${esc(label)}</strong><small>${esc(help)}</small></div>${control}</div>`;
+  return `<div class="field-row"${help ? ` title="${esc(help)}"` : ''}><div class="field-label"><strong>${esc(label)}</strong></div>${control}</div>`;
 }
 function setSwitch(key, label) {
   const on = Boolean(state.config[key]);
-  return `<label class="sw"><input type="checkbox" role="switch" aria-label="${esc(label)}" data-setting-key="${esc(key)}" data-setting-type="bool" ${on ? 'checked' : ''}><span class="trk"></span><span class="st"></span></label>`;
+  return `<label class="sw" title="${esc(label)}"><input type="checkbox" role="switch" aria-label="${esc(label)}" data-setting-key="${esc(key)}" data-setting-type="bool" ${on ? 'checked' : ''}><span class="trk"></span></label>`;
 }
 
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
@@ -1109,25 +1189,29 @@ function renderSimpleSettings(root) {
     ? `<select data-setting-key="ptt_hotkey" data-setting-type="str" aria-label="Key to hold">${ptt.options.map((o) => `<option value="${esc(o)}" ${o === pttVal ? 'selected' : ''}>${esc(keyLabel(o))}</option>`).join('')}</select>`
     : '';
   root.innerHTML = `
-    <section class="chassis settings-chassis" aria-label="Settings">
-      ${screws()}
-      ${setRow('Listening', always ? '“Always” listens for your voice all the time.' : '“Hold a key” keeps the microphone off until you hold the key.',
-        `<fieldset class="seg" style="min-width:0"><legend style="position:absolute;left:-9999px">Listening</legend>
-          <label><input type="radio" name="listen" value="always" ${always ? 'checked' : ''}><span>Always</span></label>
-          <label><input type="radio" name="listen" value="hold" ${always ? '' : 'checked'}><span>Hold a key</span></label></fieldset>`)}
-      ${always ? '' : setRow('Key to hold', 'Hold this key while you speak.', pttControl)}
-      ${setRow('Eyes', 'Camera and learning.', '<button id="set-open-eyes" class="key" type="button">Open Eyes</button>')}
-      ${setRow('Show where I’m looking', 'A soft ring only. It never moves your mouse.', setSwitch('gaze_cursor_overlay', 'Show where I am looking'))}
-      ${setRow('Click sounds', 'A key click when listening starts and stops.', setSwitch('sound_effects', 'Click sounds'))}
-      ${setRow('Delete history', state.settingsNote || 'Removes the list of actions on the Activity page. This cannot be undone.', state.deleteState === 'confirm'
-        ? '<span class="row-gap"><button id="set-del-yes" class="btn btn-danger" type="button">Delete it</button><button id="set-del-no" class="key" type="button">Keep it</button></span>'
-        : '<button id="set-del" class="key" type="button">Delete history…</button>')}
-      ${setRow('Save clicks to improve accuracy', 'Off: nothing is kept. On: click positions and screen outlines are saved on this computer.', setSwitch('gaze_collect_enabled', 'Save clicks to improve accuracy'))}
-    </section>
-    <details class="dev on-dark"><summary>For developers</summary>
-      <p class="muted" style="margin:0 0 12px">Models, cameras, AI providers and diagnostics.</p>
-      <button id="set-more" class="key dk" type="button">More settings</button>
-    </details>
+    <div class="settings-pane" aria-label="Settings">
+      <section class="settings-card">
+        <h2 class="h-serif">Listening</h2>
+        ${setRow('Mode', 'Always listens, or only while you hold a key.',
+          `<fieldset class="seg" style="min-width:0"><legend style="position:absolute;left:-9999px">Listening</legend>
+            <label><input type="radio" name="listen" value="always" ${always ? 'checked' : ''}><span>Always</span></label>
+            <label><input type="radio" name="listen" value="hold" ${always ? '' : 'checked'}><span>While held</span></label></fieldset>`)}
+        ${always ? '' : setRow('Key', 'Hold this key while you speak.', pttControl)}
+      </section>
+      <section class="settings-card">
+        <h2 class="h-serif">Sound</h2>
+        ${setRow('Click sounds', 'A click when listening starts and stops.', setSwitch('sound_effects', 'Click sounds'))}
+      </section>
+      <section class="settings-card">
+        <h2 class="h-serif">Privacy</h2>
+        ${setRow('Save clicks', 'Stores click positions and screen outlines on this computer.', setSwitch('gaze_collect_enabled', 'Save clicks to improve accuracy'))}
+        ${setRow('History', 'Removes every action from Activity. This cannot be undone.', state.deleteState === 'confirm'
+          ? '<span class="row-gap"><button id="set-del-yes" class="btn btn-danger btn-sm" type="button">Delete</button><button id="set-del-no" class="key" type="button">Cancel</button></span>'
+          : '<button id="set-del" class="key" type="button">Delete</button>')}
+        ${state.settingsNote ? `<p class="telemetry" style="margin:4px 0 0">${esc(state.settingsNote)}</p>` : ''}
+      </section>
+    </div>
+    <button id="set-more" class="key quiet" type="button">More settings</button>
   `;
   root.querySelectorAll('input[name="listen"]').forEach((el) => el.addEventListener('change', async () => {
     try {
@@ -1137,7 +1221,6 @@ function renderSimpleSettings(root) {
       renderSettings(root);
     } catch (err) { showError('Could not change listening', err.message); }
   }));
-  document.getElementById('set-open-eyes').addEventListener('click', () => setView('gaze'));
   const delBtn = document.getElementById('set-del');
   if (delBtn) delBtn.addEventListener('click', () => { state.deleteState = 'confirm'; state.settingsNote = ''; renderSettings(root); });
   const delNo = document.getElementById('set-del-no');
@@ -1162,7 +1245,10 @@ function renderSimpleSettings(root) {
       const res = await api('/v1/ui/action', { method: 'POST', body: JSON.stringify({ action: 'set_config', arg: { [key]: val } }) });
       if (res.result && res.result.config) state.config = res.result.config;
       if (key === 'gaze_cursor_overlay') state.gaze = await api('/v1/gaze/overlay', { method: 'POST', body: JSON.stringify({ enabled: Boolean(val) }) });
-    } catch (err) { showError(`Could not save ${key}`, err.message); }
+    } catch (err) {
+      const label = (state.schema || []).find((s) => s.key === key)?.label || 'setting';
+      showError(`Could not save ${label}`, err.message);
+    }
   }));
 }
 
@@ -1173,7 +1259,7 @@ function renderAdvancedSettings(root) {
 
   const navHtml = sections.map((sec) => `
     <div class="nav-group">
-      <div class="nav-heading">${esc(sec)}</div>
+      <div class="telemetry" style="padding:10px 6px 2px">${esc(sec)}</div>
       ${SETTINGS_TABS.filter((t) => t.section === sec).map((t) => `
         <button class="nav-btn ${!q && state.settingsTab === t.id ? 'active' : ''}" data-set-tab="${esc(t.id)}" type="button">
           <span class="nav-label">${esc(t.label)}</span>
@@ -1184,12 +1270,12 @@ function renderAdvancedSettings(root) {
 
   let paneHtml = '';
   if (q) {
-    const matches = platformSpecs({ includeHidden: true }).filter((s) => `${s.label} ${s.help} ${s.key} ${s.group}`.toLowerCase().includes(q));
+    const matches = platformSpecs({ includeHidden: true }).filter((s) => `${s.label} ${s.help_text} ${s.key} ${s.group}`.toLowerCase().includes(q));
     paneHtml = `
-      <div class="settings-card">
-        <span class="eyebrow">Search results (${matches.length} on ${esc(state.host)})</span>
-        ${matches.map((s) => renderSpecControl(s, state.config[s.key])).join('') || '<p class="muted">No matching settings for this platform.</p>'}
-      </div>
+      <section class="settings-card">
+        <h2 class="h-serif">Results</h2>
+        ${matches.map((s) => renderSpecControl(s, state.config[s.key])).join('') || '<p class="muted">No matches</p>'}
+      </section>
     `;
   } else if (state.settingsTab === 'llm') {
     paneHtml = renderLlmSettingsPane(specs);
@@ -1198,44 +1284,39 @@ function renderAdvancedSettings(root) {
   } else if (state.settingsTab === 'system') {
     const env = (state.gaze && state.gaze.environment) || {};
     const model = state.models || {};
+    const granted = Boolean(env.input_group_active);
     paneHtml = `
-      <div class="settings-card">
-        <span class="eyebrow">Host Permissions (${esc(state.host)})</span>
-        <div class="field-row">
-          <div class="field-label">
-            <strong>${state.host === 'macos' ? 'Input Monitoring (global click capture)' : 'Global click capture (/dev/input/event*)'}</strong>
-            <small>${env.input_group_active ? 'Active and readable for passive click adaptation and session recording.' : (state.host === 'macos' ? 'Not allowed yet. Grant opens the macOS prompt or the exact System Settings pane.' : 'Locked: authorize via PolicyKit or run the manual command.')}</small>
-          </div>
-          ${env.input_group_active ? '<span class="badge ok">Active</span>' : '<button id="set-grant-input" class="btn btn-sm" type="button">Grant access</button>'}
+      <section class="settings-card">
+        <h2 class="h-serif">Permissions</h2>
+        <div class="field-row" title="${state.host === 'macos' ? 'Lets Keyless click and type for you.' : 'Lets Keyless capture clicks for learning.'}">
+          <div class="field-label"><strong>${state.host === 'macos' ? 'Accessibility' : 'Input access'}</strong></div>
+          ${granted ? `<span class="setup-ok" title="Allowed" aria-label="Allowed">${icon('check')}</span>` : '<button id="set-grant-input" class="btn btn-sm" type="button">Allow</button>'}
         </div>
-        <div class="field-row">
-          <div class="field-label">
-            <strong>Speech-to-text model (${esc(model.name || 'Parakeet TDT 0.6B v3')})</strong>
-            <small>Status: ${esc(model.state || 'unknown')}</small>
-          </div>
-          ${model.ready ? '<span class="badge ok">Ready offline</span>' : '<button id="set-dl-model" class="btn btn-sm" type="button">Download</button>'}
+      </section>
+      <section class="settings-card">
+        <h2 class="h-serif">Speech</h2>
+        <div class="field-row" title="${esc(model.name || 'Parakeet TDT 0.6B v3')}">
+          <div class="field-label"><strong>Speech model</strong></div>
+          ${model.ready ? `<span class="setup-ok" title="Ready" aria-label="Ready">${icon('check')}</span>` : '<button id="set-dl-model" class="btn btn-sm" type="button">Download</button>'}
         </div>
-      </div>
+      </section>
     `;
   } else {
     const tabMeta = SETTINGS_TABS.find((t) => t.id === state.settingsTab);
     const groupSpecs = specs.filter((s) => tabMeta && s.group === tabMeta.group);
     paneHtml = `
-      <div class="settings-card">
-        <div class="row-between" style="margin-bottom:6px;">
-          <span class="eyebrow">${esc(tabMeta ? tabMeta.label : 'Settings')} (${esc(state.host)})</span>
-          <span class="telemetry">${groupSpecs.length} setting(s)</span>
-        </div>
-        ${groupSpecs.map((s) => renderSpecControl(s, state.config[s.key])).join('') || '<p class="muted">No platform settings in this group.</p>'}
-      </div>
+      <section class="settings-card">
+        <h2 class="h-serif">${esc(tabMeta ? tabMeta.label : 'Settings')}</h2>
+        ${groupSpecs.map((s) => renderSpecControl(s, state.config[s.key])).join('') || '<p class="muted">Nothing here</p>'}
+      </section>
     `;
   }
 
   root.innerHTML = `
     <div class="settings-shell">
       <nav class="settings-nav" aria-label="Settings categories">
-        <button id="settings-back-btn" class="settings-back key dk" type="button">&larr; Simple settings</button>
-        <input id="settings-search" type="text" placeholder="Search settings..." value="${esc(state.settingsQuery)}">
+        <button id="settings-back-btn" class="key dk" type="button" aria-label="Back to settings" title="Back to settings" style="width:100%">${icon('undo')}</button>
+        <input id="settings-search" type="text" placeholder="Search" value="${esc(state.settingsQuery)}" aria-label="Search settings">
         ${navHtml}
       </nav>
       <div class="settings-pane">
@@ -1245,6 +1326,12 @@ function renderAdvancedSettings(root) {
   `;
 
   document.getElementById('settings-back-btn').addEventListener('click', () => { state.settingsMode = 'simple'; syncHash(); renderSettings(root); });
+  root.querySelectorAll('.adv-disclosure').forEach((el) => {
+    const mark = el.querySelector('.adv-mark');
+    const sync = () => { if (mark) mark.style.transform = el.open ? 'rotate(90deg)' : ''; };
+    el.addEventListener('toggle', sync);
+    sync();
+  });
   document.getElementById('settings-search').addEventListener('input', (e) => {
     state.settingsQuery = e.target.value;
     renderSettings(root);
@@ -1406,17 +1493,17 @@ function renderLlmSettingsPane(specs) {
 
   let modelControl = '';
   if (state.llmOptionsLoading) {
-    modelControl = '<span class="telemetry">Querying agent models...</span>';
+    modelControl = '<span class="telemetry">Loading</span>';
   } else if (models.length > 0 && models.length <= 40) {
     modelControl = `
-      <select id="llm-model-select" style="min-width:240px;">
-        <option value="">Agent default${opts && opts.current_model ? ` (${esc(opts.current_model)})` : ''}</option>
+      <select id="llm-model-select" aria-label="Model" style="min-width:240px;">
+        <option value="">Default${opts && opts.current_model ? ` (${esc(opts.current_model)})` : ''}</option>
         ${models.map((m) => `<option value="${esc(m.value)}" ${m.value === curModel ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}
       </select>
     `;
   } else {
     modelControl = `
-      <input id="llm-model-select" list="llm-model-datalist" type="text" placeholder="Search ${models.length || ''} models..." value="${esc(curModel)}" style="min-width:280px;">
+      <input id="llm-model-select" list="llm-model-datalist" type="text" aria-label="Model" placeholder="Search models" value="${esc(curModel)}" style="min-width:280px;">
       <datalist id="llm-model-datalist">
         ${models.map((m) => `<option value="${esc(m.value)}">${esc(m.name)}</option>`).join('')}
       </datalist>
@@ -1424,57 +1511,42 @@ function renderLlmSettingsPane(specs) {
   }
 
   return `
-    <div class="settings-card" style="gap:14px;">
-      <div class="row-between">
-        <div>
-          <span class="eyebrow">AI Assistant & ACP Agents</span>
-          <div class="telemetry">Select your agent, pin the exact model you want, and cap reasoning effort so voice commands stay fast and cheap.</div>
-        </div>
-        <button class="btn btn-primary btn-sm" data-llm-select="auto" type="button">Auto-detect best</button>
-      </div>
-
+    <section class="settings-card">
+      <h2 class="h-serif">Agent</h2>
       <div class="provider-grid">
-        ${providers.map((p) => {
-          const isSel = p.id === llm.active_id;
-          return `
-            <button class="provider-card ${isSel ? 'selected' : ''}" data-llm-select="${esc(p.id)}" type="button">
-              <div class="provider-card-head">
-                <strong>${esc(p.name)}</strong>
-                <span class="badge ${p.ready ? 'ok' : ''}">${p.ready ? 'Ready' : 'Setup'}</span>
-              </div>
-              <small>${esc(p.description)}</small>
-              <span class="telemetry">${esc(p.kind)}${isSel ? ' / ACTIVE' : ''}</span>
+        <button class="provider-card ${llm.active_id === 'auto' ? 'selected' : ''}" data-llm-select="auto" type="button">
+          <div class="provider-card-head"><strong>Automatic</strong></div>
+          <small>Best available provider.</small>
+        </button>
+        ${providers.map((p) => `
+          <button class="provider-card ${p.id === llm.active_id ? 'selected' : ''}" data-llm-select="${esc(p.id)}" type="button">
+            <div class="provider-card-head">
+              <strong>${esc(p.name)}</strong>
+              ${p.ready ? `<span class="setup-ok" title="Ready" aria-label="Ready">${icon('check')}</span>` : ''}
+            </div>
+            <small>${esc(p.description)}</small>
+          </button>
+        `).join('')}
+      </div>
+      <div class="field-row" title="Pin the model used for voice commands.">
+        <div class="field-label"><strong>Model</strong></div>
+        <div class="row-gap">
+          ${modelControl}
+          <button id="llm-refresh-models" class="icon-key" type="button" aria-label="Refresh models" title="Refresh models" ${state.llmOptionsLoading ? 'disabled aria-busy="true"' : ''}>${icon('reset')}</button>
+        </div>
+      </div>
+      ${opts && opts.error ? `<p class="telemetry">${esc(opts.error)}</p>` : ''}
+      <div class="field-row" title="Deeper reasoning is slower.">
+        <div class="field-label"><strong>Reasoning effort</strong></div>
+        <div class="seg-group">
+          ${efforts.map((ef) => `
+            <button class="seg-btn ${ef.value === curEffort ? 'active' : ''}" data-llm-effort="${esc(ef.value)}" type="button" aria-pressed="${ef.value === curEffort}">
+              ${esc(ef.name)}
             </button>
-          `;
-        }).join('')}
-      </div>
-
-      <div style="border-top:1px solid var(--or-border-soft);padding-top:12px;display:flex;flex-direction:column;gap:8px;">
-        <div class="field-row" style="padding:6px 0;">
-          <div class="field-label">
-            <strong>Model (${models.length ? `${models.length} available` : 'custom'})</strong>
-            <small>${opts && opts.error ? esc(opts.error) : 'Pin a specific model so Keyless never burns an expensive default.'}</small>
-          </div>
-          <div class="row-gap">
-            ${modelControl}
-            <button id="llm-refresh-models" class="btn btn-sm" type="button" ${state.llmOptionsLoading ? 'disabled' : ''}>Refresh</button>
-          </div>
-        </div>
-        <div class="field-row" style="padding:6px 0;">
-          <div class="field-label">
-            <strong>Reasoning effort</strong>
-            <small>Controls thinking depth for ACP agents (Low is recommended for fast voice routing).</small>
-          </div>
-          <div class="seg-group">
-            ${efforts.map((ef) => `
-              <button class="seg-btn ${ef.value === curEffort ? 'active' : ''}" data-llm-effort="${esc(ef.value)}" type="button">
-                ${esc(ef.name)}
-              </button>
-            `).join('')}
-          </div>
+          `).join('')}
         </div>
       </div>
-    </div>
+    </section>
   `;
 }
 
@@ -1482,11 +1554,11 @@ function renderAdvancedSettingsPane(specs) {
   const adv = specs.filter((s) => s.group === 'Advanced');
   const buckets = [
     {
-      title: 'Camera & Exposure',
+      title: 'Camera',
       keys: new Set(['frame_width', 'frame_height', 'fps', 'cam1_exposure', 'cam1_gain', 'cam2_exposure', 'cam2_gain', 'use_gpu']),
     },
     {
-      title: 'Voice, Audio & Pop Trigger',
+      title: 'Voice',
       keys: new Set(['transcript_overlay', 'pop_peak_floor', 'pop_min_rms', 'vad_aggressiveness', 'silence_ms']),
     },
   ];
@@ -1495,15 +1567,12 @@ function renderAdvancedSettingsPane(specs) {
 
   const groups = [
     ...buckets.map((b) => ({ title: b.title, items: adv.filter((s) => b.keys.has(s.key)) })),
-    { title: 'Runtime, Vision & Input', items: adv.filter((s) => !assigned.has(s.key)) },
+    { title: 'Runtime', items: adv.filter((s) => !assigned.has(s.key)) },
   ].filter((g) => g.items.length > 0);
 
   return groups.map((g, idx) => `
     <details class="adv-disclosure" ${idx === 0 ? 'open' : ''}>
-      <summary>
-        <span class="eyebrow">${esc(g.title)}</span>
-        <span class="telemetry">${g.items.length} setting(s)</span>
-      </summary>
+      <summary><strong>${esc(g.title)}</strong><span class="adv-mark" aria-hidden="true" style="display:inline-flex">${icon('chevron')}</span></summary>
       <div style="margin-top:10px;">
         ${g.items.map((s) => renderSpecControl(s, state.config[s.key])).join('')}
       </div>
@@ -1542,24 +1611,25 @@ function cameraControl(spec, currentVal) {
 
 function renderSpecControl(spec, currentVal) {
   const val = currentVal !== undefined ? currentVal : spec.default;
-  const badge = spec.apply === 'restart' ? ' <span class="badge">restart</span>' : '';
+  const restart = spec.apply === 'restart'
+    ? `<span class="telemetry" title="Restart to apply" aria-label="Restart to apply" style="display:inline-flex;align-items:center;margin-left:6px">${icon('reset')}</span>` : '';
   let inputHtml = '';
   if (spec.control === 'toggle' || spec.value_type === 'bool') {
-    inputHtml = `<input type="checkbox" data-setting-key="${esc(spec.key)}" data-setting-type="bool" ${val ? 'checked' : ''}>`;
+    inputHtml = `<input type="checkbox" role="switch" aria-label="${esc(spec.label)}" data-setting-key="${esc(spec.key)}" data-setting-type="bool" ${val ? 'checked' : ''}>`;
   } else if (spec.control === 'microphone') {
     inputHtml = microphoneControl(spec, val);
   } else if (spec.control === 'camera') {
     inputHtml = cameraControl(spec, val);
   } else if (spec.options && spec.options.length) {
-    inputHtml = `<select data-setting-key="${esc(spec.key)}" data-setting-type="str">${spec.options.map((opt) => `<option value="${esc(opt)}" ${opt === val ? 'selected' : ''}>${esc(opt)}</option>`).join('')}</select>`;
+    inputHtml = `<select data-setting-key="${esc(spec.key)}" data-setting-type="str" aria-label="${esc(spec.label)}">${spec.options.map((opt) => `<option value="${esc(opt)}" ${opt === val ? 'selected' : ''}>${esc(opt)}</option>`).join('')}</select>`;
   } else if (spec.value_type === 'int' || spec.value_type === 'float') {
-    inputHtml = `<input type="number" data-setting-key="${esc(spec.key)}" data-setting-type="${esc(spec.value_type)}" value="${esc(val)}" ${spec.minimum != null ? `min="${spec.minimum}"` : ''} ${spec.maximum != null ? `max="${spec.maximum}"` : ''} ${spec.value_type === 'float' ? 'step="0.05"' : ''} style="width:96px;">`;
+    inputHtml = `<input type="number" data-setting-key="${esc(spec.key)}" data-setting-type="${esc(spec.value_type)}" aria-label="${esc(spec.label)}" value="${esc(val)}" ${spec.minimum != null ? `min="${spec.minimum}"` : ''} ${spec.maximum != null ? `max="${spec.maximum}"` : ''} ${spec.value_type === 'float' ? 'step="0.05"' : ''} style="width:96px;">`;
   } else {
-    inputHtml = `<input type="text" data-setting-key="${esc(spec.key)}" data-setting-type="str" value="${esc(val ?? '')}" style="width:220px;">`;
+    inputHtml = `<input type="text" data-setting-key="${esc(spec.key)}" data-setting-type="str" aria-label="${esc(spec.label)}" value="${esc(val ?? '')}" style="width:220px;">`;
   }
   return `
-    <div class="field-row">
-      <div class="field-label"><strong>${esc(spec.label)}${badge}</strong><small>${esc(spec.help || '')}</small></div>
+    <div class="field-row"${spec.help_text ? ` title="${esc(spec.help_text)}"` : ''}>
+      <div class="field-label"><strong>${esc(spec.label)}${restart}</strong></div>
       ${inputHtml}
     </div>
   `;
