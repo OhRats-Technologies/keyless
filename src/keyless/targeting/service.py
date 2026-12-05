@@ -148,6 +148,46 @@ class TargetingService:
             logger.debug("Screenshot capture for LLM intent failed", exc_info=True)
             return None
 
+    def _try_fast_semantic_rungs(
+        self, request: TargetRequest, gaze: tuple[float, float]
+    ) -> list[RankedTarget]:
+        """Try Tier-0 DOM and Tier-0.5 AX before taking a screenshot or running OCR."""
+        fast_rungs = tuple(
+            r for r in self.ladder if r.tier in (Tier.DOM, Tier.ACCESSIBILITY)
+        )
+        if not fast_rungs:
+            return []
+        has_ax = self.desktop_atspi is not None and bool(
+            getattr(self.desktop_atspi, "available", False)
+        )
+        has_dom = self.dom_bridge is not None and bool(
+            getattr(self.dom_bridge, "is_connected", False)
+        )
+        if not has_ax and not has_dom:
+            return []
+        mon = self.monitor_rect(gaze[0], gaze[1])
+        window = self.active_window_context()
+        browser = self.is_browser_focused()
+        generation = self.generator.generate(
+            (mon[0], mon[1]),
+            window.app_id or window.title or "unknown",
+            "fast-semantic",
+            gaze=gaze,
+            include_null=False,
+        )
+        cands = list(generation.candidates)
+        if not browser:
+            cands = [c for c in cands if c.source != "dom"]
+        if not cands:
+            return []
+        ev = Evidence(
+            candidates=tuple(_dedupe_by_source(cands)),
+            snapshots=(),
+            screen=self.screen_size,
+            app=window.app_id,
+        )
+        return resolve_targets(request, gaze, ev, ladder=fast_rungs, llm=None)
+
     def resolve(
         self,
         request: TargetRequest,
@@ -156,6 +196,10 @@ class TargetingService:
         has_live_gaze: bool = True,
     ) -> list[RankedTarget]:
         current = (float(gaze[0]), float(gaze[1]))
+        fast_hits = self._try_fast_semantic_rungs(request, current)
+        if fast_hits:
+            self.discard_pending()
+            return fast_hits
         evidence = self._take_evidence(current, has_live_gaze=has_live_gaze)
         ranked = resolve_targets(request, current, evidence, ladder=self.ladder, llm=self.llm)
         self._learn_icon(request.query, ranked, evidence)

@@ -401,6 +401,7 @@ class MacOSDesktopAccessibilityBridge:
             self._backend.release(app_ref)
             return []
 
+        win_frame = self._backend.get_frame(win_ref)
         deadline = time.monotonic() + (budget_ms / 1000.0)
         nodes: list[MacAccessibleNode] = []
         queue: deque[tuple[int, int]] = deque([(win_ref, 0)])
@@ -419,6 +420,14 @@ class MacOSDesktopAccessibilityBridge:
                     role = _normalize_role(ax_role)
                     if role in _INTERACTIVE_ROLES:
                         frame = self._backend.get_frame(elem)
+                        if frame is not None:
+                            x, y, w, h = frame
+                            cx = x + w // 2
+                            cy = y + h // 2
+                            if win_frame is not None:
+                                wx, wy, ww, wh = win_frame
+                                if not (wx - 8 <= cx <= wx + ww + 8 and wy - 8 <= cy <= wy + wh + 8):
+                                    frame = None
                         if frame is not None:
                             x, y, w, h = frame
                             name, desc = _node_label(self._backend, elem, role)
