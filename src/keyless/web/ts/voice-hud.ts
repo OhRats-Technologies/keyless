@@ -1,7 +1,8 @@
-import { liveSource } from '/assets/live.js';
+import { liveSource } from './live.js';
+import type { AssistantHudState, VoiceStreamFrame } from './types.js';
 
-// Voice HUD: a floating capsule with a dot-scope (WebGL port of Hex's dot plate shader), the
-// live transcript. Shader attribution: see NOTICE.md.
+// Voice HUD: a floating capsule with a dot-scope (WebGL port of Hex's dot plate shader),
+// live transcript, and Cluely-style LLM reasoning/response card.
 
 const COLS = 44;
 const ROWS = 7;
@@ -17,14 +18,13 @@ void main() {
   gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }`;
 
-// Ported from rune_hud.wgsl `dot_scope_fragment` (plate, rim, shadow, glow, dots, halos, dither).
 const FRAG = `#version 300 es
 precision highp float;
 in vec2 vUv;
 out vec4 outColor;
-uniform vec2 uRes;      // canvas pixels
+uniform vec2 uRes;
 uniform float uDpr;
-uniform vec2 uPlate;    // plate width, height (css px)
+uniform vec2 uPlate;
 uniform float uPitch;
 uniform float uGlow;
 uniform float uLive;
@@ -38,7 +38,6 @@ uniform sampler2D uDots;
 
 float sstep(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
 float roundedBox(vec2 p, vec2 h, float r) { vec2 q = abs(p) - h + r; return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; }
-float falloff(float d, float w) { return 0.5 - 0.5 * tanh(clamp(d / w, -8.0, 8.0)); }
 float coverage(float d, float s) { return sstep(s, -s, d); }
 void composite(inout vec4 dst, vec3 c, float a) { a = clamp(a, 0.0, 1.0); dst = vec4(c * a + dst.rgb * (1.0 - a), a + dst.a * (1.0 - a)); }
 
@@ -96,82 +95,105 @@ void main() {
   outColor = result;
 }`;
 
-function compile(gl, type, src) {
+function compile(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader {
   const sh = gl.createShader(type);
+  if (!sh) throw new Error('shader');
   gl.shaderSource(sh, src);
   gl.compileShader(sh);
-  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh) || 'shader');
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+    throw new Error(gl.getShaderInfoLog(sh) || 'shader');
+  }
   return sh;
 }
 
-// Braided pair of traces that follow the voice, lighting the dots; the voice's history
-// travels out from the centre and leaves a short phosphor tail.
 class DotScope {
-  constructor() {
-    this.cols = COLS; this.rows = ROWS;
-    this.hist = new Float32Array(COLS / 2 + 1);
-    this.value = new Float32Array(COLS * ROWS);
-    this.fresh = new Float32Array(COLS * ROWS);
-    this.amp = 0; this.t = 0; this.acc = 0;
-    this.bytes = new Uint8Array(COLS * ROWS * 2);
-  }
+  cols = COLS;
+  rows = ROWS;
+  hist = new Float32Array(COLS / 2 + 1);
+  value = new Float32Array(COLS * ROWS);
+  fresh = new Float32Array(COLS * ROWS);
+  amp = 0;
+  t = 0;
+  acc = 0;
+  bytes = new Uint8Array(COLS * ROWS * 2);
 
-  step(dt, rms) {
+  step(dt: number, rms: number): void {
     const db = 20 * Math.log10(Math.max(rms, 1e-5));
-    const target = Math.min(1, Math.max(0, (db + 42) / 32));
-    const k = target > this.amp ? 1 - Math.exp(-dt * 22) : 1 - Math.exp(-dt * 3.2);
+    const norm = Math.max(0, Math.min(1, (db + 55) / 45));
+    const target = Math.pow(norm, 0.85);
+    const k = target > this.amp ? 1 - Math.exp(-dt * 24) : 1 - Math.exp(-dt * 7);
     this.amp += (target - this.amp) * k;
     this.t += dt;
     this.acc += dt;
-    while (this.acc >= 1 / 36) {
-      this.acc -= 1 / 36;
-      this.hist.copyWithin(1, 0);
+    const rate = 1 / 48;
+    while (this.acc >= rate) {
+      this.acc -= rate;
+      for (let i = this.hist.length - 1; i > 0; i -= 1) {
+        this.hist[i] = this.hist[i - 1] ?? 0;
+      }
       this.hist[0] = this.amp;
     }
-    const mid = (this.rows - 1) / 2;
-    const half = this.cols / 2;
-    const decay = Math.exp(-dt / 0.22);
-    for (let i = 0; i < this.cols; i += 1) {
-      const d = Math.abs(i - (this.cols - 1) / 2);
-      const a = this.hist[Math.min(this.hist.length - 1, Math.round(d))] || 0;
-      const x = (i / (this.cols - 1)) * Math.PI * 2 * 1.5;
-      const y1 = Math.sin(x + this.t * 5.2) * a * (mid - 0.4);
-      const y2 = Math.sin(x * 1.0 + this.t * 6.7 + 2.1) * a * (mid - 0.4);
-      const edge = 1 - Math.pow(d / half, 3) * 0.7;
-      for (let j = 0; j < this.rows; j += 1) {
-        const r = j - mid;
-        const g = Math.max(Math.exp(-((r - y1) ** 2) / 0.9), Math.exp(-((r - y2) ** 2) / 0.9));
-        const lit = g * (0.12 + 0.88 * a) * edge;
+    const decay = Math.exp(-dt * 8.5);
+    const freshDecay = Math.exp(-dt * 12);
+    const midC = (this.cols - 1) * 0.5;
+    const midR = (this.rows - 1) * 0.5;
+    for (let j = 0; j < this.rows; j += 1) {
+      for (let i = 0; i < this.cols; i += 1) {
         const idx = j * this.cols + i;
-        const prev = this.value[idx] * decay;
-        this.value[idx] = Math.max(lit, prev);
-        this.fresh[idx] = lit >= prev ? 1 : Math.max(0, this.fresh[idx] - dt * 2);
+        this.value[idx] = (this.value[idx] ?? 0) * decay;
+        this.fresh[idx] = (this.fresh[idx] ?? 0) * freshDecay;
+        const dist = Math.abs(i - midC);
+        const hIdx = Math.min(this.hist.length - 1, Math.floor(dist));
+        const env = (this.hist[hIdx] ?? 0) * Math.max(0.15, 1 - dist / (midC + 4));
+        const w1 = Math.sin(this.t * 8.5 - dist * 0.42) * env * midR * 0.92;
+        const w2 = Math.sin(this.t * 6.2 - dist * 0.31 + 2.1) * env * midR * 0.72;
+        const y = j - midR;
+        const d1 = Math.abs(y - w1);
+        const d2 = Math.abs(y - w2);
+        const hit = Math.max(
+          Math.exp(-d1 * d1 * 2.2) * (0.12 + 0.88 * env),
+          Math.exp(-d2 * d2 * 2.4) * (0.08 + 0.72 * env),
+        );
+        if (hit > (this.value[idx] ?? 0)) {
+          this.value[idx] = hit;
+          this.fresh[idx] = Math.min(1, hit * 1.15);
+        }
       }
     }
   }
 
-  texels() {
-    for (let n = 0; n < this.value.length; n += 1) {
-      this.bytes[n * 2] = Math.round(Math.min(1, this.value[n]) * 255);
-      this.bytes[n * 2 + 1] = Math.round(this.fresh[n] * 255);
+  texels(): Uint8Array {
+    for (let k = 0; k < this.value.length; k += 1) {
+      this.bytes[k * 2] = Math.round(Math.max(0, Math.min(1, this.value[k] ?? 0)) * 255);
+      this.bytes[k * 2 + 1] = Math.round(Math.max(0, Math.min(1, this.fresh[k] ?? 0)) * 255);
     }
     return this.bytes;
   }
 }
 
 class Renderer {
-  constructor(canvas) {
+  canvas: HTMLCanvasElement;
+  gl: WebGL2RenderingContext;
+  prog: WebGLProgram;
+  vao: WebGLVertexArrayObject | null;
+  tex: WebGLTexture | null;
+  locs = new Map<string, WebGLUniformLocation | null>();
+
+  constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
-    const gl = canvas.getContext('webgl2', { premultipliedAlpha: true, alpha: true, antialias: false });
+    const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false });
     if (!gl) throw new Error('webgl2 unavailable');
     this.gl = gl;
     const prog = gl.createProgram();
+    if (!prog) throw new Error('program');
     gl.attachShader(prog, compile(gl, gl.VERTEX_SHADER, VERT));
     gl.attachShader(prog, compile(gl, gl.FRAGMENT_SHADER, FRAG));
     gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog) || 'link');
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      throw new Error(gl.getProgramInfoLog(prog) || 'link');
+    }
     this.prog = prog;
-    this.u = (n) => gl.getUniformLocation(prog, n);
+    this.vao = gl.createVertexArray();
     this.tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.tex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
@@ -179,18 +201,27 @@ class Renderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG8, COLS, ROWS, 0, gl.RG, gl.UNSIGNED_BYTE, null);
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    this.vao = gl.createVertexArray();
   }
 
-  draw(scope, live, glow) {
+  u(name: string): WebGLUniformLocation | null {
+    if (!this.locs.has(name)) {
+      this.locs.set(name, this.gl.getUniformLocation(this.prog, name));
+    }
+    return this.locs.get(name) ?? null;
+  }
+
+  draw(scope: DotScope, glow: number, live: number): void {
     const gl = this.gl;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
     const w = Math.round(this.canvas.clientWidth * dpr);
     const h = Math.round(this.canvas.clientHeight * dpr);
-    if (this.canvas.width !== w || this.canvas.height !== h) { this.canvas.width = w; this.canvas.height = h; }
+    if (this.canvas.width !== w || this.canvas.height !== h) {
+      this.canvas.width = w;
+      this.canvas.height = h;
+    }
     gl.viewport(0, 0, w, h);
-    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
     gl.useProgram(this.prog);
     gl.bindVertexArray(this.vao);
     gl.activeTexture(gl.TEXTURE0);
@@ -204,7 +235,7 @@ class Renderer {
     gl.uniform1f(this.u('uGlow'), glow);
     gl.uniform1f(this.u('uLive'), live);
     gl.uniform1f(this.u('uOpacity'), 1);
-    gl.uniform3f(this.u('uBase'), 0.435, 0.878, 0.659);  // lamp green
+    gl.uniform3f(this.u('uBase'), 0.435, 0.878, 0.659);
     gl.uniform3f(this.u('uCore'), 0.93, 1.0, 0.96);
     gl.uniform4f(this.u('uPlateCol'), 0.039, 0.055, 0.05, 0.96);
     gl.uniform4f(this.u('uRim'), 0.93, 0.91, 0.85, 0.16);
@@ -213,10 +244,15 @@ class Renderer {
   }
 }
 
-// ---- the capsule -----------------------------------------------------------------------
+const PHASE_LABELS: Record<string, string> = {
+  thinking: 'Thinking',
+  acting: 'Action',
+  responding: 'Assistant',
+  error: 'Error',
+};
 
-export function initVoiceHud() {
-  const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+export function initVoiceHud(): void {
+  const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
   const hud = document.createElement('div');
   hud.className = 'voice-hud';
   hud.setAttribute('role', 'status');
@@ -235,19 +271,53 @@ export function initVoiceHud() {
     </div>
   `;
   document.body.appendChild(hud);
-  const textEl = hud.querySelector('.voice-hud-text');
-  const cardEl = hud.querySelector('.voice-hud-card');
-  const badgeEl = hud.querySelector('.voice-hud-badge');
-  const reasonEl = hud.querySelector('.voice-hud-reason');
-  const respEl = hud.querySelector('.voice-hud-resp');
-  const closeBtn = hud.querySelector('.voice-hud-close');
+  const canvas = hud.querySelector<HTMLCanvasElement>('canvas');
+  const textNode = hud.querySelector<HTMLElement>('.voice-hud-text');
+  const cardNode = hud.querySelector<HTMLElement>('.voice-hud-card');
+  const badgeNode = hud.querySelector<HTMLElement>('.voice-hud-badge');
+  const reasonNode = hud.querySelector<HTMLElement>('.voice-hud-reason');
+  const respNode = hud.querySelector<HTMLElement>('.voice-hud-resp');
+  const closeBtn = hud.querySelector<HTMLButtonElement>('.voice-hud-close');
+  if (!canvas || !textNode || !cardNode || !badgeNode || !reasonNode || !respNode || !closeBtn) return;
+  const textEl: HTMLElement = textNode;
+  const cardEl: HTMLElement = cardNode;
+  const badgeEl: HTMLElement = badgeNode;
+  const reasonEl: HTMLElement = reasonNode;
+  const respEl: HTMLElement = respNode;
 
-  let renderer = null;
-  try { renderer = new Renderer(hud.querySelector('canvas')); } catch { renderer = null; }
+  let renderer: Renderer | null = null;
+  try {
+    renderer = new Renderer(canvas);
+  } catch {
+    renderer = null;
+  }
   const scope = new DotScope();
-  const st = {
-    rms: 0, text: '', final: true, seq: 0, active: false, quietFor: 9, lastSeq: -1, shownAt: 0,
-    assistant: null, lastAssistantSeq: -1, assistantAt: 0, dismissedSeq: -1, last: performance.now(),
+  const st: {
+    rms: number;
+    text: string;
+    final: boolean;
+    active: boolean;
+    quietFor: number;
+    lastSeq: number;
+    shownAt: number;
+    assistant: AssistantHudState | null;
+    lastAssistantSeq: number;
+    assistantAt: number;
+    dismissedSeq: number;
+    last: number;
+  } = {
+    rms: 0,
+    text: '',
+    final: true,
+    active: false,
+    quietFor: 9,
+    lastSeq: -1,
+    shownAt: 0,
+    assistant: null,
+    lastAssistantSeq: -1,
+    assistantAt: 0,
+    dismissedSeq: -1,
+    last: performance.now(),
   };
 
   closeBtn.addEventListener('click', () => {
@@ -255,49 +325,59 @@ export function initVoiceHud() {
     cardEl.hidden = true;
   });
 
-  liveSource('/v1/voice/stream', (es) => es.addEventListener('voice', (e) => {
-    try {
-      const f = JSON.parse(e.data);
-      st.rms = f.rms || 0;
-      if (f.seq !== st.lastSeq) {
-        if (st.lastSeq !== -1 && f.text && f.age_s != null && f.age_s < 3) {
-          st.text = f.text; st.final = f.final; st.shownAt = performance.now();
+  liveSource('/v1/voice/stream', (es) =>
+    es.addEventListener('voice', (e) => {
+      try {
+        const f = JSON.parse((e as MessageEvent<string>).data) as VoiceStreamFrame;
+        st.rms = f.rms || 0;
+        if (f.seq !== st.lastSeq) {
+          if (st.lastSeq !== -1 && f.text && f.age_s != null && f.age_s < 3) {
+            st.text = f.text;
+            st.final = f.final;
+            st.shownAt = performance.now();
+          }
+          st.lastSeq = f.seq;
         }
-        st.lastSeq = f.seq;
-      }
-      const a = f.assistant;
-      if (a && a.seq && a.seq !== st.lastAssistantSeq) {
-        if (st.lastAssistantSeq !== -1 || (a.age_s != null && a.age_s < 6)) {
-          st.assistant = a;
-          st.assistantAt = performance.now();
+        const a = f.assistant;
+        if (a && a.seq && a.seq !== st.lastAssistantSeq) {
+          if (st.lastAssistantSeq !== -1 || (a.age_s != null && a.age_s < 6)) {
+            st.assistant = a;
+            st.assistantAt = performance.now();
+          }
+          st.lastAssistantSeq = a.seq;
         }
-        st.lastAssistantSeq = a.seq;
+      } catch {
+        // Ignore a malformed frame.
       }
-    } catch { /* ignore a malformed frame */ }
-  }));
+    }),
+  );
 
-  const phaseLabels = {
-    thinking: 'Thinking',
-    acting: 'Action',
-    responding: 'Assistant',
-    error: 'Error',
-  };
-
-  function frame(now) {
+  function frame(now: number): void {
     const dt = Math.min(0.05, (now - st.last) / 1000);
     st.last = now;
     scope.step(dt, reduce ? Math.min(st.rms, 0.02) : st.rms);
     const loud = st.rms > 0.012;
-    if (loud) st.quietFor = 0; else st.quietFor += dt;
-    const recent = st.text && now - st.shownAt < (st.final ? 4500 : 2500);
+    if (loud) st.quietFor = 0;
+    else st.quietFor += dt;
+    const recent = Boolean(st.text && now - st.shownAt < (st.final ? 4500 : 2500));
     const a = st.assistant;
     const aWindow = a && a.phase === 'thinking' ? 20000 : 12000;
     const showAssistant = Boolean(
-      a && a.phase && a.phase !== 'idle' && a.seq !== st.dismissedSeq && (now - st.assistantAt < aWindow)
+      a && a.phase && a.phase !== 'idle' && a.seq !== st.dismissedSeq && now - st.assistantAt < aWindow,
     );
     const active = loud || st.quietFor < 0.9 || recent || showAssistant;
-    if (active && !st.active) { st.active = true; hud.hidden = false; requestAnimationFrame(() => hud.classList.add('on')); }
-    if (!active && st.active) { st.active = false; hud.classList.remove('on'); setTimeout(() => { if (!st.active) hud.hidden = true; }, 260); }
+    if (active && !st.active) {
+      st.active = true;
+      hud.hidden = false;
+      requestAnimationFrame(() => hud.classList.add('on'));
+    }
+    if (!active && st.active) {
+      st.active = false;
+      hud.classList.remove('on');
+      setTimeout(() => {
+        if (!st.active) hud.hidden = true;
+      }, 260);
+    }
     if (st.active) {
       textEl.textContent = recent ? st.text : '';
       textEl.classList.toggle('partial', !st.final);
@@ -305,9 +385,9 @@ export function initVoiceHud() {
       if (showAssistant && a) {
         cardEl.hidden = false;
         cardEl.dataset.phase = a.phase || '';
-        badgeEl.textContent = phaseLabels[a.phase] || a.phase || 'Assistant';
+        badgeEl.textContent = PHASE_LABELS[a.phase] ?? (a.phase || 'Assistant');
         reasonEl.textContent = a.reasoning || '';
-        const body = a.response || (a.phase === 'thinking' ? (a.transcript || 'Working on it...') : '');
+        const body = a.response || (a.phase === 'thinking' ? a.transcript || 'Working on it...' : '');
         respEl.textContent = body;
         respEl.hidden = !body;
       } else {

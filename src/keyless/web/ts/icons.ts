@@ -1,4 +1,5 @@
-// Stroke icons on a 24px grid. They inherit currentColor; the caller supplies the accessible name.
+// Stroke icons on a 24px grid. They inherit currentColor; the caller supplies
+// the accessible name.
 const PATHS = {
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
   micOff: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M4 4l16 16"/>',
@@ -25,8 +26,10 @@ const PATHS = {
   alert: '<path d="M12 3l9.5 17h-19z"/><path d="M12 10v4M12 17.5h.01"/>',
   check: '<path d="M4.5 12.5l5 5l10-11"/>',
   chevron: '<path d="M9 5l7 7-7 7"/>',
-};
+} as const;
 
-export function icon(name, cls = '') {
+export type IconName = keyof typeof PATHS;
+
+export function icon(name: IconName, cls = ''): string {
   return `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PATHS[name]}</svg>`;
 }

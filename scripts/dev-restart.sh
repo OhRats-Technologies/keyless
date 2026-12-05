@@ -8,6 +8,13 @@ PY="${KEYLESS_PY:-/Users/fern/Projects/OhRats-Technologies/keyless/.venv/bin/pyt
 PORT="${1:-8766}"
 LOG="/tmp/keyless-serve-$PORT.log"
 
+# Rebuild the web UI first: a failed build must leave the running server alone.
+export PATH="$HOME/.bun/bin:$PATH"
+WEB_OUT="$ROOT/src/keyless/web/static/app.js"
+if [[ ! -f "$WEB_OUT" ]] || [[ -n "$(find "$ROOT/src/keyless/web/ts" -name '*.ts' -newer "$WEB_OUT" -print -quit)" ]]; then
+  "$ROOT/scripts/build-web.sh" >/dev/null
+fi
+
 # Engines belonging to this port's server, plus orphans (parent gone); other ports' daemons are left alone.
 OLD="$(lsof -ti "tcp:$PORT" -sTCP:LISTEN || true)"
 engines() { ps -ax -o pid=,ppid=,command= | awk -v old="$OLD" '/keyless.main run/ && !/awk/ && ($2 == 1 || (old != "" && $2 == old)) {print $1}'; }

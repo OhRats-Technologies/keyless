@@ -83,6 +83,11 @@ History lives in git.
 # Compile check
 .venv/bin/python -m compileall -q src
 
+# Web UI (bun, never node or npm); the build output is committed to static/app.js
+scripts/build-web.sh               # typecheck src/keyless/web/ts, then build static/app.js
+bunx tsc --noEmit -p src/keyless/web/tsconfig.json
+bun build src/keyless/web/ts/app.ts --outdir src/keyless/web/static --target browser --format esm
+
 # Control plane
 scripts/dev-restart.sh            # serve this checkout on :8766, kill stray engines
 curl -s http://127.0.0.1:8766/v1/status

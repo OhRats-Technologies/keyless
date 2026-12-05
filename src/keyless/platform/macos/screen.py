@@ -41,7 +41,41 @@ class macOSScreenSource:
 
         return PermissionState.UNKNOWN
 
+    def _capture_quartz(self):  # type: ignore[no-untyped-def]
+        """Fast (~22ms) in-memory Retina capture via Quartz CGDisplayCreateImage."""
+        try:
+            import Quartz  # type: ignore[import-not-found]
+            import numpy as np
+
+            img = Quartz.CGDisplayCreateImage(Quartz.CGMainDisplayID())
+            if img is None:
+                return None
+            w = int(Quartz.CGImageGetWidth(img))
+            h = int(Quartz.CGImageGetHeight(img))
+            bpr = int(Quartz.CGImageGetBytesPerRow(img))
+            bpp = int(Quartz.CGImageGetBitsPerPixel(img))
+            if w <= 0 or h <= 0 or bpp != 32 or bpr < w * 4:
+                return None
+            provider = Quartz.CGImageGetDataProvider(img)
+            data = Quartz.CGDataProviderCopyData(provider)
+            if data is None:
+                return None
+            buf = np.frombuffer(data, dtype=np.uint8)
+            needed = h * bpr
+            if buf.size < needed:
+                return None
+            arr = buf[:needed].reshape((h, bpr // 4, 4))[:, :w, :]
+            byte_order = int(Quartz.CGImageGetBitmapInfo(img)) & 0x7000
+            if byte_order == 0x2000:  # kCGBitmapByteOrder32Little -> BGRA in memory
+                return arr[:, :, :3].copy()
+            return arr[:, :, [2, 1, 0]].copy()
+        except Exception:
+            return None
+
     def capture_full_desktop(self):  # type: ignore[no-untyped-def]
+        fast = self._capture_quartz()
+        if fast is not None:
+            return fast
         res = subprocess.run(
             ["screencapture", "-x", "-t", "png", str(self._tmp)],
             capture_output=True, timeout=5.0, check=False,

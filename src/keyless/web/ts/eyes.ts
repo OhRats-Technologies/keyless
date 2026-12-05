@@ -1,95 +1,161 @@
 // Eyes: one live preview of where you are looking, one switch, a short list.
-import { icon } from '/assets/icons.js';
+import { EMPTY_GAZE } from './gaze.js';
+import { icon } from './icons.js';
+import type {
+  ApiOptions,
+  AppConfig,
+  DisplayMonitor,
+  DisplayRig,
+  GazePrediction,
+  GazeStatus,
+  PermissionStep,
+  PermissionsSetup,
+  SamplePoint,
+} from './types.js';
 
-const esc = (v) => String(v ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+export interface EyesState {
+  gaze: GazeStatus | null;
+  rig: DisplayRig | null;
+  gazeTrail: SamplePoint[];
+}
 
-let view = null;
+export interface EyesContext {
+  state: EyesState;
+  api: <T>(path: string, opts?: ApiOptions) => Promise<T>;
+  toggleEyes: () => Promise<void>;
+  clearError: () => void;
+}
+
+interface EyesView {
+  root: HTMLElement;
+  ctx: EyesContext;
+}
+
+type Presence =
+  | {key: 'seen'; hidden: true; content: ''; label: 'Tracking'; warn: false}
+  | {key: 'starting' | 'stopping'; hidden: false; content: string; label: string; warn: false}
+  | {key: 'permission' | 'off' | 'face'; hidden: false; content: string; label: string; warn: boolean};
+
+const esc = (value: unknown): string =>
+  String(value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+
+function query<T extends Element>(root: ParentNode, selector: string): T | null {
+  return root.querySelector<T>(selector);
+}
+
+let view: EyesView | null = null;
 let busy = false;
 let busyOn = false;
 let startError = '';
 let actionError = '';
-let perm = null;
+let perm: PermissionsSetup | null = null;
 let permSig = '';
 let permBusy = false;
-let permTimer = null;
-let overlayPref = null;
+let permTimer: number | null = null;
+let overlayPref: boolean | null = null;
 let configAsked = false;
 let confirmForget = false;
 let presenceKey = '';
 let layoutSig = '';
-let rafId = null;
+let rafId: number | null = null;
 
-const api = (...args) => view.ctx.api(...args);
-const gazeState = () => view.ctx.state.gaze || {};
+function gazeState(): GazeStatus {
+  return view?.ctx.state.gaze ?? EMPTY_GAZE;
+}
 
-function monitorsFor() {
+function api<T>(path: string, opts?: ApiOptions): Promise<T> {
+  const current = view;
+  if (!current) return Promise.reject(new Error('Eyes view is not mounted'));
+  return current.ctx.api<T>(path, opts);
+}
+
+function monitorsFor(): DisplayMonitor[] {
   const g = gazeState();
-  const fromGaze = (g.display && g.display.monitors) || [];
+  const fromGaze = g.display.monitors;
   if (fromGaze.length) return fromGaze;
-  const rig = (view.ctx.state.rig && view.ctx.state.rig.displays) || [];
+  const rig = view?.ctx.state.rig?.displays ?? [];
   if (rig.length) return rig;
-  return [{ x: 0, y: 0, width: (g.display && g.display.width) || 1920, height: (g.display && g.display.height) || 1080, is_primary: true }];
+  return [{
+    x: 0,
+    y: 0,
+    width: g.display.width || 1920,
+    height: g.display.height || 1080,
+    connector: '',
+    scale: 1,
+    is_primary: true,
+  }];
 }
 
-function cameraStep() {
-  return ((perm && perm.steps) || []).find((s) => s.id === 'camera') || null;
+function cameraStep(): PermissionStep | null {
+  return perm?.steps.find((step) => step.id === 'camera') ?? null;
 }
 
-function permissionMissing() {
+function permissionMissing(): boolean {
   const cam = cameraStep();
   return Boolean(cam && cam.state !== 'granted');
 }
 
-function layoutSignature() {
+function layoutSignature(): string {
   const g = gazeState();
   const monitors = monitorsFor();
   return [
     Boolean(g.running),
-    Number((g.stats && g.stats.samples) || 0) > 0 ? 1 : 0,
+    Number(g.stats?.samples ?? 0) > 0 ? 1 : 0,
     monitors.length,
-    (g.display_mode || 'all') === 'selected' ? g.display_connector || '' : 'all',
+    g.display_mode === 'selected' ? g.display_connector : 'all',
     permissionMissing() ? 1 : 0,
   ].join('|');
 }
 
-function syncOverlayInput() {
-  const input = document.getElementById('eyes-overlay');
+function syncOverlayInput(): void {
+  const input = document.getElementById('eyes-overlay') as HTMLInputElement | null;
   if (input && overlayPref !== null) input.checked = overlayPref;
 }
 
-async function loadConfig() {
+async function loadConfig(): Promise<void> {
   try {
-    const cfg = await api('/v1/config');
+    const cfg = await api<AppConfig>('/v1/config');
     if (overlayPref === null) {
       overlayPref = Boolean(cfg.gaze_cursor_overlay);
       syncOverlayInput();
     }
-  } catch { configAsked = false; }
+  } catch {
+    configAsked = false;
+  }
 }
 
-async function loadPermissions() {
+async function loadPermissions(): Promise<void> {
   if (permBusy || !view) return;
   permBusy = true;
   try {
-    const res = await api('/v1/permissions/setup');
+    const res = await api<PermissionsSetup>('/v1/permissions/setup');
     const sig = JSON.stringify(res);
     if (sig !== permSig) {
       permSig = sig;
       perm = res;
       if (view) paint();
     }
-  } catch { /* the card stays as it was */ }
-  finally { permBusy = false; }
+  } catch {
+    // The card stays as it was.
+  } finally {
+    permBusy = false;
+  }
 }
 
-function ensurePermissionPoll() {
-  if (permTimer === null) permTimer = setInterval(loadPermissions, 3000);
-  if (perm === null) loadPermissions();
+function ensurePermissionPoll(): void {
+  if (permTimer === null) permTimer = window.setInterval(() => { void loadPermissions(); }, 3000);
+  if (perm === null) void loadPermissions();
 }
 
-function powerCard(running) {
+function powerCard(running: boolean): string {
   const checked = busy ? busyOn : running;
-  const label = busy ? (busyOn ? 'Starting Eyes' : 'Stopping Eyes') : running ? 'Turn Eyes off' : 'Turn Eyes on';
+  const label = busy
+    ? (busyOn ? 'Starting Eyes' : 'Stopping Eyes')
+    : running ? 'Turn Eyes off' : 'Turn Eyes on';
   return `<div class="eyes-power ${running ? 'on' : ''} ${busy ? 'busy' : ''}" ${busy ? 'aria-busy="true"' : ''}>
     <span class="eyes-power-ic">${icon(running ? 'eye' : 'eyeOff')}</span>
     <span class="eyes-power-name">Eyes</span>
@@ -100,8 +166,8 @@ function powerCard(running) {
   </div>`;
 }
 
-function permissionCard(cam) {
-  const denied = cam && cam.state === 'denied';
+function permissionCard(cam: PermissionStep | null): string {
+  const denied = cam?.state === 'denied';
   return `<div class="eyes-card">
     <div class="eyes-row" title="Eyes needs the camera">
       <span class="eyes-row-ic">${icon('camera')}</span>
@@ -111,7 +177,7 @@ function permissionCard(cam) {
   </div>`;
 }
 
-function forgetRow(samples) {
+function forgetRow(samples: number): string {
   if (confirmForget) {
     return `<div class="eyes-row">
       <span class="eyes-row-ic">${icon('trash')}</span>
@@ -127,12 +193,12 @@ function forgetRow(samples) {
   </div>`;
 }
 
-function controlsCard() {
+function controlsCard(): string {
   const g = gazeState();
   const monitors = monitorsFor();
-  const samples = Number((g.stats && g.stats.samples) || 0);
+  const samples = Number(g.stats?.samples ?? 0);
   const overlayOn = overlayPref === null ? Boolean(g.overlay_active) : overlayPref;
-  const selected = (g.display_mode || 'all') === 'selected' ? g.display_connector || '' : 'all';
+  const selected = g.display_mode === 'selected' ? g.display_connector : 'all';
   const multi = monitors.length > 1;
   const screenRow = multi ? `<div class="eyes-row">
     <span class="eyes-row-ic">${icon('flat')}</span>
@@ -156,7 +222,7 @@ function controlsCard() {
   </div>`;
 }
 
-function errorCard(title, message, retry) {
+function errorCard(title: string, message: string, retry: boolean): string {
   return `<div class="eyes-error" role="alert">
     ${icon('alert')}
     <div class="eyes-error-text">${title ? `<strong>${esc(title)}</strong>` : ''}<p>${esc(message)}</p></div>
@@ -164,14 +230,16 @@ function errorCard(title, message, retry) {
   </div>`;
 }
 
-function detailsCard() {
+function headAngles(pred: GazePrediction | null): string {
+  if (!pred || !pred.face_detected || !Number.isFinite(pred.yaw)) return '--';
+  return `${Math.round(pred.yaw * 57.3)} ${Math.round(pred.pitch * 57.3)} ${Math.round(pred.roll * 57.3)}`;
+}
+
+function detailsCard(): string {
   const g = gazeState();
-  const st = g.stats || {};
+  const st = g.stats ?? {};
   const pred = g.prediction;
   const fps = st.measured_fps ? `${st.measured_fps} fps` : '--';
-  const head = pred && pred.face_detected && Number.isFinite(pred.yaw)
-    ? `${Math.round(pred.yaw * 57.3)} ${Math.round(pred.pitch * 57.3)} ${Math.round(pred.roll * 57.3)}`
-    : '--';
   return `<details class="eyes-more">
     <summary aria-label="Details" title="Details">${icon('gauge')}</summary>
     <dl class="eyes-dl">
@@ -180,12 +248,12 @@ function detailsCard() {
       <div><dt>Frames</dt><dd data-eyes-detail="frames">${esc(String(st.frames_read ?? '--'))}</dd></div>
       <div><dt>Learned</dt><dd data-eyes-detail="samples">${esc(String(st.samples ?? 0))}</dd></div>
       <div><dt>Latency</dt><dd data-eyes-detail="latency">${st.latency_ms != null ? `${esc(String(st.latency_ms))} ms` : '--'}</dd></div>
-      <div><dt>Head</dt><dd data-eyes-detail="head">${esc(head)}</dd></div>
+      <div><dt>Head</dt><dd data-eyes-detail="head">${esc(headAngles(pred))}</dd></div>
     </dl>
   </details>`;
 }
 
-function paint() {
+function paint(): void {
   if (!view) return;
   const root = view.root;
   const g = gazeState();
@@ -211,28 +279,24 @@ function paint() {
   eyesDraw();
 }
 
-function wire() {
-  const power = document.getElementById('eyes-power');
-  if (power) power.addEventListener('change', attemptToggle);
-  const overlay = document.getElementById('eyes-overlay');
-  if (overlay) overlay.addEventListener('change', toggleOverlay);
-  const screens = document.getElementById('eyes-screens');
-  if (screens) screens.addEventListener('change', changeScreens);
-  const allow = document.querySelector('[data-eyes-allow]');
-  if (allow) allow.addEventListener('click', () => askCamera(allow));
-  const retry = document.querySelector('[data-eyes-retry]');
-  if (retry) retry.addEventListener('click', attemptToggle);
-  const dismiss = document.querySelector('[data-eyes-dismiss]');
-  if (dismiss) dismiss.addEventListener('click', () => { actionError = ''; paint(); });
-  const forget = document.querySelector('[data-eyes-forget]');
-  if (forget) forget.addEventListener('click', () => { confirmForget = true; paint(); });
-  const forgetYes = document.querySelector('[data-eyes-forget-yes]');
-  if (forgetYes) forgetYes.addEventListener('click', forgetClicks);
-  const forgetNo = document.querySelector('[data-eyes-forget-no]');
-  if (forgetNo) forgetNo.addEventListener('click', () => { confirmForget = false; paint(); });
+function wire(): void {
+  if (!view) return;
+  const root = view.root;
+  query<HTMLInputElement>(root, '#eyes-power')?.addEventListener('change', () => { void attemptToggle(); });
+  query<HTMLInputElement>(root, '#eyes-overlay')?.addEventListener('change', (event) => { void toggleOverlay(event); });
+  query<HTMLSelectElement>(root, '#eyes-screens')?.addEventListener('change', (event) => { void changeScreens(event); });
+  query<HTMLButtonElement>(root, '[data-eyes-allow]')?.addEventListener('click', (event) => {
+    const button = event.currentTarget as HTMLButtonElement;
+    void askCamera(button);
+  });
+  query<HTMLButtonElement>(root, '[data-eyes-retry]')?.addEventListener('click', () => { void attemptToggle(); });
+  query<HTMLButtonElement>(root, '[data-eyes-dismiss]')?.addEventListener('click', () => { actionError = ''; paint(); });
+  query<HTMLButtonElement>(root, '[data-eyes-forget]')?.addEventListener('click', () => { confirmForget = true; paint(); });
+  query<HTMLButtonElement>(root, '[data-eyes-forget-yes]')?.addEventListener('click', () => { void forgetClicks(); });
+  query<HTMLButtonElement>(root, '[data-eyes-forget-no]')?.addEventListener('click', () => { confirmForget = false; paint(); });
 }
 
-async function attemptToggle() {
+async function attemptToggle(): Promise<void> {
   if (!view || busy) return;
   busyOn = !gazeState().running;
   busy = true;
@@ -241,132 +305,142 @@ async function attemptToggle() {
   paint();
   try {
     await view.ctx.toggleEyes();
-  } catch (err) {
-    startError = String(err.message || err);
+  } catch (error) {
+    startError = error instanceof Error ? error.message : String(error);
   }
   view.ctx.clearError();
   try {
-    const status = await api('/v1/gaze/status');
+    const status = await api<GazeStatus>('/v1/gaze/status');
     view.ctx.state.gaze = status;
-    if (busyOn && !status.running && status.last_error) startError = String(status.last_error);
-  } catch { /* the switch shows the last known state */ }
+    if (busyOn && !status.running && status.last_error) startError = status.last_error;
+  } catch {
+    // The switch shows the last known state.
+  }
   busy = false;
   paint();
 }
 
-async function askCamera(button) {
+async function askCamera(button: HTMLButtonElement): Promise<void> {
   button.disabled = true;
   actionError = '';
   try {
     await api('/v1/permissions/setup/request', { method: 'POST', body: { id: 'camera' } });
-  } catch (err) {
-    actionError = String(err.message || err);
+  } catch (error) {
+    actionError = error instanceof Error ? error.message : String(error);
   }
   await loadPermissions();
   if (view) paint();
 }
 
-async function toggleOverlay(event) {
-  const next = Boolean(event.target.checked);
+async function toggleOverlay(event: Event): Promise<void> {
+  const target = event.target;
+  if (!(target instanceof HTMLInputElement)) return;
+  const next = target.checked;
   overlayPref = next;
   actionError = '';
   try {
-    const res = await api('/v1/gaze/overlay', { method: 'POST', body: { enabled: next } });
-    if (gazeState().running && res) view.ctx.state.gaze = res;
-  } catch (err) {
+    const res = await api<GazeStatus>('/v1/gaze/overlay', { method: 'POST', body: { enabled: next } });
+    if (gazeState().running && view) view.ctx.state.gaze = res;
+  } catch (error) {
     overlayPref = !next;
-    actionError = String(err.message || err);
+    actionError = error instanceof Error ? error.message : String(error);
   }
   paint();
 }
 
-async function changeScreens(event) {
-  const value = event.target.value;
+async function changeScreens(event: Event): Promise<void> {
+  const target = event.target;
+  if (!(target instanceof HTMLSelectElement)) return;
+  const value = target.value;
   const body = value === 'all' ? { mode: 'all', connector: '' } : { mode: 'selected', connector: value };
   actionError = '';
   try {
-    view.ctx.state.gaze = await api('/v1/gaze/display-mode', { method: 'POST', body });
-  } catch (err) {
-    actionError = String(err.message || err);
+    if (view) view.ctx.state.gaze = await api<GazeStatus>('/v1/gaze/display-mode', { method: 'POST', body });
+  } catch (error) {
+    actionError = error instanceof Error ? error.message : String(error);
   }
   paint();
 }
 
-async function forgetClicks() {
+async function forgetClicks(): Promise<void> {
   actionError = '';
   try {
-    view.ctx.state.gaze = await api('/v1/gaze/reset', { method: 'POST', body: {} });
+    if (view) {
+      view.ctx.state.gaze = await api<GazeStatus>('/v1/gaze/reset', { method: 'POST', body: {} });
+      view.ctx.state.gazeTrail = [];
+    }
     confirmForget = false;
-    view.ctx.state.gazeTrail = [];
-  } catch (err) {
-    actionError = String(err.message || err);
+  } catch (error) {
+    actionError = error instanceof Error ? error.message : String(error);
   }
   paint();
 }
 
-function syncPresence() {
-  const el = document.getElementById('eyes-state');
-  if (!el) { presenceKey = ''; return; }
+function presenceState(): Presence {
   const g = gazeState();
   const running = Boolean(g.running);
-  const seen = running && g.prediction && g.prediction.face_detected;
-  let key = 'seen';
-  let content = '';
-  let label = 'Tracking';
-  if (busy) {    key = busyOn ? 'starting' : 'stopping';
-    content = '<span class="eyes-spinner"></span>';
-    label = busyOn ? 'Starting Eyes' : 'Stopping Eyes';
-  } else if (permissionMissing()) {
-    key = 'permission';
-    content = icon('eyeOff');
-    label = 'Camera permission needed';
-  } else if (!running) {
-    key = 'off';
-    content = icon('eyeOff');
-    label = 'Eyes off';
-  } else if (!seen) {
-    key = 'face';
-    content = icon('faceMissing');
-    label = 'Face not seen';
+  const seen = running && Boolean(g.prediction?.face_detected);
+  if (busy) {
+    return busyOn
+      ? { key: 'starting', hidden: false, content: '<span class="eyes-spinner"></span>', label: 'Starting Eyes', warn: false }
+      : { key: 'stopping', hidden: false, content: '<span class="eyes-spinner"></span>', label: 'Stopping Eyes', warn: false };
   }
-  if (key === presenceKey) return;
-  presenceKey = key;
-  el.hidden = key === 'seen';
-  el.className = 'eyes-state' + (key === 'face' ? ' warn' : '');
-  el.innerHTML = content;
-  el.setAttribute('aria-label', label);
-  el.title = label;
+  if (permissionMissing()) {
+    return { key: 'permission', hidden: false, content: icon('eyeOff'), label: 'Camera permission needed', warn: false };
+  }
+  if (!running) {
+    return { key: 'off', hidden: false, content: icon('eyeOff'), label: 'Eyes off', warn: false };
+  }
+  if (!seen) {
+    return { key: 'face', hidden: false, content: icon('faceMissing'), label: 'Face not seen', warn: true };
+  }
+  return { key: 'seen', hidden: true, content: '', label: 'Tracking', warn: false };
 }
 
-function setDetail(name, value) {
+function syncPresence(): void {
+  const el = document.getElementById('eyes-state');
+  if (!el) {
+    presenceKey = '';
+    return;
+  }
+  const state = presenceState();
+  if (state.key === presenceKey) return;
+  presenceKey = state.key;
+  el.hidden = state.hidden;
+  el.className = `eyes-state${state.warn ? ' warn' : ''}`;
+  el.innerHTML = state.content;
+  el.setAttribute('aria-label', state.label);
+  el.title = state.label;
+}
+
+function setDetail(name: string, value: string): void {
   const el = document.querySelector(`[data-eyes-detail="${name}"]`);
   if (el) el.textContent = value;
 }
 
-function updateDetails() {
+function updateDetails(): void {
   const g = gazeState();
-  const st = g.stats || {};
-  const pred = g.prediction;
+  const st = g.stats ?? {};
   setDetail('fps', st.measured_fps ? `${st.measured_fps} fps` : '--');
   setDetail('frames', String(st.frames_read ?? '--'));
   setDetail('samples', String(st.samples ?? 0));
   setDetail('latency', st.latency_ms != null ? `${st.latency_ms} ms` : '--');
   setDetail('mode', g.mode || st.mode || '--');
-  setDetail('head', pred && pred.face_detected && Number.isFinite(pred.yaw)
-    ? `${Math.round(pred.yaw * 57.3)} ${Math.round(pred.pitch * 57.3)} ${Math.round(pred.roll * 57.3)}`
-    : '--');
+  setDetail('head', headAngles(g.prediction));
 }
 
-function palette() {
+function palette(): {screen: string; muted: string; ring: string; text: string} {
   const cs = getComputedStyle(document.documentElement);
-  const read = (name, fallback) => cs.getPropertyValue(name).trim() || fallback;
+  const read = (name: string, fallback: string): string => cs.getPropertyValue(name).trim() || fallback;
   return {
-    screen: read('--oled', '#0a0e0d'), muted: read('--oled-muted', '#a3b5ac'),
-    ring: read('--lamp', '#6fe0a8'), text: read('--oled-text', '#e6f0ea'),
+    screen: read('--oled', '#0a0e0d'),
+    muted: read('--oled-muted', '#a3b5ac'),
+    ring: read('--lamp', '#6fe0a8'),
+    text: read('--oled-text', '#e6f0ea'),
   };
 }
 
-function roundRect(ctx, x, y, w, h, r) {
+function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
   const radius = Math.max(0, Math.min(r, w / 2, h / 2));
   ctx.beginPath();
   ctx.moveTo(x + radius, y);
@@ -377,8 +451,8 @@ function roundRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-export function eyesDraw() {
-  const canvas = document.getElementById('eyes-canvas');
+export function eyesDraw(): void {
+  const canvas = document.getElementById('eyes-canvas') as HTMLCanvasElement | null;
   if (!canvas || !view) return;
   const rect = canvas.getBoundingClientRect();
   if (rect.width < 10 || rect.height < 10) return;
@@ -390,6 +464,7 @@ export function eyesDraw() {
     canvas.height = height;
   }
   const ctx = canvas.getContext('2d');
+  if (!ctx) return;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, rect.width, rect.height);
 
@@ -407,14 +482,14 @@ export function eyesDraw() {
   const ox = (rect.width - spanX * scale) / 2 - minX * scale;
   const oy = (rect.height - spanY * scale) / 2 - minY * scale;
 
-  const selectedMode = (g.display_mode || 'all') === 'selected';
-  const tracked = g.display_connector || '';
-  for (const m of monitors) {
-    const mx = ox + (m.x || 0) * scale;
-    const my = oy + (m.y || 0) * scale;
-    const mw = Math.max(2, (m.width || 1) * scale);
-    const mh = Math.max(2, (m.height || 1) * scale);
-    const dim = selectedMode && m.connector !== tracked;
+  const selectedMode = g.display_mode === 'selected';
+  const tracked = g.display_connector;
+  for (const monitor of monitors) {
+    const mx = ox + (monitor.x || 0) * scale;
+    const my = oy + (monitor.y || 0) * scale;
+    const mw = Math.max(2, (monitor.width || 1) * scale);
+    const mh = Math.max(2, (monitor.height || 1) * scale);
+    const dim = selectedMode && monitor.connector !== tracked;
     ctx.globalAlpha = dim ? 0.34 : 1;
     ctx.fillStyle = p.screen;
     roundRect(ctx, mx, my, mw, mh, Math.min(12, mw * 0.03, mh * 0.06));
@@ -432,7 +507,7 @@ export function eyesDraw() {
   const pred = g.prediction;
   if (!g.running || !pred || !pred.face_detected) return;
 
-  const trail = view.ctx.state.gazeTrail || [];
+  const trail = view.ctx.state.gazeTrail ?? [];
   if (trail.length > 1) {
     for (let i = 1; i < trail.length; i += 1) {
       ctx.globalAlpha = (i / trail.length) * 0.4;
@@ -468,7 +543,7 @@ export function eyesDraw() {
   ctx.fill();
 }
 
-export function eyesFrame() {
+export function eyesFrame(): void {
   if (!view) return;
   syncPresence();
   updateDetails();
@@ -479,33 +554,36 @@ export function eyesFrame() {
   eyesDraw();
 }
 
-export function eyesStart() {
+export function eyesStart(): void {
   ensurePermissionPoll();
   if (rafId !== null) return;
-  const tick = () => {
-    if (!document.getElementById('eyes-canvas')) { rafId = null; return; }
+  const tick = (): void => {
+    if (!document.getElementById('eyes-canvas')) {
+      rafId = null;
+      return;
+    }
     rafId = requestAnimationFrame(tick);
     if (!document.hidden) eyesDraw();
   };
   rafId = requestAnimationFrame(tick);
 }
 
-export function eyesStop() {
+export function eyesStop(): void {
   if (rafId !== null) {
     cancelAnimationFrame(rafId);
     rafId = null;
   }
   if (permTimer !== null) {
-    clearInterval(permTimer);
+    window.clearInterval(permTimer);
     permTimer = null;
   }
 }
 
-export function renderEyes(root, ctx) {
+export function renderEyes(root: HTMLElement, ctx: EyesContext): void {
   view = { root, ctx };
   if (!configAsked) {
     configAsked = true;
-    loadConfig();
+    void loadConfig();
   }
   ensurePermissionPoll();
   paint();
