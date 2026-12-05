@@ -18,7 +18,7 @@ providers_app = typer.Typer(
 @providers_app.command("presets")
 def providers_presets() -> None:
     """List OpenAI-compatible endpoints and their key variables."""
-    from keyless.models.providers.presets import load_presets
+    from keyless.config.presets import load_presets
 
     table = Table(title="OpenAI-compatible presets")
     table.add_column("Id")
@@ -63,7 +63,7 @@ def providers_acp() -> None:
 @providers_app.command("status")
 def providers_status() -> None:
     """Show the configured text and gaze-VLM provider status."""
-    from keyless.models.providers.roles import resolve_gaze_vlm_role, resolve_text_role
+    from keyless.models.providers.selection import resolve_gaze_vlm_role, resolve_text_role
 
     cfg = AppConfig.load()
     for label, resolution in (

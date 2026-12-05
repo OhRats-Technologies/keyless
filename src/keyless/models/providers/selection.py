@@ -1,12 +1,25 @@
-"""Typed provider selection: config strings resolve to one explicit choice."""
+"""Typed provider selection, role eligibility, and the one construction point.
+
+A config string resolves to exactly one ``ProviderSelection`` variant, and
+``build_provider`` is the only place an adapter is instantiated. Consumers get a
+``Provider`` injected; they never read preset ids or environment variables.
+"""
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 
 from keyless.config.schema import AppConfig
-from keyless.models.providers.secrets import get_secret
+from keyless.models.providers.acp import AcpProvider
+from keyless.models.providers.base import (
+    Provider,
+    ProviderState,
+    Role,
+    check_provider_for_role,
+)
+from keyless.models.providers.ollama import OllamaProvider
+from keyless.models.providers.openai_compat import OpenAICompatProvider
+from keyless.models.providers.secrets import resolve_api_key
 
 
 @dataclass(frozen=True)
@@ -30,8 +43,19 @@ class AcpSelection:
 ProviderSelection = OllamaSelection | OpenAICompatSelection | AcpSelection
 
 
+@dataclass(frozen=True)
+class RoleResolution:
+    role: Role
+    provider: Provider
+    reasons: list[str]
+
+    @property
+    def eligible(self) -> bool:
+        return not self.reasons
+
+
 def _gemini_key_available() -> bool:
-    return bool(os.environ.get("GEMINI_API_KEY") or get_secret("gemini"))
+    return bool(resolve_api_key("gemini", "GEMINI_API_KEY"))
 
 
 def text_selection(
@@ -74,3 +98,42 @@ def gaze_vlm_selection(config: AppConfig) -> ProviderSelection:
             reasoning_effort=config.llm_reasoning_effort,
         )
     return OllamaSelection(model=config.gaze_vlm_model)
+
+
+def build_provider(selection: ProviderSelection) -> Provider:
+    """Build one provider from a typed selection; the only construction site."""
+    if isinstance(selection, OllamaSelection):
+        return OllamaProvider(selection.model)
+    if isinstance(selection, OpenAICompatSelection):
+        return OpenAICompatProvider(selection.preset, selection.model)
+    return AcpProvider.for_agent(
+        selection.agent_id,
+        model=selection.model,
+        reasoning_effort=selection.reasoning_effort,
+    )
+
+
+def resolve_text_role(config: AppConfig) -> RoleResolution:
+    selection = text_selection(config)
+    provider = build_provider(selection)
+
+    if isinstance(selection, OllamaSelection):
+        status = provider.status()
+        if status.state is ProviderState.MODEL_MISSING:
+            available = [str(name) for name in status.extra.get("models") or []]
+            if config.gaze_vlm_model and config.gaze_vlm_model in available:
+                provider = OllamaProvider(config.gaze_vlm_model)
+            elif available:
+                provider = OllamaProvider(available[0])
+
+    return RoleResolution(Role.TEXT_LLM, provider, check_provider_for_role(provider, Role.TEXT_LLM))
+
+
+def resolve_gaze_vlm_role(config: AppConfig) -> RoleResolution:
+    provider = build_provider(gaze_vlm_selection(config))
+    reasons = check_provider_for_role(
+        provider,
+        Role.GAZE_VLM,
+        remote_vlm_consent=config.gaze_vlm_remote_consent,
+    )
+    return RoleResolution(Role.GAZE_VLM, provider, reasons)

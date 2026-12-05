@@ -23,7 +23,7 @@ from keyless.voice.audio_io import UnifiedAudioService
 from keyless.config import AppConfig, current_paths
 from keyless.browser.bridge import FirefoxDOMBridge
 from keyless.ipc.transcript import level_path_for, write_level, write_transcript
-from keyless.models.providers.roles import resolve_gaze_vlm_role, resolve_text_role
+from keyless.models.providers.selection import resolve_gaze_vlm_role, resolve_text_role
 from keyless.platform.base import DisplayLayout
 from keyless.platform.router import current_host
 from keyless.routing.dispatcher import VoiceCommandRouter
@@ -214,7 +214,7 @@ class VoiceChain:
                 + " ".join(text_role.reasons)
                 + " Deterministic commands still run.[/yellow]"
             )
-        llm = LLMAgent(backend="auto", provider=text_role.provider)
+        llm = LLMAgent(text_role.provider)
         if self.config.playwright_browser_enabled:
             self._browser_runtime = create_browser_runtime(
                 self.config,
@@ -340,7 +340,8 @@ class VoiceChain:
 
     @property
     def _llm_backend(self) -> str:
-        return str(getattr(self._dispatcher.router.llm_agent, "backend", "auto"))
+        agent = self._dispatcher.router.llm_agent
+        return agent.provider.id if agent is not None else "auto"
 
     def _drain_events(self) -> None:
         listener = self._listener

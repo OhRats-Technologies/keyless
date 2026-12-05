@@ -17,7 +17,7 @@ from keyless.config.paths import AppPaths, current_paths
 from keyless.config.schema import AppConfig
 from keyless.models.store import ModelStore
 from keyless.models.providers.base import ProviderStatus
-from keyless.models.providers.roles import resolve_gaze_vlm_role, resolve_text_role
+from keyless.models.providers.selection import resolve_gaze_vlm_role, resolve_text_role
 from keyless.models.providers.secrets import keyring_available
 from keyless.platform.base import PermissionState
 from keyless.platform.capabilities import CapabilityReport, detect_capabilities

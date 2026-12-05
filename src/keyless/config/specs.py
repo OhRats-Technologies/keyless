@@ -12,6 +12,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
+from keyless.config.presets import preset_ids
 from keyless.config.schema import (
     DEFAULT_CAM1_ID,
     DEFAULT_CAM2_ID,
@@ -45,17 +46,7 @@ _PTT_KEYS = (
 _TTS_VOICES = ("juno", "mira")
 _LLM_BACKENDS = ("auto", "ollama", "gemini", "openai_compat", "acp")
 _LLM_PROVIDERS = ("auto", "ollama", "gemini", "openai_compat", "acp")
-_LLM_PRESETS = (
-    "openai",
-    "openrouter",
-    "groq",
-    "together",
-    "gemini",
-    "lmstudio",
-    "llama_cpp",
-    "vllm",
-    "ollama_openai",
-)
+_LLM_PRESETS = preset_ids()
 _GAZE_VLM_PROVIDERS = ("auto", "ollama", "openai_compat", "acp")
 _UPDATE_CHANNELS = ("stable", "prerelease")
 

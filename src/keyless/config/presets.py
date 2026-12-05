@@ -1,4 +1,8 @@
-"""OpenAI-compatible provider presets (one client, many endpoints)."""
+"""OpenAI-compatible endpoint presets (one client, many endpoints).
+
+``presets.json`` is the single source of preset ids: this module types it, and
+the settings registry derives its picker options from ``preset_ids()``.
+"""
 
 from __future__ import annotations
 
@@ -31,6 +35,10 @@ class OpenAIPreset:
 def load_presets() -> tuple[OpenAIPreset, ...]:
     payload = json.loads(PRESETS_PATH.read_text())
     return tuple(OpenAIPreset(**item) for item in payload)
+
+
+def preset_ids() -> tuple[str, ...]:
+    return tuple(preset.id for preset in load_presets())
 
 
 def get_preset(preset_id: str) -> OpenAIPreset:
