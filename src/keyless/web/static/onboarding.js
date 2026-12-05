@@ -252,7 +252,8 @@ export class Onboarding {
     } catch {}
     try {
       const prof = await api('/v1/calibration');
-      return !prof.has_profile;
+      // The pursuit warm-up is retired; never push a flow the engine cannot run.
+      return prof.state !== 'legacy_removed' && !prof.has_profile;
     } catch {
       return false;
     }

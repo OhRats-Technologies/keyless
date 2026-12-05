@@ -1670,14 +1670,12 @@ async function toggleListening() {
 
 const PERMISSION_INFO = {
   camera: ['Camera', 'Sees where you look. On only while Eyes is on.'],
-  input_monitoring: ['Input Monitoring', 'Learns from your natural clicks.'],
+  microphone: ['Microphone', 'Hears your voice commands.'],
   accessibility: ['Accessibility', 'Lets Keyless click and type for you.'],
   screen_capture: ['Screen Recording', 'Finds buttons and links on screen.'],
 };
 
-function renderSetupCard(allSteps, host) {
-  // Accessibility already covers input events on macOS; Input Monitoring is never requested.
-  const steps = host === 'macos' ? allSteps.filter((s) => s.id !== 'input_monitoring') : allSteps;
+function renderSetupCard(steps) {
   const card = document.getElementById('setup-card');
   const missing = steps.filter((s) => s.state !== 'granted');
   const restart = steps.some((s) => s.needs_restart);
@@ -1723,7 +1721,7 @@ async function restartKeyless() {
 async function refreshSetupCard() {
   try {
     const res = await api('/v1/permissions/setup');
-    renderSetupCard(res.steps || [], res.host);
+    renderSetupCard(res.steps || []);
     if (document.getElementById('setup-card').hidden) clearInterval(state.setupPoll);
   } catch (_err) { /* self-test is advisory */ }
 }
