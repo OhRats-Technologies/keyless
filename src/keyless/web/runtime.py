@@ -765,7 +765,15 @@ class WebGazeManager:
         except OSError:
             ollama_up = resolve_agent_binary("ollama") is not None
 
-        # Detect local OpenAI-compatible preset (e.g. LM Studio, llama.cpp, vLLM)
+        # Fast 120ms local LM Studio check
+        lmstudio_up = False
+        try:
+            with socket.create_connection(("127.0.0.1", 1234), timeout=0.12):
+                lmstudio_up = True
+        except OSError:
+            lmstudio_up = False
+
+        # Detect local OpenAI-compatible preset (e.g. llama.cpp, vLLM)
         compat_kind = "Cloud API"
         compat_ready = bool(os.environ.get("OPENAI_API_KEY") or os.environ.get("OPENROUTER_API_KEY"))
         try:
@@ -821,6 +829,22 @@ class WebGazeManager:
                 "patch": {"llm_provider": "ollama", "llm_backend": "ollama"},
             },
             {
+                "id": "lmstudio",
+                "name": "LM Studio (Local)",
+                "kind": "Local LLM",
+                "description": (
+                    f"Local server on :1234 ({cfg.llm_model})"
+                    if cfg.llm_preset == "lmstudio" and cfg.llm_model
+                    else "Local server on 127.0.0.1:1234"
+                ),
+                "ready": lmstudio_up,
+                "patch": {
+                    "llm_provider": "openai_compat",
+                    "llm_backend": "openai_compat",
+                    "llm_preset": "lmstudio",
+                },
+            },
+            {
                 "id": "gemini",
                 "name": "Gemini API",
                 "kind": "Cloud API",
@@ -843,6 +867,8 @@ class WebGazeManager:
         prov = cfg.llm_provider if cfg.llm_provider != "auto" else cfg.llm_backend
         if prov == "acp":
             active_id = f"acp:{cfg.acp_agent_id}"
+        elif prov == "openai_compat" and cfg.llm_preset == "lmstudio":
+            active_id = "lmstudio"
         elif prov in ("ollama", "gemini", "openai_compat"):
             active_id = prov
 
@@ -1019,6 +1045,26 @@ class WebGazeManager:
                 current_model = cfg.ollama_model
             except Exception as exc:
                 error = str(exc)
+        elif preset_id == "lmstudio":
+            cfg = AppConfig.load(self.paths.settings_path)
+            current_model = cfg.llm_model
+            try:
+                import httpx
+                from keyless.models.providers.presets import get_preset
+
+                preset_obj = get_preset("lmstudio")
+                resp = httpx.get(f"{preset_obj.base_url.rstrip('/')}/models", timeout=2.0)
+                if resp.status_code == 200:
+                    data = resp.json().get("data") or []
+                    models = [
+                        {"value": str(item["id"]), "name": str(item["id"])}
+                        for item in data
+                        if isinstance(item, dict) and item.get("id")
+                    ]
+                else:
+                    error = f"LM Studio returned HTTP {resp.status_code}"
+            except Exception as exc:
+                error = f"LM Studio not reachable on 127.0.0.1:1234 ({exc})"
         elif preset_id == "gemini":
             models = [
                 {"value": "gemini-2.5-flash", "name": "Gemini 2.5 Flash"},

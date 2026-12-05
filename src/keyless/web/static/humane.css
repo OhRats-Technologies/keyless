@@ -273,6 +273,21 @@ svg [hidden], svg[hidden] { display: none; }
 .settings-pane input[type="checkbox"]:checked::after { left: 38px; }
 .settings-pane input[type="checkbox"]:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
 .settings-pane .btn { color: var(--ink); } .settings-pane .btn-primary { color: #fff; }
+.settings-pane .provider-card { background: linear-gradient(#f8f4e8, #e6dec9); color: var(--ink); border: 1px solid #a59c84; border-radius: 14px;
+  box-shadow: inset 0 1px 0 #fff, 0 2px 0 var(--shade); }
+.settings-pane .provider-card:hover { background: linear-gradient(#fbf8ee, #ece4d0); border-color: var(--ink-muted); }
+.settings-pane .provider-card.selected { background: linear-gradient(#fbf8ee, #efe8d6); border: 2px solid var(--teal);
+  box-shadow: inset 0 1px 0 #fff, 0 0 0 1px rgba(27, 86, 81, .18); }
+.settings-pane .provider-card strong { color: var(--ink); }
+.settings-pane .provider-card small, .settings-pane .provider-card .telemetry { color: var(--ink-muted); }
+.settings-pane .provider-card .badge { background: #dfd7c2; color: var(--ink); border-color: #a59c84; }
+.settings-pane .provider-card .badge.ok { background: #d6efe3; color: var(--lamp-deep); border-color: #6ab592; }
+.settings-pane .seg-group { padding: 5px; gap: 5px; border: 0; border-radius: 14px; background: #bdb397; box-shadow: inset 0 2px 5px rgba(70,55,20,.4), 0 1px 0 #fff; }
+.settings-pane .seg-btn { height: 38px; padding: 0 14px; border: 0; border-radius: 10px; font: 700 .88rem var(--or-font-sans); text-transform: none; letter-spacing: 0; color: var(--ink);
+  background: linear-gradient(#f8f4e8, #ddd5c0); box-shadow: inset 0 1px 0 #fff, 0 2px 0 var(--shade); }
+.settings-pane .seg-btn:hover:not(:disabled) { background: linear-gradient(#fbf8ee, #e4dcc6); color: var(--ink); }
+.settings-pane .seg-btn.active { transform: translateY(2px); font-weight: 800; color: var(--ink); background: linear-gradient(#e4dcc6, #efe8d6); box-shadow: inset 0 2px 4px rgba(70,55,20,.4); }
+.settings-pane .seg-btn.active::before { content: "\2713\00a0"; color: var(--lamp-deep); }
 .settings-nav { gap: 6px; }
 .settings-nav .nav-btn { width: 100%; justify-content: flex-start; min-height: 48px; padding: 0 18px; border-radius: 14px; color: #ede7d8; border: 1px solid rgba(255,255,255,.11); background: linear-gradient(#2b2924, #1d1b17); box-shadow: inset 0 1px 0 rgba(255,255,255,.11), 0 3px 0 #070605; font: 700 1rem var(--or-font-sans); text-transform: none; letter-spacing: 0; }
 .settings-nav .nav-btn.active { transform: translateY(2px); background: linear-gradient(#14130f, #201e19); box-shadow: inset 0 2px 5px #000; color: var(--lamp); }
