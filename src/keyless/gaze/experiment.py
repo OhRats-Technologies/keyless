@@ -214,10 +214,10 @@ def evaluate_experiment(
     """Fit the probe on training sessions, report both splits.
 
     Returns ``{"train": table, "test": table, "extractor": {...}}``.  The
-    headline comparison is ``test["top1"]`` vs ``test["baseline_top1"]``;
-    perthe model claim only survives if it wins on the
-    held-out split.  ``extractor`` records how many ids were fitted and
-    frames embedded, so an honest abstention rate is visible.
+    headline comparison is ``test["top1"]`` vs ``test["baseline_top1"]``; the
+    model claim only survives if it wins on the held-out split.  ``extractor``
+    records how many ids were fitted and frames embedded, so an honest
+    abstention rate is visible.
     """
     train = list(train_events)
     test = list(test_events)

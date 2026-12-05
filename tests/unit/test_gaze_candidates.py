@@ -12,7 +12,6 @@ from keyless.gaze.candidates import (
     deduplicate,
     iou,
     null_candidate,
-    offset_bbox,
     scale_bbox,
     to_global_bbox,
     with_null,
@@ -105,10 +104,6 @@ def test_iou_half_overlap_is_hand_computed_one_third() -> None:
 def test_iou_zero_area_and_malformed_is_zero() -> None:
     assert iou((0, 0, 0, 10), (0, 0, 10, 10)) == 0.0
     assert iou((0, 0, 10), (0, 0, 10, 10)) == 0.0
-
-
-def test_offset_bbox() -> None:
-    assert offset_bbox((10, 20, 30, 40), 5, -5) == (15, 15, 30, 40)
 
 
 def test_scale_bbox_doubles_and_rounds() -> None:

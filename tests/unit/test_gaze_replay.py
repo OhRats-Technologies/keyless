@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 
 import pytest
+from hypothesis import given, settings, strategies as st
 
 from keyless.config.paths import HOME_ENV, AppPaths, default_paths
 from keyless.gaze.collect import SessionCollector
@@ -85,6 +86,18 @@ def test_invalid_json_line_raises_schema_error(tmp_path) -> None:
         load_session(root / "broken")
 
 
+def test_unsupported_schema_version_is_rejected(tmp_path) -> None:
+    root = tmp_path / "sessions"
+    _session(root, "future", [make_event("future", 1, prediction={"top": None})])
+    meta_path = root / "future" / "meta.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    meta["schema_version"] = 1
+    meta_path.write_text(json.dumps(meta), encoding="utf-8")
+
+    with pytest.raises(SchemaError, match="unsupported schema_version"):
+        load_session(root / "future")
+
+
 def test_missing_files_are_reported(tmp_path) -> None:
     with pytest.raises(FileNotFoundError, match="session directory not found"):
         load_session(tmp_path / "absent")
@@ -154,3 +167,48 @@ def test_split_rejects_bad_fractions_and_duplicates() -> None:
         split_sessions(ids, train=-0.1, val=0.6, test=0.5)
     with pytest.raises(ValueError, match="unique"):
         split_sessions(["a", "a"], seed=0)
+
+
+def _assert_partition(split: dict[str, list[str]], ids: list[str]) -> None:
+    groups = [set(split[name]) for name in ("train", "val", "test")]
+    assert set().union(*groups) == set(ids)
+    assert sum(len(group) for group in groups) == len(ids)
+    for left, right in ((0, 1), (0, 2), (1, 2)):
+        assert groups[left].isdisjoint(groups[right])
+
+
+@given(
+    st.lists(st.integers(min_value=0, max_value=10**9), max_size=60, unique=True),
+    st.integers(min_value=0, max_value=2**31 - 1),
+)
+@settings(max_examples=200, deadline=None)
+def test_split_sessions_never_leaks_a_session(ids: list[int], seed: int) -> None:
+    names = [f"s{value}" for value in ids]
+    split = split_sessions(names, seed=seed)
+
+    _assert_partition(split, names)
+    # Ids are sorted before shuffling, so input order cannot change the split.
+    assert split_sessions(list(reversed(names)), seed=seed) == split
+
+
+@st.composite
+def _fractions(draw: st.DrawFn) -> tuple[float, float, float]:
+    train = draw(st.floats(min_value=0.0, max_value=1.0, allow_nan=False))
+    val = draw(st.floats(min_value=0.0, max_value=max(0.0, 1.0 - train), allow_nan=False))
+    return train, val, 1.0 - train - val
+
+
+@given(
+    st.lists(st.integers(min_value=0, max_value=10**9), max_size=40, unique=True),
+    _fractions(),
+    st.integers(min_value=0, max_value=2**31 - 1),
+)
+@settings(max_examples=150, deadline=None)
+def test_arbitrary_fractions_still_partition_whole_sessions(
+    ids: list[int], fractions: tuple[float, float, float], seed: int
+) -> None:
+    train, val, test = fractions
+    names = [f"s{value}" for value in ids]
+    split = split_sessions(names, train=train, val=val, test=test, seed=seed)
+
+    _assert_partition(split, names)
