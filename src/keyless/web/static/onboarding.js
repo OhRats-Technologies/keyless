@@ -50,6 +50,7 @@ export class Onboarding {
     this.doc = null;
     this.step = '';
     this._poll = null;
+    this._error = '';
     this._keys = (event) => this._onKey(event);
   }
 
@@ -66,6 +67,7 @@ export class Onboarding {
     const doc = await api('/v1/setup').catch(() => null);
     if (!doc || !doc.current) return;
     this.doc = doc;
+    this._error = '';
     this.root = document.createElement('div');
     this.root.className = 'ob';
     this.root.setAttribute('role', 'dialog');
@@ -164,6 +166,7 @@ export class Onboarding {
       <h1 class="ob-title">${esc(step.title)}</h1>
       <p class="ob-sub">${esc(step.body)}</p>
       ${step.kind === 'permissions' ? this._rowsHtml(rows) : ''}
+      ${this._error ? `<p class="ob-note" role="alert">${esc(this._error)}</p>` : ''}
       ${restart ? '<button class="ob-btn ob-primary ob-restart" type="button" data-ob-restart>Restart Keyless to apply</button>' : ''}
       <div class="ob-actions">
         <button class="ob-btn ${stepAccent ? 'ob-primary' : 'ob-ghost'}" type="button" data-ob-advance>${esc(step.primary)}</button>
@@ -207,19 +210,29 @@ export class Onboarding {
   }
 
   async _allow(button) {
+    this._error = '';
     this.card.querySelectorAll('[data-ob-allow]').forEach((other) => { other.disabled = true; });
     try {
       await api('/v1/permissions/setup/request', {
         method: 'POST',
         body: { id: button.dataset.obAllow },
       });
-    } catch {}
-    await this._refresh();
+    } catch (err) {
+      this._error = String(err.message || err);
+    }
+    await this._refresh(true);
   }
 
   async _advance() {
+    this._error = '';
     const doc = await api('/v1/setup', { method: 'POST', body: { action: 'advance' } }).catch(() => null);
-    if (!doc || !this.root) return;
+    if (!doc || !this.root) {
+      if (this.root) {
+        this._error = 'Keyless did not respond. Try again.';
+        this._render(this.doc.current);
+      }
+      return;
+    }
     this.doc = doc;
     this._render(doc.current);
   }
@@ -233,7 +246,7 @@ export class Onboarding {
     if (this._poll) { clearInterval(this._poll); this._poll = null; }
   }
 
-  async _refresh() {
+  async _refresh(force = false) {
     if (!this.root) return;
     const doc = await api('/v1/setup').catch(() => null);
     if (!doc || !this.root) return;
@@ -249,7 +262,7 @@ export class Onboarding {
       await this._advance();
       return;
     }
-    if (rowSignature(rows) !== this._rowSig) this._render(doc.current);
+    if (force || rowSignature(rows) !== this._rowSig) this._render(doc.current);
   }
 
   async _restart(button) {

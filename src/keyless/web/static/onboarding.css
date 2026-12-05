@@ -229,6 +229,13 @@
 .ob-row-action.is-primary { background: var(--ob-amber); border-color: transparent; color: #170c05; }
 .ob-row-action.is-primary:hover:not(:disabled) { background: var(--ob-amber-hi); }
 .ob-row-state { flex: none; font-size: 13.5px; color: var(--ob-dim); }
+.ob-note {
+  margin: 14px 0 0;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--ob-amber-hi);
+  max-width: 46ch;
+}
 
 /* --- done ------------------------------------------------------------------ */
 .ob-burst { position: relative; width: 140px; height: 140px; }
