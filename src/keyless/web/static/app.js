@@ -225,7 +225,7 @@ function renderView() {
   else if (state.view === 'settings') renderSettings(root);
 }
 
-// ---- HOME VIEW (humane: one big control, one screen, plain words) ------
+// ---- HOME VIEW: one key, one screen ------------------------------------
 
 function ledRing(lit, pulse) {
   let out = '';
@@ -233,16 +233,14 @@ function ledRing(lit, pulse) {
     const a = ((-225 + i * (270 / 27)) * Math.PI) / 180;
     const x = (130 + 118 * Math.cos(a)).toFixed(1);
     const y = (130 + 118 * Math.sin(a)).toFixed(1);
-    if (i < lit) out += `<circle cx="${x}" cy="${y}" r="4.6" fill="#17805a"/>`;
-    else if (i < lit + pulse) out += `<circle class="pu" style="animation-delay:${((i - lit) * 0.18).toFixed(2)}s" cx="${x}" cy="${y}" r="4.6" fill="#17805a"/>`;
-    else out += `<circle cx="${x}" cy="${y}" r="3.2" fill="#8e8670"/>`;
+    if (i < lit) out += `<circle class="lr-dot lit" cx="${x}" cy="${y}" r="4.4"/>`;
+    else if (i < lit + pulse) out += `<circle class="lr-dot pulse" style="animation-delay:${((i - lit) * 0.12).toFixed(2)}s" cx="${x}" cy="${y}" r="4.4"/>`;
+    else out += `<circle class="lr-dot" cx="${x}" cy="${y}" r="3"/>`;
   }
-  return `<svg width="100%" height="100%" viewBox="0 0 260 260" aria-hidden="true">${out}</svg>`;
+  return `<svg viewBox="0 0 260 260" aria-hidden="true">${out}</svg>`;
 }
 
-const screwSvg = (cls, deg) => `<svg class="screw ${cls}" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="#c9c0a8" stroke="#8e8670"/><circle cx="9" cy="9" r="5.5" fill="#b8ae94"/><rect x="3.5" y="7.8" width="11" height="2.4" rx="1.2" fill="#5e583f" transform="rotate(${deg} 9 9)"/></svg>`;
-const screws = () => screwSvg('a', 20) + screwSvg('b', -15) + screwSvg('c', 70) + screwSvg('d', -40);
-const micSvg = (color, off) => `<svg viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>${off ? '<path d="M4 4l16 16"/>' : ''}</svg>`;
+const micSvg = (off) => `<svg class="mic-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>${off ? '<path d="M4 4l16 16"/>' : ''}</svg>`;
 
 function timeLabel(iso) {
   const d = new Date(iso);
@@ -311,9 +309,8 @@ function renderHome(root) {
   root.innerHTML = `
     <div class="home-grid">
       <section class="chassis" aria-label="Voice">
-        ${screws()}
         <div class="ring-wrap">${ledRing(listening ? 12 : 0, listening ? 5 : 0)}
-          <button id="home-primary" class="big-btn ${listening ? 'on' : 'off'}" type="button" aria-label="${copy.button}" title="${copy.button}">${micSvg(listening ? '#fff' : '#1f2421', !listening)}</button>
+          <button id="home-primary" class="big-btn ${listening ? 'on' : 'off'}" type="button" aria-label="${copy.button}" title="${copy.button}">${micSvg(!listening)}</button>
         </div>
         ${st === 'error' ? `<p class="home-error" role="alert">${icon('alert')}<span>${copy.body(state.status.detail)}</span></p>` : ''}
         <label class="sw eyes-sw" title="Eyes">
@@ -1110,7 +1107,6 @@ function renderSimpleSettings(root) {
     : '';
   root.innerHTML = `
     <section class="chassis settings-chassis" aria-label="Settings">
-      ${screws()}
       ${setRow('Listening', always ? '“Always” listens for your voice all the time.' : '“Hold a key” keeps the microphone off until you hold the key.',
         `<fieldset class="seg" style="min-width:0"><legend style="position:absolute;left:-9999px">Listening</legend>
           <label><input type="radio" name="listen" value="always" ${always ? 'checked' : ''}><span>Always</span></label>

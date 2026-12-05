@@ -33,7 +33,6 @@ const BURST = `<div class="ob-hero"><div class="ob-burst">
     <circle class="disc" cx="60" cy="60" r="44"></circle>
     <path class="tick" d="M41 61 l13 13 l26 -28" pathLength="1"></path>
   </svg>
-  ${Array.from({ length: 12 }, (_, i) => `<i style="--a:${i * 30}deg"></i>`).join('')}
 </div></div>`;
 
 const VISUALS = {
@@ -74,7 +73,6 @@ export class Onboarding {
     this.root.setAttribute('aria-modal', 'true');
     this.root.setAttribute('aria-label', 'Set up Keyless');
     this.root.innerHTML = `
-      <div class="ob-glow"></div>
       <div class="ob-top">
         <div class="ob-pips" aria-hidden="true">${(doc.steps || []).map((step) => `<i data-step="${esc(step.id)}"></i>`).join('')}</div>
         <button class="ob-close" type="button" aria-label="Close">Not now</button>
