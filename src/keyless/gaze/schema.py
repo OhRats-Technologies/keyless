@@ -1,4 +1,4 @@
-"""Gaze v2 event schema v0 (GREENFIELD.md §7.1).
+"""Gaze v2 event schema v0.
 
 One event is one observation of the whole loop: the frame the cameras saw, the
 candidate set the screen offered, the model's target distribution, and what the

@@ -70,7 +70,7 @@ case "$cmd" in
     fi
     ;;
 
-  ui|lab)
+  ui)
     exec "$KEYLESS" ui "$@"
     ;;
 

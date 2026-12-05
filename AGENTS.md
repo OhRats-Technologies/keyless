@@ -12,33 +12,24 @@ The greenfield work lives on `alt` (renamed from `greenfield/gaze-v2` on
 2026-11-23) and is **not** on `main`. GitHub holds exactly `main` and `alt`.
 
 - `main` / `origin/main` = `5bad72c` (Noah's last commit).
-- `alt` = branch tip (single-cursor overlay + old-model deletion + Gaze v2 plan + probe harness + synthetic lab).
+- `alt` = branch tip.
 - `legacy-gaze-v1` tag / `legacy/gaze-v1` branch = `641d055` (pre-deletion audit snapshot).
 
 Do not merge to `main` unless the user explicitly asks.
 
 ## Read in this order
 
-1. **`docs/GREENFIELD.md`** — the approved direction, pillars, theory, proofs, architecture decision, data flywheel, phases, metrics, kill criteria, references.
-2. **`docs/decisions.md` → D11** — the short architecture decision record.
-3. **`docs/architecture.md`** — platform/UI organization; the gaze sections are superseded by `GREENFIELD.md`.
-4. **`docs/file-map.md`** — where code lives and what changed.
-5. **`.agents/skills/keyless-engine/SKILL.md`** — restart/probe the control plane.
-6. **`.agents/skills/macos-app-rebuild/SKILL.md`** — build/install/sign the SwiftUI host.
-7. **`docs/platform-matrix.md`** — per-OS capability status.
-8. **`CONCERNS.md`** — historical concerns; not a plan.
+1. **`.agents/skills/keyless-engine/SKILL.md`** — restart/probe the control plane.
+2. **`.agents/skills/ohrats-ui/SKILL.md`** and **`.agents/skills/permissions-flow/SKILL.md`** — before touching UI or permissions.
 
-OpenSpec is initialized in `openspec/`: change proposals, task lists, and
-verifiable requirement deltas live there. Hierarchy: `docs/GREENFIELD.md`
-owns direction, theory, phases, and kill criteria; `openspec/` holds the
-machine-checkable layer and must cite GREENFIELD sections, never compete
-with them. Start work with the `openspec-propose` skill; never restate
-GREENFIELD content in specs.
+The source states behavior. Do not add status, file-map, or changelog-style
+docs: they drift. `openspec/` holds change proposals and verifiable
+requirement deltas. Start work with the `openspec-propose` skill.
 
 ## State docs
 
-There is no handoff or live-state file. This file's "Current state" and "Next
-tasks" are the handoff; keep them true. History lives in git.
+This file's "Current state" and "Next tasks" are the handoff; keep them true.
+History lives in git.
 
 ## Non-negotiable rules
 
@@ -49,31 +40,30 @@ tasks" are the handoff; keep them true. History lives in git.
 5. **The mouse is a teacher.** Natural clicks and corrections are labels. `steer to mouse` is a UI mode switch, never a global calibration anchor.
 6. **Data flywheel first.** No model work before `keyless.gaze.collect` + replay + metrics exist.
 7. **The app must start voice-only.** If no gaze publisher exists, the daemon prints a notice and runs voice. Do not restore a calibration-file startup gate.
-8. **Proofs, baselines, kill criteria.** Every model claim needs a baseline, a session-held-out metric, and a falsifier in `GREENFIELD.md` §9–10.
+8. **Proofs, baselines, kill criteria.** Every model claim needs a baseline, a session-held-out metric, and a falsifier (the condition that kills the claim).
 9. **No universal architecture claims.** "Provably best" is conditional; state the assumptions.
-10. **UI changes are verified by sight, and aesthetics is a requirement.** Before reporting any UI change done, restart the daemon, load the page in a browser (Claude Browser pane at `http://127.0.0.1:8766`), trigger every state you touched (empty, error, with/without optional parts, dark and light), and look at a screenshot. Check for layout shift, `hidden` attributes overridden by `display`, shouty uppercase buttons, redundant controls, and empty boxes. Fix what looks bad before showing the user. Messages that ask the user to do something are structured UI (one row per item, status, and its own action button), never a text blob with unicode bullets. Read `.agents/skills/ohrats-ui/SKILL.md` (one primary action per surface, sentence case, no unicode separators, no decoration) and `.agents/skills/permissions-flow/SKILL.md` (Accessibility only, never Input Monitoring; one pane at a time; restart hint) before touching UI or permissions. Also consult the design guidance (`mcp__claude-artifacts__guide` topic `design`) when building new UI. For native macOS UI that mimics a reference (e.g. Hex's permission guide in `~/Projects/hex`), read the reference source first and compare the render.
+10. **UI changes are verified by sight, and aesthetics is a requirement.** Before reporting any UI change done, restart the daemon, load the page in a browser (Claude Browser pane at `http://127.0.0.1:8766`), trigger every state you touched (empty, error, with/without optional parts, dark and light), and look at a screenshot. Check for layout shift, `hidden` attributes overridden by `display`, shouty uppercase buttons, redundant controls, and empty boxes. Fix what looks bad before showing the user. Messages that ask the user to do something are structured UI (one row per item, status, and its own action button), never a text blob with unicode bullets. Read `.agents/skills/ohrats-ui/SKILL.md` (one primary action per surface, sentence case, no unicode separators, no decoration) and `.agents/skills/permissions-flow/SKILL.md` (Accessibility only, never Input Monitoring; one pane at a time; restart hint) before touching UI or permissions. Also consult the design guidance (`mcp__claude-artifacts__guide` topic `design`) when building new UI. 
 
 ## Current state (2026-11-23)
 
 - Legacy model deleted: `calibrator.py`, `geo_gaze.py`, `online_learner.py`, `cursor_gimbal.py`, click harvester, calibration overlay, gaze-dot overlay, screen cursor, recenter/steer routes, calibration paths and migrations.
 - New seam: `src/keyless/gaze/` (`GazeFrame`, `GazeSource`, `SharedMemoryGazeSource`, `run_gaze_loop`).
-- Flywheel CLIs exist and work: `keyless gaze record|replay|eval-candidates|probe|lab`. Schema v0 events, `SessionCollector`, replay + metrics, `CandidateGenerator` (AX/DOM/OCR/visual), nearest-pixel baseline, Keyless Lab Qt UI.
+- Flywheel CLIs exist and work: `keyless gaze record|replay|eval-candidates|probe`. Schema v0 events, `SessionCollector`, replay + metrics, `CandidateGenerator` (AX/DOM/OCR/visual), nearest-pixel baseline.
 - Probe harness: `gaze/experiment.py` + `gaze probe` CLI (frozen-embedding head vs `baseline_top1`, session-level split, explicit beats/falsified verdict). No backbone wired yet.
-- Synthetic 3D lab: `experiments/synth_lab/` — Blender fake person + monitor UI with exact ground truth feeding the real OCR pipeline; 100% candidate recall; probe verdict exercised end-to-end. Dev-time only, not a runtime dep.
-- Live-preview policy (user decision 2026-11-23, GREENFIELD §6.3 + Appendix C.5): predictions displayed in real time from Phase 1 with whatever scorer exists, display-only; frozen-eval gate for online updates deferred to Phase 4; reversibility always required.
-- OpenSpec initialized (`openspec/`): change proposals + verifiable requirement deltas; GREENFIELD.md stays the north star.
+- Live-preview policy (user decision 2026-11-23): predictions displayed in real time from Phase 1 with whatever scorer exists, display-only; frozen-eval gate for online updates deferred to Phase 4; reversibility always required.
+- OpenSpec initialized (`openspec/`): change proposals + verifiable requirement deltas.
 - Daemon: attaches to the shared-memory gaze channel if present; otherwise voice-only. No in-process model. **No real gaze source publishes to that channel yet — that is the current gap.**
 - Single cursor: `src/keyless/platform/macos/pointer_mode.py` + `src/keyless/platform/cua/agent_cursor.py`.
-- UI: Qt and SwiftUI calibration copy replaced with "Gaze engine v2 / voice ready"; no calibration gate.
-- Tests: Python unit/UI suite passes (excluding the known ARM packaging/release failures and the pre-existing Unix-socket path test). Swift release build passes.
+- UI: one web UI (`src/keyless/web/static/`) served by the daemon on `127.0.0.1:8766`; macOS menu-bar item via `keyless ui`. No Qt or SwiftUI.
+- Tests: Python suite passes (excluding the known ARM packaging/release failures and the pre-existing Unix-socket path test).
 
 ## Next tasks (in order)
 
 1. **Live gaze source** — webcam → MediaPipe face/iris landmarks → gaze pixel (cold-start mapping from natural clicks, no dot grid) → publish to the shared-memory channel. This is the only missing input for live preview.
-2. **Live preview loop + UI** — throttled screen capture → `CandidateGenerator` → nearest-candidate scorer → overlay highlight of top-1/top-3, display-only; every frame/click logged as a schema-v0 session (GREENFIELD §6.3 Live preview).
+2. **Live preview loop + UI** — throttled screen capture → `CandidateGenerator` → nearest-candidate scorer → overlay highlight of top-1/top-3, display-only; every frame/click logged as a schema-v0 session.
 3. **Real sessions, real gate** — record natural sessions on this machine; run `gaze eval-candidates` (Phase 1 gate >95% recall on real clicks) and `gaze replay`/`gaze probe` against `baseline_top1`.
 4. **Candidate generator recall gate** — must clear >95% on real sessions, not just synthetic.
-5. **Offline target scorer** — two-tower model from `GREENFIELD.md` §6.3; EG2 wrapper implementing the `EmbeddingExtractor` protocol; baseline against nearest-candidate-to-pixel.
+5. **Offline target scorer** — two-tower model; EG2 wrapper implementing the `EmbeddingExtractor` protocol; baseline against nearest-candidate-to-pixel.
 6. **Temporal + uncertainty** — only after the offline scorer beats the baseline.
 7. **Online adaptation / DAgger** — from Phase 4, with the frozen held-out gate; reversible updates.
 
@@ -97,10 +87,6 @@ curl -s -X POST http://127.0.0.1:8766/v1/start
 
 # Logs
 tail -f ~/Library/Logs/Keyless/daemon.log
-
-# SwiftUI host
-cd packaging/macos && swift build -c release
-# install/sign/relaunch: see .agents/skills/macos-app-rebuild/SKILL.md
 ```
 
 ## Where things live
@@ -115,8 +101,7 @@ cd packaging/macos && swift build -c release
 | Control plane | `src/keyless/ipc/control.py` |
 | Voice routing | `src/keyless/router/`, `src/keyless/audio/` |
 | UI detector / candidates | `src/keyless/vision/ui_detector.py` |
-| SwiftUI host | `packaging/macos/` |
-| Plan / theory | `docs/GREENFIELD.md` |
+| Web UI | `src/keyless/web/` |
 
 ## Handoff checklist
 

@@ -13,7 +13,7 @@ Use this workflow to improve Keyless's local agent performance over time without
 
 - **Keep prompts short.** Pi + Strata relies on a small prompt to avoid prefill spikes and protect the 64 GB RAM budget. Prefer removing ambiguity or tightening a checklist over adding long prose.
 - **Target observed failures.** Every edit must address a concrete signature in `dream-digest.md` (e.g., wrong pytest flags, forgotten `SettingSpec` parity, UI golden drift).
-- **Never weaken invariants.** Do not disable tests, loosen AST import guards, or bypass `GREENFIELD.md` kill criteria to make a policy score higher.
+- **Never weaken invariants.** Do not disable tests, loosen AST import guards, or bypass model kill criteria to make a policy score higher.
 - **One logical policy change per promotion.** Commit the skill edit together with the updated `.agents/harness/policy-ledger.jsonl` entry so every policy revision is auditable and reversible.
 
 ## Commands

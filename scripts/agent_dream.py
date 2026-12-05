@@ -529,7 +529,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     p_eval = sub.add_parser("eval", help="Run deterministic repo invariant evaluator")
-    p_eval.add_argument("--no-ui", action="store_true", help="Skip Qt UI golden tests")
+    p_eval.add_argument("--no-ui", action="store_true", help="Skip UI tests")
 
     p_run = sub.add_parser("run", help="Run a local Pi+Strata task and record a trace")
     p_run.add_argument("task", help="Prompt/task for the local agent")
@@ -542,7 +542,7 @@ def main(argv: list[str] | None = None) -> int:
 
     p_prom = sub.add_parser("promote", help="Monotonically promote current skills policy if score >= best")
     p_prom.add_argument("--note", default="", help="Short rationale for this policy revision")
-    p_prom.add_argument("--no-ui", action="store_true", help="Skip Qt UI golden tests")
+    p_prom.add_argument("--no-ui", action="store_true", help="Skip UI tests")
 
     args = parser.parse_args(argv)
 

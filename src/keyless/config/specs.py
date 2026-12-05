@@ -58,7 +58,7 @@ _UPDATE_CHANNELS = ("stable", "prerelease")
 
 @dataclass(frozen=True)
 class SettingSpec:
-    """One editable setting, shared by the Qt settings pane and HTTP clients."""
+    """One editable setting, shared by the settings UI and HTTP clients."""
 
     key: str
     value_type: str

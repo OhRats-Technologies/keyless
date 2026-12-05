@@ -767,7 +767,7 @@ gaze_app = typer.Typer(
 )
 app.add_typer(gaze_app, name="gaze")
 
-# (metric key, display label): the labels are the ones the GREENFIELD §9 table uses.
+# (metric key, display label): the labels are the ones thetable uses.
 _GAZE_METRIC_ROWS = (
     ("candidate_recall@3", "candidate_recall@3"),
     ("top1", "top1"),
@@ -1024,7 +1024,7 @@ def gaze_probe(
     """Frozen-embedding linear probe versus the nearest-candidate baseline.
 
     Fits per-candidate class centroids on training sessions and scores
-    session-held-out sessions (GREENFIELD.md §6.3, §9).  The backbone
+    session-held-out sessions.  The backbone
     hypothesis survives only if test ``top1`` beats test ``baseline_top1``;
     this command prints that verdict, nothing more.
     """
@@ -1102,7 +1102,7 @@ def gaze_probe(
         console.print(
             "[yellow]Probe does NOT beat baseline_top1 on held-out sessions — "
             "this backbone/feature hypothesis is falsified at this stage "
-            "(GREENFIELD.md §9)[/yellow]"
+            "[/yellow]"
         )
 
 
@@ -1152,7 +1152,7 @@ def gaze_eval_candidates(
     """Measure candidate recall against real logged clicks (Phase 1 gate).
 
     Recall is geometric: a click is covered when any logged candidate bbox
-    contains the click point.  The >95% gate is GREENFIELD.md §9: below it,
+    contains the click point.  The >95% gate is: below it,
     perception is the bottleneck and model work must wait.
     """
     from keyless.config.paths import current_paths
@@ -1245,7 +1245,7 @@ def gaze_eval_candidates(
     else:
         console.print(
             "[yellow]PHASE 1 GATE NOT MET — fix perception before Phase 2 modeling "
-            "(GREENFIELD.md §9)[/yellow]"
+            "[/yellow]"
         )
 
 

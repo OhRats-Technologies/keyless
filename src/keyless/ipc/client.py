@@ -1,8 +1,6 @@
 """Typed stdlib client for the loopback control plane.
 
-Every first-party shell talks to the engine through these methods instead of
-re-implementing HTTP. ``HttpSessionController`` adapts the client to the
-``SessionController`` protocol used by the Qt window.
+Stdlib HTTP helpers for talking to the engine.
 """
 
 from __future__ import annotations

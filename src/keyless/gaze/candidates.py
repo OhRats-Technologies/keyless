@@ -1,4 +1,4 @@
-"""Canonical candidates and coordinate geometry (GREENFIELD.md §6, §7.1).
+"""Canonical candidates and coordinate geometry.
 
 A *candidate* is any region the screen offers as a possible target: an
 accessibility node, a DOM element, an OCR word, or a visual contour.  Every

@@ -122,9 +122,8 @@ def _prune_retired_models() -> None:
 def create_control_server(paths: "AppPaths | None" = None):  # type: ignore[name-defined]
     """Engine-owned control plane with the schema-v1 UI contract registered.
 
-    Every host (headless ``keyless serve``, the Qt shell) gets this factory
-    instead of wiring the builder itself, so no shell can forget the contract
-    and no engine module imports ``keyless.ui``. The ``ControlServer`` itself
+    Every host gets this factory instead of wiring the builder itself, so the
+    contract is never forgotten. The ``ControlServer`` itself
     keeps the builder injectable so tests can exercise the 503 path.
     """
     from keyless.ipc.control import ControlServer
@@ -232,7 +231,7 @@ def run_combined_daemon(
 
     gaze_reader = None
     audio_svc: UnifiedAudioService | None = None
-    ptt_mon = None  # EvdevHotkeyMonitor on Linux; None on macOS (SwiftUI host owns PTT)
+    ptt_mon = None  # EvdevHotkeyMonitor on Linux; None on macOS
     active_listener: ActiveVoiceListener | None = None
     speaker = None
     stt = None
@@ -544,10 +543,9 @@ def run_combined_daemon(
                     _prewarm_gaze_vlm()
 
                 if current_host() == "macos":
-                    # macOS PTT via CGEventTap lands with the SwiftUI host;
-                    # voice runs always-on here until the tap ships.
-                    out.print("[yellow]PTT hotkey is handled by the SwiftUI host on macOS; "
-                              "using always-on voice in the engine.[/yellow]")
+                    # No macOS PTT tap yet; voice runs always-on.
+                    out.print("[yellow]PTT hotkey is not available on macOS; "
+                              "using always-on voice.[/yellow]")
                     ptt_mon = None
                 else:
                     from keyless.platform.linux.hotkeys import EvdevHotkeyMonitor, resolve_hotkey_code

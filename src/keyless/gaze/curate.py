@@ -1,6 +1,6 @@
 """Pure-Python session inspection and atomic dataset curation (Gaze v2).
 
-No Qt or UI imports live here so curation logic can be driven from the Lab UI,
+No UI imports live here so curation logic can be driven from the web UI,
 CLI scripts, or offline pipelines with identical invariants:
 - Every edited event is validated with :func:`validate_event` before touching disk.
 - ``events.jsonl`` and ``meta.json`` are rewritten atomically (temp + replace).
@@ -345,7 +345,7 @@ __all__ = [
 
 @dataclass(frozen=True)
 class LabEnvironmentStatus:
-    """Host capability and local service snapshot for Keyless Lab."""
+    """Host capability and local service snapshot for the web UI."""
 
     host: str
     input_group_active: bool

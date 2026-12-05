@@ -10,12 +10,12 @@ description: >-
 
 # Keyless engine control plane
 
-The engine is a separate Python process from the SwiftUI app. The app talks to
+The engine is a Python process that serves the web UI. The UI talks to
 it over loopback HTTP on port **8766** (configurable with `--port`). The CLI
 entry point is `keyless = keyless.main:app` (Typer), run from the project venv.
 
-Read `docs/GREENFIELD.md` and `AGENTS.md` before changing gaze behavior.
-The legacy calibration/regression engine was removed on `greenfield/gaze-v2`.
+Read `AGENTS.md` before changing gaze behavior.
+The legacy calibration/regression engine was removed.
 
 ## Start / restart
 
@@ -30,8 +30,7 @@ curl -s http://127.0.0.1:8766/v1/status
 
 Always restart the server after editing route code (e.g. adding `/v1/config`) —
 a running server keeps the old route table and will return 404/empty data.
-The SwiftUI Settings page reads `/v1/config` and `/v1/doctor`; if those changed,
-restart the engine **before** rebuilding the app.
+The web Settings page reads `/v1/config` and `/v1/doctor`; reload the page after restarting.
 
 ## Endpoints (src/keyless/ipc/control.py)
 
@@ -95,7 +94,7 @@ TCC grant shows up here first.
 
 ## Config keys the UI binds to
 
-These exist in `/v1/config` and are used by the SwiftUI Settings form:
+These exist in `/v1/config` and are used by the Settings page:
 `camera_mode`, `action_backend`, `ptt_hotkey`, `always_on_voice`,
 `require_command_prefix`, `enable_pop_click`, `gaze_cursor_control`,
 `gaze_cursor_overlay`, `llm_provider`, `llm_model`, `acp_agent_id`,
@@ -108,7 +107,7 @@ These exist in `/v1/config` and are used by the SwiftUI Settings form:
 ## Gotchas
 
 - `/v1/config` is a **full object** on GET and a **partial patch** on POST.
-  The Swift bridge `saveConfig(_:)` posts one key at a time and refreshes.
+  The web UI posts one key at a time and refreshes.
 - The engine does not auto-restart the app, and the app does not auto-restart
   the engine. Treat them as independent processes.
 - `lsof -ti tcp:8766` is the safest way to find the server; do not kill by
@@ -118,4 +117,4 @@ These exist in `/v1/config` and are used by the SwiftUI Settings form:
 - The pinned Parakeet speech model is downloaded by `POST /v1/models/download`
   on a daemon thread; poll `GET /v1/models` for `{state, percent, bytes_done}`
   or read `GET /v1/setup` → `model`. `POST /v1/models/cancel` is cooperative
-  and leaves `.partial` files resumable. Both shells gate setup on this.
+  and leaves `.partial` files resumable. Onboarding gates on this.

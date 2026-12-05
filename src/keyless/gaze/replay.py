@@ -1,4 +1,4 @@
-"""Deterministic replay of recorded sessions (GREENFIELD.md §7.3).
+"""Deterministic replay of recorded sessions.
 
 Replay reads what :mod:`keyless.gaze.collect` wrote, validates every event with
 the shared schema, and returns events in timestamp order so two runs over the

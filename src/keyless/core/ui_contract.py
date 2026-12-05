@@ -1,11 +1,10 @@
-"""Schema-v1 UI contract: the engine-owned screen document every shell renders.
+"""Schema-v1 UI contract: the engine-owned screen document the web UI renders.
 
-Pure Python — no Qt imports, no I/O. The builder takes plain dictionaries that
+Pure Python, no I/O. The builder takes plain dictionaries that
 the control plane already has (capabilities, doctor, config, history, model,
 setup, status, setting specs) and returns one JSON-serialisable document.
 
-The renderer surface is a closed set of six row kinds (see
-``docs/plans/ui-unification-goal.md``):
+The renderer surface is a closed set of six row kinds :
 
     status      title, state (ok|warn|bad|idle), detail?
     action      title, action, style (primary|link), enabled
@@ -19,8 +18,7 @@ a row exists only when the matching ``CapabilityReport`` entry is available or
 degraded. Missing features are omitted, never rendered as disabled imitations.
 
 The screen document lives here; the action registry lives in the engine
-(``keyless.ipc.control``). That split keeps ``control.py`` free of
-``keyless.ui`` imports while the control plane still serves a complete UI
+(``keyless.ipc.control``). That split lets the control plane serve a complete UI
 contract through the injected ``ui_contract_builder``.
 """
 

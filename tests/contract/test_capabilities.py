@@ -101,7 +101,6 @@ def test_detect_capabilities_non_linux_probes_real_backends() -> None:
         CapabilityStatus.NEEDS_PERMISSION,
         CapabilityStatus.UNAVAILABLE,
     )
-    assert report.get(Capability.SWIFTUI) is not None
 
 
 def test_capability_report_serializes_for_doctor() -> None:

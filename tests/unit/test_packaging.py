@@ -106,10 +106,6 @@ def test_macos_probes_real_backends_no_click(tmp_path: Path) -> None:
         CapabilityStatus.NEEDS_PERMISSION,
         CapabilityStatus.UNAVAILABLE,
     )
-    assert report.status("swiftui") in (
-        CapabilityStatus.AVAILABLE,
-        CapabilityStatus.UNAVAILABLE,
-    )
     # Never synthesize input in tests: construction is the contract.
     backend = macOSPointerBackend()
     assert hasattr(backend, "move_absolute")

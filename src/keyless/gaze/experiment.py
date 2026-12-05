@@ -1,7 +1,7 @@
 """Stage-2 experiment harness: frozen embeddings + a label-free linear head.
 
 This is the first model-shaped step of the Gaze v2 flywheel, deliberately
-the weakest possible one (GREENFIELD.md §6.3 scorer, §9 kill criteria):
+the weakest possible one:
 
 1. A *frozen* extractor turns one candidate, given the whole frame, into a
    fixed-length numeric feature vector.  Nothing here trains it.  Embedding-
@@ -215,7 +215,7 @@ def evaluate_experiment(
 
     Returns ``{"train": table, "test": table, "extractor": {...}}``.  The
     headline comparison is ``test["top1"]`` vs ``test["baseline_top1"]``;
-    per GREENFIELD.md §9 the model claim only survives if it wins on the
+    perthe model claim only survives if it wins on the
     held-out split.  ``extractor`` records how many ids were fitted and
     frames embedded, so an honest abstention rate is visible.
     """

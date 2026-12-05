@@ -18,10 +18,7 @@ did not:
    ``tccutil reset <service> <bundle-id>`` + re-prompt, plus one-time cleanup
    of retired bundle IDs so Settings never lists duplicate Keyless rows.
 
-This module ports the probe/reset half to Python (ctypes only, no pyobjc
-required). The floating guide + drag tile live in the SwiftUI host
-(``packaging/macos/Keyless/PermissionGuide.swift``), which calls the same
-pane URLs and preflight semantics.
+Probe and reset are done in Python (ctypes only, no pyobjc required).
 """
 
 from __future__ import annotations

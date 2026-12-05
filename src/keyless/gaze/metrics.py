@@ -1,4 +1,4 @@
-"""Offline decision metrics for gaze sessions (GREENFIELD.md §9).
+"""Offline decision metrics for gaze sessions.
 
 Every function takes an iterable of schema-v0 events (already validated) and is
 pure: no model, no training, no legacy calibration.  Metrics return ``None``

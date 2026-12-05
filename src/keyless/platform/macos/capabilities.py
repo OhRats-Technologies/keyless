@@ -1,13 +1,4 @@
-"""macOS capability report: real probes for the native backends + SwiftUI host.
-
-Shared-engine + per-OS hosts:
-
-- Linux host: PySide6 Qt shell.
-- macOS host: native SwiftUI app in ``packaging/macos/`` talking to the Python
-  engine over the loopback control plane (``keyless serve``).
-
-Each row is probed — nothing is assumed from the OS name.
-"""
+"""macOS capability report: each row is probed, nothing is assumed from the OS name."""
 
 from __future__ import annotations
 
@@ -19,7 +10,7 @@ from keyless.platform.base import (
     PermissionInfo,
     PermissionState,
 )
-from keyless.platform.capabilities import Capability, CapabilityReport, probe_cua_driver, probe_swiftui
+from keyless.platform.capabilities import Capability, CapabilityReport, probe_cua_driver
 
 
 def _available(name: str, detail: str) -> CapabilityInfo:
@@ -115,12 +106,9 @@ def detect() -> CapabilityReport:
         "Open System Settings > Privacy & Security > Accessibility.",
     ))
     report.set(_available(Capability.PERMISSIONS.value, "TCC rows (Camera/Mic/Screen/AX/Input Monitoring) are probed."))
-    # Tray/menu bar is the SwiftUI MenuBarExtra host.
-    report.set(_available(Capability.TRAY.value, "Native MenuBarExtra host in packaging/macos."))
-    report.set(_available(Capability.OVERLAY.value, "NSPanel click-through pill (GazeOverlayPanel)."))
     report.set(_available(Capability.AUTOSTART.value, "LaunchAgent party.ohrats.keyless.plist."))
     report.set(_available(Capability.SINGLE_INSTANCE.value, "Unix socket + lock."))
-    report.set(_available(Capability.NOTIFICATIONS.value, "UserNotifications via SwiftUI host."))
+    report.set(_available(Capability.NOTIFICATIONS.value, "UserNotifications."))
     report.set(_available(Capability.BROWSER_BRIDGE.value, "Firefox WebExtension bridge on loopback."))
     try:
         import importlib.util
@@ -136,7 +124,6 @@ def detect() -> CapabilityReport:
     except Exception as exc:
         report.set(_unavailable(Capability.LLM_PROVIDER.value, f"Provider probe failed: {exc}"))
 
-    report.set(probe_swiftui(platform_name="darwin"))
     report.set(probe_cua_driver())
 
     from keyless.platform.macos.permissions import check_permission
@@ -158,9 +145,6 @@ def detect() -> CapabilityReport:
         ),
         "input_injection": _info("accessibility", "Grant Accessibility for CGEvent input."),
         "hotkey": _info("input_monitoring", "Grant Input Monitoring for PTT."),
-        "native_host": PermissionInfo("native_host", PermissionState.GRANTED,
-                                      "SwiftUI host sources present.",
-                                      "Build packaging/macos on macOS 14+."),
     }
     # Keep human actions on each row even when the probe already filled them.
     report.permissions["camera"] = PermissionInfo(

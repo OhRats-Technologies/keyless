@@ -276,7 +276,7 @@ def test_baseline_evaluate_substitutes_top_without_mutating() -> None:
     assert result["hit@25"] == 0.5
 
 
-# --- GREENFIELD §5.1 ----------------------------------------------------
+# -------------------------------------------------------
 
 
 def test_pixel_mse_is_not_decision_sufficient() -> None:

@@ -10,7 +10,7 @@ about 10 s per display. Compared with a dot grid this yields
   with the gaze weights, then projected onto the no-overlap constraint set
   (``displays.place_displays``).
 
-This is a short warm-up training set (GREENFIELD §6.3 "Cold start"), never a
+This is a short warm-up training set, never a
 startup gate and never a global offset. Its solution becomes the prior of the
 online learner (``learner.GazeLearner``); natural clicks refine it from there.
 

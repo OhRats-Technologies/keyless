@@ -48,7 +48,7 @@ def ensure_runtime(*, force: bool = False) -> Path:
                 [
                     str(venv / "bin" / "python"),
                     "-c",
-                    "import keyless, PySide6, onnx_asr, keyring; "
+                    "import keyless, onnx_asr, keyring; "
                     "from importlib.metadata import version; version('mediapipe'); version('sounddevice')",
                 ],
                 check=True,
@@ -102,7 +102,7 @@ def ensure_runtime(*, force: bool = False) -> Path:
         [
             str(bin_dir / "python"),
             "-c",
-            "import keyless, PySide6, onnx_asr, keyring; "
+            "import keyless, onnx_asr, keyring; "
             "from importlib.metadata import version; version('mediapipe'); version('sounddevice'); "
             "print('bundled runtime ok')",
         ]

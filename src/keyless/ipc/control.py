@@ -1,10 +1,7 @@
-"""Loopback control plane shared by the Qt shell and the native SwiftUI host.
+"""Loopback control plane serving the web UI.
 
-The Python engine is headless: ``keyless serve`` exposes a localhost-only HTTP
-API that any first-party UI host can drive. The Linux PySide6 shell uses it
-indirectly today (via DaemonController); the macOS SwiftUI host in
-``packaging/macos/`` uses it over URLSession. No auth beyond loopback bind —
-bind 127.0.0.1 only and never 0.0.0.0.
+``keyless serve`` exposes a localhost-only HTTP API. No auth beyond loopback
+bind: bind 127.0.0.1 only and never 0.0.0.0.
 
 Endpoints (all JSON):
   GET  /v1/status       -> {state, detail}
@@ -28,20 +25,17 @@ Endpoints (all JSON):
   POST /v1/models/cancel   -> cooperative stop; partial files stay resumable
   GET  /v1/audio/devices -> mic inputs enumerated from the host runtime
   GET  /v1/cameras/devices -> cameras enumerated from the host platform layer
-  GET  /v1/runtime    -> python executable + args for native-host launches
+  GET  /v1/runtime    -> python executable + args for relaunching the engine
 
 Setup is engine-owned: the step order and persisted step come from
-``keyless.core.onboarding.OnboardingFlow`` — the same state machine every shell
-uses — so every shell sees one canonical flow.
+``keyless.core.onboarding.OnboardingFlow``.
 
-Two UI layers stay separate on purpose. The *screen document* (schema v1) is
-built by ``keyless.ui.contract.build_ui_state`` and injected through
-``self.ui_contract_builder``; until a host registers it, ``GET /v1/ui/state``
-returns 503. The *action registry* lives here because it only needs engine
-state (controller, config specs, setup flow, doctor) and must not import
-``keyless.ui`` at any depth. Hosts that want different side effects can inject
-``self.ui_action_handler`` instead.
+The *screen document* (schema v1) is built by ``keyless.core.ui_contract`` and
+injected through ``self.ui_contract_builder``; until a host registers it,
+``GET /v1/ui/state`` returns 503. The *action registry* lives here. Hosts that
+want different side effects can inject ``self.ui_action_handler`` instead.
 """
+
 
 from __future__ import annotations
 
@@ -135,8 +129,7 @@ class ControlServer:
         self._event_streams: set[BaseHTTPRequestHandler] = set()
         self._event_lock = threading.Lock()
         self._events_stop = threading.Event()
-        # Injected by a UI host (`keyless serve`, `run_ui`). The engine keeps
-        # zero `keyless.ui` imports; see the module docstring for the split.
+        # Injected by the host; see the module docstring.
         self.ui_contract_builder = None
         self.ui_action_handler = None
         self._gaze_manager = None

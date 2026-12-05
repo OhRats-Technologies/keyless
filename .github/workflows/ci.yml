@@ -18,7 +18,7 @@ jobs:
         with:
           version: "0.13.5"
           enable-cache: true
-      - name: Install Linux runtime libraries for Qt and audio
+      - name: Install Linux runtime libraries for audio
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \

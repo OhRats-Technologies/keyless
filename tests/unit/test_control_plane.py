@@ -1,4 +1,4 @@
-"""SwiftUI capability + loopback control plane contract."""
+"""macOS capability + loopback control plane contract."""
 
 from __future__ import annotations
 
@@ -7,45 +7,13 @@ import urllib.request
 from pathlib import Path
 
 from keyless.platform.base import CapabilityStatus
-from keyless.platform.capabilities import Capability, detect_capabilities, probe_swiftui
-
-ROOT = Path(__file__).resolve().parents[2]
+from keyless.platform.capabilities import Capability, detect_capabilities
 
 
-def test_swiftui_probe_finds_packaged_sources_on_linux() -> None:
-    info = probe_swiftui(platform_name="linux", host_sources=ROOT / "packaging" / "macos")
-    assert info.name == Capability.SWIFTUI.value
-    # Linux can never run the host, but sources must exist for Mac builds.
-    assert info.status is CapabilityStatus.UNAVAILABLE
-    assert "macOS only" in info.detail
 
-
-def test_swiftui_probe_reports_missing_toolchain(tmp_path: Path) -> None:
-    empty = tmp_path / "macos"
-    (empty / "Keyless").mkdir(parents=True)
-    (empty / "Keyless" / "KeylessApp.swift").write_text("// stub")
-    info = probe_swiftui(platform_name="darwin", swiftc=None, host_sources=empty)
-    # Depends on host: if swift exists this may be AVAILABLE; either way honest.
-    assert info.name == "swiftui"
-    assert info.status in (CapabilityStatus.AVAILABLE, CapabilityStatus.UNAVAILABLE)
-
-
-def test_swiftui_probe_missing_sources_is_unavailable(tmp_path: Path) -> None:
-    info = probe_swiftui(
-        platform_name="darwin", swiftc="/usr/bin/swiftc", host_sources=tmp_path / "empty"
-    )
-    assert info.status is CapabilityStatus.UNAVAILABLE
-
-
-def test_linux_report_includes_swiftui_row() -> None:
-    report = detect_capabilities(platform_name="linux")
-    assert report.get(Capability.SWIFTUI) is not None
-
-
-def test_macos_report_probes_swiftui_honestly() -> None:
+def test_macos_report_probes_backends() -> None:
     report = detect_capabilities(platform_name="darwin")
     assert report.platform == "macos"
-    assert report.get(Capability.SWIFTUI) is not None
     # Engine backends are really probed (Hex-style), never blanket stubs.
     assert report.status(Capability.POINTER) in (
         CapabilityStatus.AVAILABLE,
@@ -57,7 +25,6 @@ def test_macos_report_probes_swiftui_honestly() -> None:
         CapabilityStatus.UNAVAILABLE,
     )
     assert "camera" in report.permissions
-    assert "native_host" in report.permissions
 
 
 def test_macos_permission_probes_are_honest() -> None:
@@ -95,7 +62,6 @@ def test_control_plane_roundtrip(tmp_path: Path) -> None:
         assert "state" in status
         caps = get("/v1/capabilities")
         assert "capabilities" in caps
-        assert "swiftui" in caps["capabilities"]
         history = get("/v1/history?limit=2")
         assert "actions" in history
     finally:

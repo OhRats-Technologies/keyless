@@ -1,4 +1,4 @@
-"""Live session recorder for the Gaze v2 data flywheel (GREENFIELD.md §7).
+"""Live session recorder for the Gaze v2 data flywheel.
 
 Wires real interaction events (clicks, voice commands, optional gaze frames)
 together with the unified :class:`~keyless.gaze.candidate_generator.CandidateGenerator`

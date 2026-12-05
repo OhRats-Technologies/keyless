@@ -1,6 +1,6 @@
 """Unified monocular (1-cam, 10D) and binocular (2-cam, 20D) multi-display gaze publisher.
 
-Implements the Gaze v2 cold-start path (GREENFIELD.md §6.3) with full 3D
+Implements the Gaze v2 cold-start path with full 3D
 multi-display geometry (swapped monitors, bezel gaps, angled/tilted screens,
 different physical dimensions):
 - Frame 1: projects head yaw/pitch and iris offsets into 3D gaze angles

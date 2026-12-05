@@ -1,4 +1,4 @@
-"""Session-keyed recording of gaze events (GREENFIELD.md §7.1, §7.3).
+"""Session-keyed recording of gaze events.
 
 The collector is instrumentation, not a model.  It writes one JSONL file per
 session plus a content-addressed blob store so a recorded session can be

@@ -1,4 +1,4 @@
-"""Unified candidate generator (GREENFIELD.md Phase 1).
+"""Unified candidate generator.
 
 One candidate list per screen state, united from every perception path that
 is actually available: the platform accessibility tree, the Firefox DOM

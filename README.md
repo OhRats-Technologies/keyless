@@ -10,15 +10,12 @@
 
 > **Experimental.** Keyless is in an active research phase, not a shipped gaze product.
 > Voice control, STT, the platform seams, and Linux packaging are implemented and usable.
-> The gaze engine is being rebuilt from first principles as *target-level intent* (see
-> [`docs/GREENFIELD.md`](docs/GREENFIELD.md)); no gaze model is trained or running yet, and the
+> The gaze engine is being rebuilt from first principles as *target-level intent*; no gaze model is trained or running yet, and the
 > real pointer is never moved implicitly. Expect breaking changes.
 
 <p align="center">
   <a href="https://keyless.ohrats.party">Website</a> ·
-  <a href="https://keyless.ohrats.party/docs.html">Docs</a> ·
-  <a href="docs/architecture.md">Architecture</a> ·
-  <a href="docs/RELEASES.md">Releases</a>
+  <a href="https://keyless.ohrats.party/docs.html">Docs</a>
 </p>
 
 Say what you mean, and Keyless acts on it. Speech recognition (Parakeet TDT 0.6B v2 int8), command history, and camera capture all stay on your machine. Gaze-based target selection is the research goal: the project is instrumenting the data flywheel and measuring perception before any gaze model is trained.
@@ -56,11 +53,10 @@ Uninstall (pass `--purge` to also delete settings and models):
 ./scripts/uninstall.sh
 ```
 
-Run tests (the default suite skips the slow Qt UI and model/vision tests):
+Run tests (the default suite skips the slow model/vision tests):
 
 ```sh
 uv run pytest            # fast suite
-uv run pytest -m ui      # UI windows, overlays, and golden images
 uv run pytest -m ""      # everything
 ```
 
@@ -69,8 +65,6 @@ Build `.deb` and AppImage packages:
 ```sh
 uv run python packaging/linux/build_deb.py --appimage
 ```
-
-See [`docs/architecture.md`](docs/architecture.md) and [`docs/decisions.md`](docs/decisions.md) for architecture notes, benchmarks, and platform status.
 
 ## License
 

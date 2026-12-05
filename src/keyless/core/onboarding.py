@@ -1,4 +1,4 @@
-"""Resumable onboarding state machine (no Qt imports).
+"""Resumable onboarding state machine .
 
 Streamlined 4-step flow: Welcome -> Devices -> Calibration -> Ready.
 Legacy step names saved by older versions map cleanly onto the nearest step.
