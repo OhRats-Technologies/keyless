@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import logging
 import threading
-from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
 
@@ -43,11 +42,7 @@ class BrowserRuntime:
             )
         )
         self.agent = VoiceBrowserAgent(self.session, planner=planner, speak=speak)
-        self._active_task: Future[Any] | None = None
         self._loop_task: asyncio.Task[Any] | None = None
-
-    def launch_browser(self) -> None:
-        asyncio.run_coroutine_threadsafe(self.session.start(), self._loop).result(timeout=20.0)
 
     def scroll_at_gaze(
         self,

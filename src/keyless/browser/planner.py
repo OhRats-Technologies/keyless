@@ -1,4 +1,4 @@
-"""PlannerFn adapter bridging VoiceBrowserAgent to keyless's Ollama and OpenAI-compatible providers."""
+"""PlannerFn adapter bridging VoiceBrowserAgent to the configured LLM endpoint."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import re
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import ValidationError
 
@@ -21,76 +21,13 @@ _CODE_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL | re.IGNORE
 
 @dataclass(frozen=True)
 class ProviderEndpoint:
-    """Normalized connection details extracted from keyless's models/providers objects."""
+    """Connection details for the browser planner's chat completions call."""
 
-    kind: str  # "ollama" or "openai_compat"
+    kind: Literal["ollama", "openai_compat"]
     model: str
     base_url: str
     api_key: str = ""
     timeout_sec: float = 35.0
-    extra_headers: dict[str, str] | None = None
-
-
-def endpoint_from_provider(provider: Any, fallback_model: str = "qwen2.5:14b") -> ProviderEndpoint:
-    """Adapt an existing keyless provider/role object (ollama.py / openai_compat.py / roles.py)."""
-    if isinstance(provider, ProviderEndpoint):
-        return provider
-
-    cls_name = type(provider).__name__.lower()
-    raw_kind = str(
-        getattr(provider, "id", "")
-        or getattr(provider, "kind", "")
-        or getattr(provider, "provider_type", "")
-        or getattr(provider, "backend", "")
-        or cls_name
-    ).lower()
-
-    is_ollama = "ollama" in raw_kind and "openai" not in cls_name
-    model = str(
-        getattr(provider, "model", "")
-        or getattr(provider, "model_id", "")
-        or getattr(provider, "default_model", "")
-        or fallback_model
-    )
-    default_url = "http://127.0.0.1:11434" if is_ollama else "https://api.openai.com/v1"
-    base_url = str(
-        getattr(provider, "base_url", "")
-        or getattr(provider, "endpoint", "")
-        or getattr(provider, "host", "")
-        or default_url
-    ).rstrip("/")
-
-    api_key = str(getattr(provider, "api_key", "") or "")
-    if not api_key and callable(getattr(provider, "resolve_api_key", None)):
-        api_key = str(provider.resolve_api_key() or "")
-
-    raw_timeout = getattr(provider, "timeout_sec", None) or getattr(provider, "timeout", None)
-    timeout_sec = float(raw_timeout) if isinstance(raw_timeout, (int, float)) else 35.0
-
-    return ProviderEndpoint(
-        kind="ollama" if is_ollama else "openai_compat",
-        model=model,
-        base_url=base_url,
-        api_key=api_key,
-        timeout_sec=timeout_sec,
-    )
-
-
-def _uses_direct_complete(provider: Any) -> bool:
-    """Return True if we should invoke provider.complete() directly instead of raw HTTP."""
-    if isinstance(provider, ProviderEndpoint):
-        return False
-    if not callable(getattr(provider, "complete", None)):
-        return False
-    # Use provider.complete() for ACP / custom providers without HTTP base_url,
-    # or when a provider has an injected httpx test transport.
-    if getattr(provider, "_transport", None) is not None:
-        return True
-    return not bool(
-        getattr(provider, "base_url", "")
-        or getattr(provider, "endpoint", "")
-        or getattr(provider, "host", "")
-    )
 
 
 def _extract_json_payload(raw_text: str) -> str:
@@ -142,8 +79,7 @@ def _call_ollama_sync(
             user_msg,
         ],
     }
-    headers = {"Content-Type": "application/json", **(ep.extra_headers or {})}
-    data = _post_json(url, payload, headers, ep.timeout_sec)
+    data = _post_json(url, payload, {"Content-Type": "application/json"}, ep.timeout_sec)
     return str(data.get("message", {}).get("content", ""))
 
 
@@ -169,7 +105,7 @@ def _call_openai_compat_sync(
     else:
         user_content = user_prompt
 
-    headers = {"Content-Type": "application/json", **(ep.extra_headers or {})}
+    headers = {"Content-Type": "application/json"}
     if ep.api_key:
         headers["Authorization"] = f"Bearer {ep.api_key}"
 
@@ -213,50 +149,29 @@ def _call_openai_compat_sync(
 
 
 def build_browser_planner(
-    text_provider: Any,
-    vision_provider: Any | None = None,
+    text_provider: ProviderEndpoint,
+    vision_provider: ProviderEndpoint | None = None,
 ) -> PlannerFn:
-    """Create an async `PlannerFn` backed by keyless's Ollama or OpenAI-compatible providers.
+    """Create an async `PlannerFn` backed by the configured chat-completions endpoint.
 
-    Pass `vision_provider` (e.g., local Ollama `gemma4:e4b`) if `text_provider` is text-only
+    Pass `vision_provider` (e.g. local Ollama `gemma4:e4b`) if `text_provider` is text-only
     so `inspect_visual` steps automatically route to a vision-capable model.
     """
-    vis_obj = vision_provider if vision_provider is not None else text_provider
-    text_direct = _uses_direct_complete(text_provider)
-    vis_direct = _uses_direct_complete(vis_obj)
-    text_ep = None if text_direct else endpoint_from_provider(text_provider)
-    vision_ep = None if vis_direct else endpoint_from_provider(vis_obj)
+    vision_endpoint = vision_provider if vision_provider is not None else text_provider
     schema = AgentAction.model_json_schema()
 
-    async def _invoke_once(
-        use_vision: bool,
+    async def _invoke(
+        endpoint: ProviderEndpoint,
         system_prompt: str,
         user_prompt: str,
         image_bytes: bytes | None,
     ) -> str:
-        if use_vision and vis_direct:
-            imgs = (image_bytes,) if image_bytes else ()
-            return await asyncio.to_thread(
-                vis_obj.complete, system_prompt, user_prompt, json=True, images=imgs
-            )
-        if not use_vision and text_direct:
-            return await asyncio.to_thread(
-                text_provider.complete, system_prompt, user_prompt, json=True
-            )
-
-        ep = vision_ep if use_vision else text_ep
-        assert ep is not None
-        if ep.kind == "ollama":
-            return await asyncio.to_thread(
-                _call_ollama_sync, ep, system_prompt, user_prompt, image_bytes, schema
-            )
-        return await asyncio.to_thread(
-            _call_openai_compat_sync, ep, system_prompt, user_prompt, image_bytes, schema
-        )
+        call = _call_ollama_sync if endpoint.kind == "ollama" else _call_openai_compat_sync
+        return await asyncio.to_thread(call, endpoint, system_prompt, user_prompt, image_bytes, schema)
 
     async def plan(system_prompt: str, user_prompt: str, image_bytes: bytes | None) -> AgentAction:
-        use_vision = image_bytes is not None
-        raw = await _invoke_once(use_vision, system_prompt, user_prompt, image_bytes)
+        endpoint = vision_endpoint if image_bytes is not None else text_provider
+        raw = await _invoke(endpoint, system_prompt, user_prompt, image_bytes)
 
         try:
             return AgentAction.model_validate_json(_extract_json_payload(raw))
@@ -267,7 +182,7 @@ def build_browser_planner(
                 f"Your previous JSON was invalid ({first_err.errors()[0]['msg']}). "
                 "Return ONLY valid JSON matching the AgentAction schema."
             )
-            raw_retry = await _invoke_once(use_vision, system_prompt, repair_prompt, image_bytes)
+            raw_retry = await _invoke(endpoint, system_prompt, repair_prompt, image_bytes)
             try:
                 return AgentAction.model_validate_json(_extract_json_payload(raw_retry))
             except ValidationError:

@@ -10,6 +10,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from keyless.browser.page_tools import web_search_url, youtube_search_url
 from keyless.browser.session import PageObservation, PlaywrightFirefoxSession
 
 logger = logging.getLogger(__name__)
@@ -107,6 +108,33 @@ def _is_single_action_goal(goal: str) -> bool:
     return bool(_SINGLE_ACTION_GOAL_RE.match(cleaned))
 
 
+_ONE_SHOT_TOOLS = ("click", "press_key", "select_option", "set_checked")
+
+
+class _GoalRun:
+    """Mutable per-goal state: history and repeated-action detection."""
+
+    def __init__(self, goal: str, single_action: bool) -> None:
+        self.goal = goal
+        self.single_action = single_action
+        self.history: list[str] = []
+        self.pending_image: bytes | None = None
+        self._recent_sigs: list[tuple[str, str, str]] = []
+
+    def is_repeating(self, url: str, action: AgentAction) -> bool:
+        """True when this click/press repeats the previous one or the one before it."""
+        sig = (url, action.tool, (action.ref or action.key or action.text).strip().strip("[]"))
+        repeating = bool(
+            self._recent_sigs
+            and (
+                self._recent_sigs[-1] == sig
+                or (len(self._recent_sigs) >= 2 and self._recent_sigs[-2] == sig)
+            )
+        )
+        self._recent_sigs.append(sig)
+        return repeating
+
+
 class VoiceBrowserAgent:
     """Executes multi-step voice goals against a live PlaywrightFirefoxSession."""
 
@@ -197,112 +225,88 @@ class VoiceBrowserAgent:
         """Run the observe-plan-act loop until done, cancelled, or max_steps reached."""
         self._running = True
         self._cancelled = False
-        history: list[str] = []
-        pending_image: bytes | None = None
-        single_action = _is_single_action_goal(goal)
-        recent_sigs: list[tuple[str, str, str]] = []
+        run = _GoalRun(goal=goal, single_action=_is_single_action_goal(goal))
 
         try:
             await self.session.start()
             for step in range(1, self.max_steps + 1):
-                if self._cancelled:
-                    self._say("Cancelled.")
-                    return "Cancelled."
-
-                obs = await self.session.observe()
-                user_prompt = self._build_user_prompt(goal, obs, history, step, self.max_steps)
-
-                action = await self.planner(_SYSTEM_PROMPT, user_prompt, pending_image)
-                pending_image = None
-
-                if self._cancelled:
-                    self._say("Cancelled.")
-                    return "Cancelled."
-
-                if action.tool == "done":
-                    final_msg = action.text or "Done."
-                    self._say(final_msg)
-                    return final_msg
-
-                if action.tool == "inspect_visual":
-                    pending_image = await self.session.screenshot_jpeg()
-                    history.append(f"step {step}: inspect_visual -> captured screenshot")
-                    continue
-
-                if action.tool == "ask_confirm":
-                    question = action.text or "Should I proceed with this action?"
-                    approved = await self._wait_for_confirmation(question)
-                    if not approved:
-                        self._say("Okay, cancelled.")
-                        return "Cancelled by user."
-                    history.append(f"step {step}: user confirmed '{question}'")
-                    continue
-
-                # Prevent infinite repeat or A->B->A toggle ping-pong on the same page
-                if action.tool in ("click", "press_key"):
-                    sig = (
-                        obs.url,
-                        action.tool,
-                        (action.ref or action.key or action.text).strip().strip("[]"),
-                    )
-                    if recent_sigs and (
-                        recent_sigs[-1] == sig
-                        or (len(recent_sigs) >= 2 and recent_sigs[-2] == sig)
-                    ):
-                        msg = "Stopped repeating the same browser action."
-                        print(f"  [Browser] loop guard triggered on {sig}; finishing.")
-                        self._say(msg)
-                        return msg
-                    recent_sigs.append(sig)
-
-                succeeded = False
-                try:
-                    outcome = await self._execute_tool(action)
-                    succeeded = True
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:
-                    outcome = f"ERROR executing {action.tool}: {exc}"
-                    logger.warning("Browser tool %s failed: %s", action.tool, exc)
-
-                print(f"  [Browser] step {step}: {action.tool}({action.ref or action.url or action.text}) -> {outcome}")
-                history.append(f"step {step}: {action.tool} -> {outcome}")
-
-                # Single-action commands ("press theater mode", "click subscribe", "press T once")
-                # finish immediately after the first successful click/press_key so toggles never bounce.
-                if succeeded and single_action and action.tool in (
-                    "click",
-                    "press_key",
-                    "select_option",
-                    "set_checked",
-                ):
-                    self._say("Done.")
+                outcome = await self._step(run, step)
+                if outcome is not None:
                     return outcome
-
-            msg = "Reached the maximum number of browser steps."
-            self._say(msg)
-            return msg
+            return self._finish("Reached the maximum number of browser steps.")
         except asyncio.CancelledError:
-            self._say("Cancelled.")
-            return "Cancelled."
+            return self._finish("Cancelled.")
         finally:
             self._running = False
             self._awaiting_confirmation = False
             self._confirm_event = None
 
+    def _finish(self, message: str) -> str:
+        self._say(message)
+        return message
+
+    async def _step(self, run: _GoalRun, step: int) -> str | None:
+        """Run one observe-plan-act step; return a final message when the goal ends."""
+        if self._cancelled:
+            return self._finish("Cancelled.")
+
+        obs = await self.session.observe()
+        prompt = self._build_user_prompt(run.goal, obs, run.history, step, self.max_steps)
+        action = await self.planner(_SYSTEM_PROMPT, prompt, run.pending_image)
+        run.pending_image = None
+
+        if self._cancelled:
+            return self._finish("Cancelled.")
+
+        if action.tool == "done":
+            return self._finish(action.text or "Done.")
+
+        if action.tool == "inspect_visual":
+            run.pending_image = await self.session.screenshot_jpeg()
+            run.history.append(f"step {step}: inspect_visual -> captured screenshot")
+            return None
+
+        if action.tool == "ask_confirm":
+            question = action.text or "Should I proceed with this action?"
+            if not await self._wait_for_confirmation(question):
+                return self._finish("Okay, cancelled.")
+            run.history.append(f"step {step}: user confirmed '{question}'")
+            return None
+
+        if action.tool in ("click", "press_key") and run.is_repeating(obs.url, action):
+            print(f"  [Browser] loop guard triggered on step {step}; finishing.")
+            return self._finish("Stopped repeating the same browser action.")
+
+        succeeded, outcome = await self._attempt(run, action)
+        print(
+            f"  [Browser] step {step}: {action.tool}"
+            f"({action.ref or action.url or action.text}) -> {outcome}"
+        )
+        run.history.append(f"step {step}: {action.tool} -> {outcome}")
+
+        # A one-shot click/press/toggle must not bounce: finish after the first success.
+        if succeeded and run.single_action and action.tool in _ONE_SHOT_TOOLS:
+            return self._finish("Done.")
+        return None
+
+    async def _attempt(self, run: _GoalRun, action: AgentAction) -> tuple[bool, str]:
+        try:
+            return True, await self._execute_tool(action)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Browser tool %s failed: %s", action.tool, exc)
+            return False, f"ERROR executing {action.tool}: {exc}"
+
     async def _execute_tool(self, action: AgentAction) -> str:
         if action.tool == "navigate":
             return await self.session.navigate(action.url)
         if action.tool == "search_youtube":
-            return await self.session.search_youtube(action.text or action.url)
+            return await self.session.navigate(youtube_search_url(action.text or action.url))
         if action.tool == "search_web":
-            return await self.session.search_web(action.text or action.url)
+            return await self.session.navigate(web_search_url(action.text or action.url))
         if action.tool == "click":
-            if hasattr(self.session, "click_ref"):
-                try:
-                    return await self.session.click_ref(action.ref, fallback_text=action.text)
-                except TypeError:
-                    return await self.session.click_ref(action.ref)
+            return await self.session.click_ref(action.ref, fallback_text=action.text)
         if action.tool == "type":
             return await self.session.type_ref(
                 action.ref, action.text, press_enter=action.press_enter
