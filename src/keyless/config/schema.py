@@ -98,6 +98,11 @@ class AppConfig:
     # (click-through overlay) instead of warping the real mouse pointer.
     # Unavailable platforms keep their existing pointer behavior.
     gaze_cursor_overlay: bool = True
+    # "all" tracks every connected display; "selected" restricts the layout,
+    # predictions, eye cursor, and click labels to `display_connector`
+    # (falling back to the primary display when unset or disconnected).
+    display_mode: str = "all"
+    display_connector: str = ""
     dev_active_monitor_border: bool = False
     gaze_vlm_enabled: bool = True
     gaze_vlm_provider: str = "auto"

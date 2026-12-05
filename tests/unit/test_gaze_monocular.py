@@ -9,18 +9,23 @@ import numpy as np
 import pytest
 
 from keyless.config.paths import HOME_ENV, AppPaths, default_paths
+from keyless.config.schema import AppConfig
 from keyless.gaze.candidate_generator import CandidateGenerator
 from keyless.gaze.collect import SessionCollector
 from keyless.gaze.monocular import (
     FEATURE_DIM,
     MonocularGazeEstimator,
+    MonocularGazePublisher,
+    apply_display_mode,
     observation_to_frame_section,
+    restrict_layout_to_screen,
 )
 from keyless.gaze.recorder import ScreenSnapshot, SessionRecorder
 from keyless.gaze.replay import load_session
 from keyless.gaze.schema import validate_event
 from keyless.gaze.shared_memory import SharedMemoryGazeSource
 from keyless.ipc.state import FLAG_FACE_DETECTED, SharedGazeWriter
+from keyless.platform.base import DisplayLayout, MonitorInfo
 from keyless.vision.landmarks import CameraObservation
 
 
@@ -227,3 +232,65 @@ def test_binocular_20d_cold_start_and_ridge_adaptation() -> None:
     assert frame["cams"] == ["cam1", "cam2"]
     assert len(frame["features"]) == BINOCULAR_FEATURE_DIM
     assert frame["head_pose"]["yaw"] == pytest.approx(0.15)
+
+
+def _two_monitor_layout() -> DisplayLayout:
+    left = MonitorInfo("eDP-1", 0, 0, 1920, 1080, 1920, 1080, 1.0, True)
+    right = MonitorInfo("DP-1", 1920, 0, 1920, 1080, 1920, 1080, 1.0, False)
+    return DisplayLayout(monitors=(left, right), total_width=3840, total_height=1080)
+
+
+def test_selected_display_mode_restricts_layout_and_predictions() -> None:
+    base = _two_monitor_layout()
+    single = apply_display_mode(base, "selected")
+    assert [m.connector for m in single.monitors] == ["eDP-1"]
+    assert single.total_width == 1920
+    assert apply_display_mode(base, "all") is base
+    assert restrict_layout_to_screen(single) is single
+
+    from keyless.gaze.displays import DisplayRig
+
+    rig = DisplayRig.from_layout(single)
+    est = MonocularGazeEstimator(single.total_width, single.total_height, rig=rig, smooth=False)
+    for feat in (np.zeros(FEATURE_DIM), np.full(FEATURE_DIM, 50.0)):
+        x, y, _, _, _ = est.predict(feat)
+        assert 0.0 <= x < 1920.0 and 0.0 <= y < 1080.0
+
+
+def test_selected_display_mode_picks_secondary_and_keeps_global_pixels() -> None:
+    base = _two_monitor_layout()
+    single = apply_display_mode(base, "selected", "DP-1")
+    assert [m.connector for m in single.monitors] == ["DP-1"]
+    assert single.total_width == 3840
+
+    from keyless.gaze.displays import DisplayRig
+
+    rig = DisplayRig.from_layout(single)
+    hit = rig.ray_angles_to_pixel(0.0, 0.0)
+    assert hit.connector == "DP-1"
+    assert 1920.0 <= hit.x <= 3840.0
+
+    # Unknown connectors fall back to the primary display.
+    assert [m.connector for m in apply_display_mode(base, "selected", "NOPE").monitors] == ["eDP-1"]
+
+
+def test_publisher_selected_mode_restricts_layout_and_ignores_other_screen_clicks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import keyless.platform.router as router
+
+    paths: AppPaths = default_paths(env={HOME_ENV: str(tmp_path)}, platform_name="linux")
+    paths.ensure_directories()
+    cfg = AppConfig()
+    cfg.display_mode = "selected"
+    cfg.display_connector = "DP-1"
+    cfg.save(paths.settings_path)
+    monkeypatch.setattr(router, "get_display_layout", lambda: _two_monitor_layout())
+
+    pub = MonocularGazePublisher(cfg, paths=paths, publish_shm=False, enable_overlay=False)
+    assert pub.display_mode == "selected"
+    assert pub.tracked_connector == "DP-1"
+    assert [m.connector for m in pub.layout.monitors] == ["DP-1"]
+    assert pub._layout_center() == (2880.0, 540.0)
+    assert pub.on_click(2500.0, 500.0) is True
+    assert pub.on_click(500.0, 500.0) is False

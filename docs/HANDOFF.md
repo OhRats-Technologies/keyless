@@ -7,6 +7,33 @@
 
 > Read `AGENTS.md` first, then `docs/GREENFIELD.md`, then this file.
 
+## 000a. Screen mode: all displays or one chosen display (2026-12-04, Linux/KDE Wayland)
+
+- New settings `display_mode` (`all` | `selected`) and `display_connector`
+  (connector id, e.g. `HDMI-A-1`; empty/disconnected falls back to the primary
+  display) in `AppConfig` + `SETTING_SPECS` (Settings → Gaze & Overlay →
+  "Screens" / "Screen connector"). `POST /v1/gaze/display-mode
+  {"mode", "connector"}` persists and live-restarts the publisher;
+  `gaze_status` reports the effective `display_mode`/`display_connector`.
+- `MonocularGazePublisher` builds its layout/rig through `apply_display_mode()`;
+  selected mode keeps global pixel offsets (predictions stay in desktop space on
+  whichever screen is chosen) and rejects click labels outside the tracked
+  screen. `gaze_status.display.monitors` stays the full hardware layout so the UI
+  can switch back to all.
+- UI: Gaze deck "Screens" select listing every connected display ("All screens"
+  or a specific connector), and the onboarding "ready"-step uses the same select,
+  updating the dim duration and preview map. With a stored profile, the ready
+  step also offers "Keep my saved calibration" and a failed warm-up shows
+  "Your saved calibration is still here" (Continue -> done) instead of the
+  dead-end retry/"Skip for now", which previously closed onboarding without a
+  done step.
+- Verified on this Linux box (DP-2 primary + HDMI-A-1): selecting DP-2 gave
+  rig planes `['DP-2']` and predictions on DP-2 (x ~ 453); selecting HDMI-A-1
+  gave `['HDMI-A-1']` and predictions on HDMI-A-1 (x ~ 2356); "All screens"
+  restored both planes. Tests: 412 pass, 1 skip.
+- Trade-off: switching target restarts the publisher, so in-memory click samples
+  are dropped (learned rig geometry stays in `display_rig.json`).
+
 ## 000. macOS parity session (2026-11-24, MacBook Air M5 13.6in, macOS 26, one display)
 
 Commits on `alt`: c0e07ab, f945bc4, 5216165, 2f85b43, 8a0a84c, f1fbe0f, cde29e8, bd52ad9.
@@ -138,3 +165,17 @@ The #1 priority is **shipping working monocular eye tracking** end-to-end:
 - Do not move the real pointer implicitly.
 - Do not start Phase 2 neural/scorer training before real-session candidate recall > 95%.
 - Do not merge `alt` into `main` without explicit user approval.
+
+## Humane web UI re-skin (2026-12-05)
+
+- New layer `src/keyless/web/static/humane.css` (loaded last), top-bar shell in `index.html`, new Home / Activity / simple Settings views in `app.js`, new `icon.svg` (legend-less keycap with a lens).
+- Nav is Home, Activity, Settings. Eyes (the legacy 3D deck) opens from Home or Settings; "More settings" under "For developers" opens the old two-pane settings.
+- Simple Settings binds real keys: `always_on_voice`, `ptt_hotkey`, `gaze_cursor_overlay`, `gaze_collect_enabled`.
+- Voice HUD (`voice-hud.js`): bottom-centre capsule with a WebGL2 port of Hex's dot-scope plate shader and a live transcript (partial in italics). Reads the new SSE route `GET /v1/voice/stream` (level + transcript files). Partials and levels exist only on the always-on listener path; push-to-talk shows final transcripts.
+- Sounds: Hex "Signature" WAVs in `static/sounds/` (MIT notice in `NOTICE.md`), played via WebAudio on listen start/stop and when a transcript lands. Setting "Click sounds" (localStorage).
+- `POST /v1/history/clear` backs the two-step "Delete history…" in Settings. There is no per-action Undo API; the "undo" voice command remains the way to undo.
+- Eyes deck copy is plain language. Onboarding is re-themed through `humane.css`.
+- New logo is applied to `assets/`, `site/`, `packaging/linux/` and the web UI. The repo contains no SwiftUI host.
+- Light, high-contrast, forced-colors, reduced-motion and narrow (<760px) CSS are in `humane.css`. Scrollbars are hidden; Home, Activity and Settings fit one 1280x800 viewport without scrolling. Narrow windows stack panels and scroll.
+- Tests: 415 passed, 1 skipped (excluding the known packaging/release/instance-lock files).
+- Eyes deck and advanced Settings now use the same design language: Eyes is an OLED screen beside a bone control chassis; advanced settings are a bone chassis with switch controls and keycap navigation (CSS in `humane.css`).

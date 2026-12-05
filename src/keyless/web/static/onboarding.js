@@ -7,6 +7,10 @@
 const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const BASE_STEPS = ['hello', 'camera', 'ready', 'run', 'done'];
 
+function esc(v) {
+  return String(v).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+
 async function api(path, opts = {}) {
   const res = await fetch(path, {
     method: opts.method || 'GET',
@@ -239,6 +243,10 @@ export class Onboarding {
     this._keys = (e) => this._onKey(e);
     this._minSolveUntil = 0;
     this.monitors = [];
+    this.allMonitors = [];
+    this.displayMode = 'all';
+    this.displayConnector = '';
+    this.profile = null;
     this.steps = BASE_STEPS;
     this.missing = [];
     this._allowPoll = null;
@@ -259,7 +267,12 @@ export class Onboarding {
   async open(step = 'hello') {
     if (this.root) return;
     const st = await api('/v1/gaze/status').catch(() => null);
-    this.monitors = (st && st.display && st.display.monitors) || [];
+    const prof = await api('/v1/calibration').catch(() => null);
+    this.profile = (prof && prof.profile) || null;
+    this.allMonitors = (st && st.display && st.display.monitors) || [];
+    this.displayMode = (st && st.display_mode) === 'selected' ? 'selected' : 'all';
+    this.displayConnector = (st && st.display_connector) || '';
+    this.monitors = this._monitorsForMode(this.displayMode);
     const perms = await api('/v1/permissions/setup').catch(() => null);
     this.missing = ((perms && perms.steps) || []).filter((p) => p.state !== 'granted').map((p) => p.id);
     this.steps = this.missing.length ? ['hello', 'allow', ...BASE_STEPS.slice(1)] : BASE_STEPS;
@@ -554,22 +567,62 @@ export class Onboarding {
 
   // --- ready ---------------------------------------------------------------
 
+  _monitorsForMode(mode, connector = this.displayConnector) {
+    const all = this.allMonitors || [];
+    if (mode !== 'selected' || all.length < 2) return all;
+    const chosen = connector ? all.find((m) => m.connector === connector) : null;
+    const primary = all.find((m) => m.is_primary);
+    return [chosen || primary || all[0]];
+  }
+
   _ready() {
+    const all = this.allMonitors || [];
+    const total = Math.max(1, all.length);
     const n = Math.max(1, this.monitors.length);
     const secs = Math.round(n * 10 + 2);
+    const primaryConn = ((all.find((m) => m.is_primary) || all[0] || {}).connector) || '';
+    const selected = this.displayMode === 'selected';
+    const value = selected ? (this.displayConnector || primaryConn) : 'all';
+    const choice = total > 1 ? `
+      <select class="ob-select" id="ob-screen-select" aria-label="Screens to use">
+        <option value="all" ${value === 'all' ? 'selected' : ''}>All ${total} screens</option>
+        ${all.map((m) => `<option value="${esc(m.connector)}" ${value === m.connector ? 'selected' : ''}>${esc(m.connector)}${m.is_primary ? ' (primary)' : ''}</option>`).join('')}
+      </select>` : '';
+    const saved = this.profile ? `
+        <button class="ob-btn ob-ghost" type="button" id="ob-use-saved">Keep my saved calibration</button>` : '';
     return `
       <div class="ob-hero"><div class="ob-map" id="ob-map"></div></div>
       <h1 class="ob-title">Follow the light.</h1>
       <p class="ob-sub">Just watch it with your eyes. Keep your head relaxed.<br>
         Your screen${n > 1 ? 's' : ''} will dim for about ${secs} seconds.</p>
+      ${choice}
       <div class="ob-actions">
-        <button class="ob-btn ob-primary" type="button">Start</button>
+        <button class="ob-btn ob-primary" type="button">Start</button>${saved}
       </div>`;
   }
 
   _wire_ready(card) {
     this._drawPreviewMap(card.querySelector('#ob-map'));
+    const select = card.querySelector('#ob-screen-select');
+    if (select) select.addEventListener('change', () => this._setDisplayMode(select.value));
+    const useSaved = card.querySelector('#ob-use-saved');
+    if (useSaved) useSaved.addEventListener('click', () => {
+      this.calib = { profile: this.profile };
+      this.go('done');
+    });
     card.querySelector('.ob-primary').addEventListener('click', () => this._countdown());
+  }
+
+  async _setDisplayMode(value) {
+    const mode = value === 'all' ? 'all' : 'selected';
+    const connector = value === 'all' ? '' : value;
+    try {
+      await api('/v1/gaze/display-mode', { method: 'POST', body: { mode, connector } });
+      this.displayMode = mode;
+      this.displayConnector = connector;
+    } catch {}
+    this.monitors = this._monitorsForMode(this.displayMode, connector);
+    if (this.step === 'ready') this.go('ready');
   }
 
   _drawPreviewMap(host) {
@@ -776,8 +829,16 @@ export class Onboarding {
   // --- done / retry -----------------------------------------------------------
 
   _done() {
-    const r = (this.calib && this.calib.result) || {};
-    const [title, sub] = GRADE_COPY[r.grade] || GRADE_COPY.okay;
+    const c = this.calib || {};
+    const r = c.result || {};
+    const p = c.profile || this.profile || {};
+    const usingSaved = !r.grade && !!p.grade;
+    const grade = r.grade || p.grade;
+    const accuracyPx = r.accuracy_px != null ? r.accuracy_px : p.accuracy_px;
+    const accuracyDeg = r.accuracy_deg != null ? r.accuracy_deg : p.accuracy_deg;
+    const latencyMs = r.latency_ms != null ? r.latency_ms : p.latency_ms;
+    const [title, baseSub] = GRADE_COPY[grade] || GRADE_COPY.okay;
+    const sub = usingSaved ? 'Keyless is using the calibration you already had.' : baseSub;
     const screens = (r.rig && r.rig.displays) ? r.rig.displays.length : this.monitors.length || 1;
     return `
       <div class="ob-hero">
@@ -792,8 +853,8 @@ export class Onboarding {
       <h1 class="ob-title">${title}</h1>
       <p class="ob-sub">${sub}<br>From here on it learns quietly as you use your computer.</p>
       <div class="ob-stats">
-        <div class="ob-stat"><b>${accuracyPhrase(r.accuracy_px)}</b><span>Accuracy${r.accuracy_deg != null ? ` · ${r.accuracy_deg.toFixed(1)}°` : ''}</span></div>
-        <div class="ob-stat"><b>${r.latency_ms != null ? Math.round(r.latency_ms) + ' ms' : '—'}</b><span>Eye to cursor</span></div>
+        <div class="ob-stat"><b>${accuracyPhrase(accuracyPx)}</b><span>Accuracy${accuracyDeg != null ? ` · ${Number(accuracyDeg).toFixed(1)}°` : ''}</span></div>
+        <div class="ob-stat"><b>${latencyMs != null ? Math.round(latencyMs) + ' ms' : '—'}</b><span>Eye to cursor</span></div>
         <div class="ob-stat"><b>${screens} screen${screens > 1 ? 's' : ''}</b><span>${r.swapped ? 'Order fixed for you' : 'Arranged'}</span></div>
       </div>
       ${screens > 1 && r.rig ? '<div class="ob-rig" id="ob-rig"></div>' : ''}
@@ -843,6 +904,19 @@ export class Onboarding {
 
   _retry() {
     const c = this.calib || {};
+    const p = c.profile || this.profile || null;
+    if (p) {
+      const acc = p.accuracy_deg != null ? ` · ${Number(p.accuracy_deg).toFixed(1)}°` : '';
+      return `
+        <div class="ob-hero"><div class="ob-hmm"><i></i><i></i><b></b></div></div>
+        <h1 class="ob-title">Your saved calibration is still here.</h1>
+        <p class="ob-sub">That run was less precise, so Keyless kept the one you already had.<br>
+          Saved accuracy: ${accuracyPhrase(p.accuracy_px)}${acc}.</p>
+        <div class="ob-actions">
+          <button class="ob-btn ob-primary" type="button" id="ob-keep">Continue</button>
+          <button class="ob-btn ob-ghost" type="button" id="ob-again">Try again</button>
+        </div>`;
+    }
     const lowFace = c.message === 'not_enough_face';
     return `
       <div class="ob-hero"><div class="ob-hmm"><i></i><i></i><b></b></div></div>
@@ -854,13 +928,17 @@ export class Onboarding {
         <li>Move only your eyes, not your head</li>
       </ul>
       <div class="ob-actions">
-        <button class="ob-btn ob-primary" type="button">Try again</button>
+        <button class="ob-btn ob-primary" type="button" id="ob-again">Try again</button>
         <button class="ob-btn ob-ghost" type="button" id="ob-later">Skip for now</button>
       </div>`;
   }
 
   _wire_retry(card) {
-    card.querySelector('.ob-primary').addEventListener('click', () => this.go('ready'));
-    card.querySelector('#ob-later').addEventListener('click', () => this.close({ dismissed: true }));
+    const keep = card.querySelector('#ob-keep');
+    if (keep) keep.addEventListener('click', () => this.go('done'));
+    const again = card.querySelector('#ob-again');
+    if (again) again.addEventListener('click', () => this.go('ready'));
+    const later = card.querySelector('#ob-later');
+    if (later) later.addEventListener('click', () => this.close({ dismissed: true }));
   }
 }

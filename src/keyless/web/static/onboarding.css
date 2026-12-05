@@ -180,6 +180,39 @@
 .ob-ghost { background: transparent; color: var(--ob-dim); height: 44px; min-width: 0; font-weight: 500; font-size: 15px; }
 .ob-ghost:hover { color: var(--ob-ink); background: var(--ob-faint); }
 
+/* --- ready: screen choice -------------------------------------------------- */
+/* Base styling so the control stays legible even if .ob-select is missing. */
+.ob select {
+  color: var(--ob-ink);
+  background-color: #262220;
+  border: 1px solid var(--ob-faint);
+  border-radius: 12px;
+  padding: 10px 16px;
+  font: inherit;
+  font-size: 15px;
+}
+.ob-select {
+  margin-top: 22px;
+  appearance: none;
+  border: 1px solid var(--ob-faint);
+  background: var(--ob-faint);
+  color: var(--ob-ink);
+  border-radius: 99px;
+  padding: 11px 42px 11px 20px;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--ob-dim) 50%),
+    linear-gradient(135deg, var(--ob-dim) 50%, transparent 50%);
+  background-position: calc(100% - 21px) 50%, calc(100% - 16px) 50%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+}
+.ob-select:hover { color: var(--ob-ink); border-color: var(--ob-dim); }
+.ob-select:focus-visible { outline: 3px solid rgba(240, 154, 92, 0.55); outline-offset: 2px; }
+.ob-card.enter .ob-select { animation: ob-rise 520ms var(--ob-spring) 150ms both; }
+
 /* --- camera: face guide --------------------------------------------------- */
 .ob-face { position: relative; width: 220px; height: 220px; --fill: 0; }
 .ob-face-ring { position: absolute; inset: 0; transform: rotate(-90deg); }

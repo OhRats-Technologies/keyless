@@ -401,6 +401,28 @@
               "title": "Eye cursor overlay"
             },
             {
+              "action": "set_config",
+              "key": "display_mode",
+              "kind": "picker",
+              "options": [
+                {
+                  "label": "all",
+                  "value": "all"
+                },
+                {
+                  "label": "selected",
+                  "value": "selected"
+                }
+              ],
+              "selected": "all",
+              "title": "Screens"
+            },
+            {
+              "detail": "Not set (restart required)",
+              "kind": "text",
+              "title": "Screen connector"
+            },
+            {
               "detail": "On (applies immediately)",
               "kind": "text",
               "title": "Visual grounding"

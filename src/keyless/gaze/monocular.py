@@ -43,6 +43,7 @@ from keyless.ipc.state import (
     SHM_NAME,
     SharedGazeWriter,
 )
+from keyless.platform.base import DisplayLayout, MonitorInfo
 from keyless.vision.landmarks import CameraObservation, STEREO_FEATURE_DIM
 from keyless.gaze.state_estimator import GazeKinematics, GazeStateEstimator
 from keyless.vision.stereo_capture import StereoCapture
@@ -51,6 +52,43 @@ logger = logging.getLogger(__name__)
 
 FEATURE_DIM = 10
 BINOCULAR_FEATURE_DIM = STEREO_FEATURE_DIM  # 20
+
+DISPLAY_MODES = ("all", "selected")
+
+
+def restrict_layout_to_screen(layout: DisplayLayout, connector: str | None = None) -> DisplayLayout:
+    """Return a layout containing one monitor, keeping its global pixel offsets.
+
+    ``connector`` selects the monitor; empty or unknown falls back to the
+    primary display. Global offsets are preserved so predictions, the native
+    overlay, and click coordinates stay in desktop space. ``total_width`` and
+    ``total_height`` become the tracked monitor's far edges.
+    """
+    if len(layout.monitors) <= 1:
+        return layout
+    only: MonitorInfo | None = None
+    if connector:
+        only = next((m for m in layout.monitors if m.connector == connector), None)
+    if only is None:
+        only = layout.primary
+    return DisplayLayout(
+        monitors=(only,),
+        total_width=only.x + only.width,
+        total_height=only.y + only.height,
+        layout_mode=layout.layout_mode,
+    )
+
+
+def apply_display_mode(
+    layout: DisplayLayout,
+    mode: str | None,
+    connector: str | None = None,
+) -> DisplayLayout:
+    """Apply the configured ``display_mode``/``display_connector`` pair."""
+    if (mode or "all").lower() == "selected":
+        return restrict_layout_to_screen(layout, connector)
+    return layout
+
 
 
 def observation_to_frame_section(
@@ -424,7 +462,12 @@ class MonocularGazePublisher:
 
         self.paths = paths or current_paths()
         self.config = config or AppConfig.load(self.paths.settings_path)
-        self.layout = get_display_layout()
+        self.display_mode = (self.config.display_mode or "all").lower()
+        self.display_connector = (self.config.display_connector or "").strip()
+        self.layout = apply_display_mode(
+            get_display_layout(), self.display_mode, self.display_connector
+        )
+        self.tracked_connector = self.layout.monitors[0].connector if self.layout.monitors else ""
         self.rig = DisplayRig.load(self.paths.config_dir / "display_rig.json", self.layout)
         self.camera_id = camera_id
         self.requested_mode = (camera_mode or self.config.camera_mode or "auto").lower()
@@ -627,6 +670,9 @@ class MonocularGazePublisher:
             self._clicks_captured += 1
         if self.calibrating:
             return False
+        if self.display_mode == "selected" and not self._click_inside_layout(x, y):
+            # A click on an untracked display is not a label for the tracked one.
+            return False
         t_c = time.monotonic() if t_click is None else float(t_click)
         timer = threading.Timer(0.15, self._pair_click, args=(float(x), float(y), t_c))
         timer.daemon = True
@@ -635,6 +681,22 @@ class MonocularGazePublisher:
 
     def pair_click_now(self, x: float, y: float, t_c: float) -> bool:
         return self._pair_click(x, y, t_c)
+
+    def _click_inside_layout(self, x: float, y: float) -> bool:
+        return any(
+            m.x <= x < m.x + m.width and m.y <= y < m.y + m.height
+            for m in self.layout.monitors
+        )
+
+    def _layout_center(self) -> tuple[float, float]:
+        mons = self.layout.monitors
+        if not mons:
+            return self.layout.total_width * 0.5, self.layout.total_height * 0.5
+        left = min(m.x for m in mons)
+        top = min(m.y for m in mons)
+        right = max(m.x + m.width for m in mons)
+        bottom = max(m.y + m.height for m in mons)
+        return (left + right) * 0.5, (top + bottom) * 0.5
 
     def _fixation_feature(self, t_c: float) -> np.ndarray | None:
         """Median feature of the stable fixation around the click, or None.
@@ -875,11 +937,12 @@ class MonocularGazePublisher:
                     logger.debug("on_prediction callback failed", exc_info=True)
 
     def _publish_no_face(self, ts_ns: int, skew_ms: float) -> None:
+        cx, cy = self._layout_center()
         pred = MonocularPrediction(
-            x=self.layout.total_width * 0.5,
-            y=self.layout.total_height * 0.5,
-            raw_x=self.layout.total_width * 0.5,
-            raw_y=self.layout.total_height * 0.5,
+            x=cx,
+            y=cy,
+            raw_x=cx,
+            raw_y=cy,
             face_detected=False,
             blinking=False,
             samples=self.estimator.sample_count,

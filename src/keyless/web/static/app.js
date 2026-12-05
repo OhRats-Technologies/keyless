@@ -1,5 +1,6 @@
 import { Viewport3D } from '/assets/viewport3d.js';
 import { Onboarding } from '/assets/onboarding.js';
+import { initVoiceHud, playSound, soundsEnabled, setSoundsEnabled } from '/assets/voice-hud.js';
 
 const viewport3d = new Viewport3D();
 const onboarding = new Onboarding({ onClose: () => { refreshCore().then(() => renderView()); } });
@@ -39,14 +40,17 @@ const state = {
   selectedRigIdx: 0,
   settingsTab: 'gaze',
   settingsQuery: '',
+  settingsAdvanced: false,
+  confirmDelete: false,
+  settingsNote: '',
   lastError: null,
 };
 
 const VIEW_META = {
-  home: ['Home', 'Voice commands, live engine state, and quick launch'],
-  gaze: ['Gaze', 'Monocular (10D) and binocular (20D) 3D multi-display tracking deck'],
-  activity: ['Activity', 'Voice and browser-agent execution log'],
-  settings: ['Settings', 'AI providers, gaze overlay, cameras, voice, and system'],
+  home: ['Home', 'Voice, eyes and what just happened'],
+  gaze: ['Eyes', 'Camera, learning and the technical tracking view'],
+  activity: ['Activity', 'What Keyless did, newest first'],
+  settings: ['Settings', 'A few simple choices'],
 };
 
 const SETTINGS_TABS = [
@@ -127,7 +131,8 @@ function initThemeAndSidebar() {
   const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
   applyTheme(saved ? saved === 'dark' : prefersDark);
 
-  document.getElementById('theme-toggle').addEventListener('click', () => {
+  const themeBtn = document.getElementById('theme-toggle');
+  if (themeBtn) themeBtn.addEventListener('click', () => {
     applyTheme(!document.documentElement.classList.contains('dark'));
     if (state.view === 'gaze') { drawGazeCanvas(); drawAttitudeDial(); }
     if (state.view === 'sessions') drawSessionCanvas();
@@ -137,7 +142,8 @@ function initThemeAndSidebar() {
   if (localStorage.getItem('keyless-sidebar') === 'closed') {
     document.documentElement.setAttribute('data-sidebar', 'closed');
   }
-  document.getElementById('sidebar-toggle').addEventListener('click', () => {
+  const sideBtn = document.getElementById('sidebar-toggle');
+  if (sideBtn) sideBtn.addEventListener('click', () => {
     const closed = document.documentElement.getAttribute('data-sidebar') === 'closed';
     document.documentElement.setAttribute('data-sidebar', closed ? 'open' : 'closed');
     localStorage.setItem('keyless-sidebar', closed ? 'open' : 'closed');
@@ -159,11 +165,8 @@ function updateChrome() {
   const st = state.status.state || 'stopped';
   const dotCls = st === 'listening' ? 'ok' : st === 'error' ? 'err' : st === 'paused' ? 'warn' : '';
   document.getElementById('sidebar-dot').className = 'led ' + dotCls;
-  document.getElementById('sidebar-state').textContent = st;
-
-  document.getElementById('header-listen-led').className = 'led ' + dotCls;
-  document.getElementById('header-listen-label').textContent =
-    st === 'listening' ? 'Listening' : st === 'paused' ? 'Paused' : 'Listen';
+  document.getElementById('sidebar-state').textContent =
+    st === 'listening' ? 'Voice on' : st === 'paused' ? 'Voice paused' : st === 'error' ? 'Needs attention' : 'Not started';
 
 
 }
@@ -184,15 +187,16 @@ async function refreshCore() {
 async function setView(view, { settingsTab = null } = {}) {
   if (view !== 'settings' && state.view !== 'settings') state.prevView = view;
   else if (view === 'settings' && state.view !== 'settings') state.prevView = state.view;
+  if (view === 'settings' && state.view !== 'settings') { state.confirmDelete = false; state.settingsNote = ''; if (!settingsTab) state.settingsAdvanced = false; }
   state.view = view;
-  if (settingsTab) state.settingsTab = settingsTab;
+  if (settingsTab) { state.settingsTab = settingsTab; state.settingsAdvanced = true; }
 
   document.querySelectorAll('.nav-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.view === view);
   });
   const [title, sub] = VIEW_META[view] || ['Keyless', ''];
-  document.getElementById('view-title').textContent = title;
-  document.getElementById('view-sub').textContent = sub;
+  const vt = document.getElementById('view-title'); if (vt) vt.textContent = title;
+  const vs = document.getElementById('view-sub'); if (vs) vs.textContent = sub;
 
   if (view === 'home') {
     const [hist, cmds] = await Promise.all([
@@ -235,117 +239,136 @@ function renderView() {
   else if (state.view === 'settings') renderSettings(root);
 }
 
-// ---- HOME VIEW (Single-Viewport, Tabbed Commands) ----------------------
+// ---- HOME VIEW (humane: one big control, one screen, plain words) ------
+
+function ledRing(lit, pulse) {
+  let out = '';
+  for (let i = 0; i < 28; i += 1) {
+    const a = ((-225 + i * (270 / 27)) * Math.PI) / 180;
+    const x = (130 + 118 * Math.cos(a)).toFixed(1);
+    const y = (130 + 118 * Math.sin(a)).toFixed(1);
+    if (i < lit) out += `<circle cx="${x}" cy="${y}" r="4.6" fill="#17805a"/>`;
+    else if (i < lit + pulse) out += `<circle class="pu" style="animation-delay:${((i - lit) * 0.18).toFixed(2)}s" cx="${x}" cy="${y}" r="4.6" fill="#17805a"/>`;
+    else out += `<circle cx="${x}" cy="${y}" r="3.2" fill="#8e8670"/>`;
+  }
+  return `<svg width="100%" height="100%" viewBox="0 0 260 260" aria-hidden="true">${out}</svg>`;
+}
+
+const screwSvg = (cls, deg) => `<svg class="screw ${cls}" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="9" r="8" fill="#c9c0a8" stroke="#8e8670"/><circle cx="9" cy="9" r="5.5" fill="#b8ae94"/><rect x="3.5" y="7.8" width="11" height="2.4" rx="1.2" fill="#5e583f" transform="rotate(${deg} 9 9)"/></svg>`;
+const screws = () => screwSvg('a', 20) + screwSvg('b', -15) + screwSvg('c', 70) + screwSvg('d', -40);
+const micSvg = (color, off) => `<svg viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>${off ? '<path d="M4 4l16 16"/>' : ''}</svg>`;
+
+function timeLabel(iso) {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function moveWord(k) {
+  return { fixation: 'Steady', saccade: 'Moving', blink_hold: 'Blinking', recovery: 'Settling', smooth_pursuit: 'Following' }[k] || 'Steady';
+}
+
+function updateHomeScreen() {
+  const g = state.gaze || {};
+  const pred = g.prediction;
+  const ring = document.getElementById('home-ring');
+  const line = document.getElementById('home-face-line');
+  if (!ring || !line) return;
+  const on = Boolean(g.running);
+  const seen = on && pred && pred.face_detected;
+  const w = (g.display && g.display.width) || 1920;
+  const h = (g.display && g.display.height) || 1080;
+  ring.hidden = !seen;
+  if (seen) {
+    const cx = 8 + Math.min(1, Math.max(0, pred.x / w)) * 364;
+    const cy = 8 + Math.min(1, Math.max(0, pred.y / h)) * 214;
+    ['home-ring-a', 'home-ring-b'].forEach((id) => { const c = document.getElementById(id); c.setAttribute('cx', cx.toFixed(1)); c.setAttribute('cy', cy.toFixed(1)); });
+  }
+  line.textContent = !on ? 'Turn on Eyes to see where you look.' : seen ? 'I can see you.' : 'I can’t see you. Move into view or add some light.';
+}
+
+function lampLabel(kind, text) {
+  return `<span style="display:inline-flex;align-items:center;gap:8px;font-weight:600"><span class="led ${kind}" aria-hidden="true"></span>${esc(text)}</span>`;
+}
+
+async function toggleEyes() {
+  try {
+    clearError();
+    if (state.gaze && state.gaze.running) {
+      state.gaze = await api('/v1/gaze/stop', { method: 'POST', body: '{}' });
+      state.gazeTrail = [];
+    } else {
+      state.gaze = await api('/v1/gaze/start', {
+        method: 'POST',
+        body: JSON.stringify({ camera_mode: state.cameraMode, min_clicks: 5, ridge_alpha: 0.01, adapt_clicks: true }),
+      });
+    }
+    updateChrome();
+    renderView();
+  } catch (err) { showError('Eyes could not change', err.message); }
+}
 
 function renderHome(root) {
   const st = state.status.state || 'stopped';
   const g = state.gaze || {};
-  const cams = g.available_cameras || [];
-  const mons = (g.display && g.display.monitors) || [];
-  const llmSum = state.llmProviders || { active_id: 'auto', providers: [] };
-  const activeProv = (llmSum.providers || []).find((p) => p.id === llmSum.active_id);
-  const readyCount = (llmSum.providers || []).filter((p) => p.ready).length;
-
+  const stats = g.stats || {};
+  const pred = g.prediction || null;
+  const listening = st === 'listening';
+  const eyesOn = Boolean(g.running);
+  const heading = listening ? 'Listening' : st === 'paused' ? 'Paused' : st === 'error' ? 'Something went wrong' : 'Not started';
+  const body = listening ? 'Say “click”, “scroll down” or “undo that”.'
+    : st === 'paused' ? 'Press the big button to start again.'
+    : st === 'error' ? esc(state.status.detail || 'Open Settings, then More settings, for details.')
+    : 'Press the big button to start listening.';
   const cats = state.commands || [];
-  const q = state.commandQuery.trim().toLowerCase();
-  let visibleCmds = [];
-  if (q) {
-    for (const c of cats) {
-      for (const item of c.commands || []) {
-        if (`${item.phrase} ${item.description} ${item.example}`.toLowerCase().includes(q)) {
-          visibleCmds.push(item);
-        }
-      }
-    }
-  } else if (cats[state.selectedCmdCat]) {
-    visibleCmds = cats[state.selectedCmdCat].commands || [];
-  }
+  const first = (cats[0] && cats[0].commands) || [];
+  const recent = (state.history || []).slice(0, 1);
+  const faceLine = !eyesOn ? 'Turn on Eyes to see where you look.'
+    : pred && pred.face_detected ? 'I can see you.' : 'I can’t see you. Move into view or add some light.';
+  const learned = stats.samples || 0;
+  const btnClass = listening ? 'on' : 'off';
+  const btnLabel = listening ? 'Listening. Press to pause.' : st === 'paused' ? 'Paused. Press to start listening.' : 'Press to start listening.';
 
   root.innerHTML = `
-    <section class="home-hero">
-      <div>
-        <span class="eyebrow">Keyless Control Plane / ${esc(st)}</span>
-        <h1>${st === 'listening' ? 'Listening for commands.' : st === 'paused' ? 'Engine paused.' : 'Precision gaze and voice.'}</h1>
-        <p>${st === 'error' ? esc(state.status.detail || 'Inspect Settings for diagnostics.') : 'Speak naturally to click, scroll, dictate, or drive Firefox. Open Gaze for live 3D multi-display tracking and the native cursor overlay.'}</p>
-        <div class="row-gap">
-          <button id="home-primary" class="btn btn-primary" type="button">
-            ${st === 'listening' ? 'Pause listening' : st === 'paused' ? 'Resume listening' : 'Start listening'}
-          </button>
-          <button id="home-setup-eyes" class="btn" type="button">${g.stats && g.stats.profile ? 'Recalibrate eyes' : 'Set up eye tracking'}</button>
-          <button id="home-open-gaze" class="btn" type="button">Open 3D gaze deck</button>
-          <button id="home-open-llm" class="btn" type="button">AI Assistant setup</button>
+    <h1 class="h-serif" >Ready when you are.</h1>
+    <div class="home-grid">
+      <section class="chassis" aria-label="Voice and eyes">
+        ${screws()}
+        <div class="silk">Voice</div>
+        <div class="ring-wrap">${ledRing(listening ? 12 : 0, listening ? 5 : 0)}
+          <button id="home-primary" class="big-btn ${btnClass}" type="button" aria-label="${btnLabel}">${micSvg(listening ? '#fff' : '#1f2421', !listening)}</button>
         </div>
-      </div>
-      <div style="display:flex;flex-direction:column;gap:6px;align-items:flex-end;">
-        <span class="eyebrow">Hardware detected</span>
-        <span class="telemetry">${cams.length} camera(s) (${cams.length >= 2 ? 'binocular 20D ready' : cams.length === 1 ? 'monocular 10D ready' : 'no camera'})</span>
-        <span class="telemetry">${mons.length || 1} display(s) (${g.display ? `${g.display.width}x${g.display.height}` : '--'})</span>
-        <span class="telemetry">Eye overlay: ${g.overlay_active ? 'active' : 'standby'} / Input hook: ${g.environment && g.environment.input_group_active ? 'active' : 'locked'}</span>
-      </div>
-    </section>
-
-    <section class="home-stats">
-      <div class="home-stat-cell">
-        <span class="eyebrow">Optical tracker</span>
-        <span class="big-readout">${g.running ? esc((g.mode || 'monocular').toUpperCase()) : 'STANDBY'}</span>
-        <span class="telemetry">${g.running && g.stats ? `${g.stats.measured_fps || 0} fps / ${g.stats.samples || 0} clicks adapted` : 'Press Start tracking in Gaze'}</span>
-      </div>
-      <div class="home-stat-cell">
-        <span class="eyebrow">AI Assistant (ACP / LLM)</span>
-        <span class="big-readout">${esc(activeProv ? activeProv.name.toUpperCase() : 'AUTO')}</span>
-        <span class="telemetry">${readyCount} provider(s) auto-detected ready on this machine</span>
-      </div>
-      <div class="home-stat-cell">
-        <span class="eyebrow">Recent actions</span>
-        <span class="big-readout">${(state.history || []).length}</span>
-        <span class="telemetry">${state.history && state.history[0] ? esc(state.history[0].transcript || state.history[0].result || '') : 'No commands executed yet'}</span>
-      </div>
-    </section>
-
-    <section class="panel-section" style="flex:1;background:var(--or-bg);">
-      <div class="row-between">
-        <div class="cmd-tabs">
-          <span class="eyebrow" style="margin-right:8px;">Commands</span>
-          <div class="seg-group">
-            ${cats.map((c, idx) => `
-              <button class="seg-btn ${!q && idx === state.selectedCmdCat ? 'active' : ''}" data-cmd-cat="${idx}" type="button">
-                ${esc(c.title.split('&')[0].trim())}
-              </button>
-            `).join('')}
-          </div>
+        <div><h2 class="h-serif">${heading}</h2><p style="margin:6px 0 0;color:var(--ink-muted)">${body}</p></div>
+        <div class="row-rule" style="padding-bottom:0">
+          <div class="txt"><strong>Eyes</strong><small>Optional. Camera only while on.</small></div>
+          <label class="sw"><input id="home-eyes" type="checkbox" role="switch" aria-label="Eye tracking" ${eyesOn ? 'checked' : ''}><span class="trk"></span><span class="st"></span></label>
         </div>
-        <input id="home-cmd-search" type="text" placeholder="Filter commands..." value="${esc(state.commandQuery)}" style="width:220px;">
-      </div>
-      <div class="cmd-grid-compact">
-        ${visibleCmds.slice(0, 8).map((c) => `
-          <div class="field-row" style="padding:6px 0;">
-            <div class="field-label">
-              <strong style="font-family:var(--or-font-mono);font-size:0.76rem;">${esc(c.phrase)}</strong>
-              <small>${esc(c.description)}</small>
-            </div>
-          </div>
-        `).join('') || '<span class="muted">No matching commands.</span>'}
-      </div>
-    </section>
-  `;
-
+      </section>
+      <section class="oled" aria-label="What Keyless sees">
+        <div class="silk">What Keyless sees</div>
+        <svg id="home-screen" viewBox="0 0 380 230" width="100%" role="img" aria-label="A small map of your screen. A green ring marks where you are looking." style="display:block;max-height:26vh">
+          <rect x="8" y="8" width="364" height="214" rx="10" fill="#0e1312" stroke="#2c3a36"/>
+          <rect x="8" y="8" width="364" height="26" rx="10" fill="#1b2623"/>
+          <rect x="24" y="56" width="300" height="8" rx="4" fill="#26322f"/><rect x="24" y="74" width="250" height="8" rx="4" fill="#26322f"/><rect x="24" y="92" width="280" height="8" rx="4" fill="#26322f"/>
+          <rect x="24" y="150" width="90" height="38" rx="9" fill="#1e2a27"/><rect x="128" y="150" width="110" height="38" rx="9" fill="#1e2a27"/><rect x="252" y="150" width="100" height="38" rx="9" fill="#1e2a27"/>
+          <g id="home-ring" ${eyesOn && pred && pred.face_detected ? '' : 'hidden'}>
+            <circle id="home-ring-a" cx="190" cy="115" r="22" fill="none" stroke="#6fe0a8" stroke-width="3"/>
+            <circle id="home-ring-b" cx="190" cy="115" r="30" fill="none" stroke="#6fe0a8" stroke-width="1.5" opacity=".4"/>
+          </g>
+        </svg>
+        <div id="home-face-line" style="font-size:1.25rem">${esc(faceLine)}</div>
+        ${eyesOn ? `<div style="color:var(--oled-muted)">${learned ? `Learning from ${learned} click${learned === 1 ? '' : 's'} so far.` : 'Still getting to know you. Click as usual and it learns.'}</div>` : ''}
+        <div class="row-gap"><button id="home-open-eyes" class="key" type="button">Open Eyes</button><button class="key dk" data-go="activity" type="button">${recent[0] ? `Last: ${esc((recent[0].transcript || recent[0].result || '').slice(0, 40))}` : 'See activity'}</button></div>
+        <div class="silk" style="margin-top:4px">Try saying</div>
+        <ul style="margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px">
+          ${first.slice(0, 3).map((c) => `<li><strong style="font-family:var(--or-font-serif);font-size:1.1rem">“${esc(c.phrase)}”</strong> <span style="color:var(--oled-muted)">${esc(c.description)}</span></li>`).join('') || '<li style="color:var(--oled-muted)">Commands appear once the engine is running.</li>'}
+        </ul>
+      </section>
+    </div>
+    `;
   document.getElementById('home-primary').addEventListener('click', toggleListening);
-  document.getElementById('home-open-gaze').addEventListener('click', () => setView('gaze'));
-  document.getElementById('home-setup-eyes').addEventListener('click', () => onboarding.open(g.stats && g.stats.profile ? 'ready' : 'hello'));
-  document.getElementById('home-open-llm').addEventListener('click', () => setView('settings', { settingsTab: 'llm' }));
-  root.querySelectorAll('[data-cmd-cat]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.commandQuery = '';
-      state.selectedCmdCat = Number(btn.dataset.cmdCat);
-      renderHome(root);
-    });
-  });
-  document.getElementById('home-cmd-search').addEventListener('input', (e) => {
-    state.commandQuery = e.target.value;
-    renderHome(root);
-    const inp = document.getElementById('home-cmd-search');
-    if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
-  });
+  document.getElementById('home-eyes').addEventListener('change', toggleEyes);
+  document.getElementById('home-open-eyes').addEventListener('click', () => setView('gaze'));
+  root.querySelector('[data-go="activity"]').addEventListener('click', () => setView('activity'));
 }
 
 
@@ -406,6 +429,11 @@ function renderGaze(root) {
   const stats = g.stats || {};
   const pred = g.prediction || null;
   const cams = g.available_cameras || [];
+  const monitors = (g.display && g.display.monitors) || [];
+  const displayMode = (g.display_mode || 'all') === 'selected' ? 'selected' : 'all';
+  const primaryConn = ((monitors.find((m) => m.is_primary) || monitors[0] || {}).connector) || '';
+  const selectedConn = g.display_connector || primaryConn;
+  const screenValue = displayMode === 'selected' ? selectedConn : 'all';
   const hasStereo = cams.length >= 2;
   const samples = stats.samples || 0;
   const minClicks = stats.min_clicks || 5;
@@ -425,15 +453,15 @@ function renderGaze(root) {
           <div class="row-gap">
             <span class="led ${running ? (pred && pred.face_detected ? 'ok' : 'warn') : ''}" id="gaze-live-led"></span>
             <div class="seg-group">
-              <button class="seg-btn ${state.viewportMode === '3d' ? 'active' : ''}" data-vp-mode="3d" type="button">3D Rig</button>
-              <button class="seg-btn ${state.viewportMode === 'top' ? 'active' : ''}" data-vp-mode="top" type="button">Top</button>
-              <button class="seg-btn ${state.viewportMode === '2d' ? 'active' : ''}" data-vp-mode="2d" type="button">2D</button>
+              <button class="seg-btn ${state.viewportMode === '3d' ? 'active' : ''}" data-vp-mode="3d" type="button">Room view</button>
+              <button class="seg-btn ${state.viewportMode === 'top' ? 'active' : ''}" data-vp-mode="top" type="button">From above</button>
+              <button class="seg-btn ${state.viewportMode === '2d' ? 'active' : ''}" data-vp-mode="2d" type="button">Flat</button>
             </div>
             <span class="badge ${usingRidge ? 'ok' : ''}" id="gaze-mode-badge">
-              ${running ? `${esc((g.mode || 'monocular').toUpperCase())} ${stats.feature_dim || 10}D` : 'STANDBY'}
+              ${running ? ((g.mode || 'monocular') === 'binocular' ? 'Two cameras' : 'One camera') : 'Off'}
             </span>
             <span class="badge" id="gaze-disp-badge">
-              ${pred && pred.display ? esc(pred.display) + (pred.in_gap ? ' (GAP)' : '') : '3D RIG'}
+              ${pred && pred.display ? esc(pred.display) + (pred.in_gap ? ' (between screens)' : '') : 'Screens'}
             </span>
           </div>
           <div class="row-gap">
@@ -441,7 +469,7 @@ function renderGaze(root) {
               ${pred && pred.face_detected ? `X ${String(Math.round(pred.x)).padStart(4, '0')}  Y ${String(Math.round(pred.y)).padStart(4, '0')}` : 'X ----  Y ----'}
             </span>
             <button id="gaze-toggle-btn" class="btn btn-primary" type="button">
-              ${running ? 'Stop tracking' : 'Start tracking'}
+              ${running ? 'Turn off eyes' : 'Turn on eyes'}
             </button>
           </div>
         </div>
@@ -454,24 +482,24 @@ function renderGaze(root) {
 
         <div class="telemetry-strip">
           <div class="telemetry-cell">
-            <span class="eyebrow">Frame rate</span>
+            <span class="eyebrow">Camera speed</span>
             <span class="big-readout" id="gaze-fps">${stats.measured_fps ? `${stats.measured_fps}` : '--'}</span>
-            <span class="telemetry" id="gaze-frame-counts">${stats.frames_read || 0} frames / ${stats.faces_detected || 0} faces</span>
+            <span class="telemetry" id="gaze-frame-counts">${stats.frames_read || 0} pictures, ${stats.faces_detected || 0} with your face</span>
           </div>
           <div class="telemetry-cell">
-            <span class="eyebrow">3D Ray Model</span>
-            <span class="big-readout" id="gaze-adapt-state">${usingRidge ? 'RIDGE' : 'PRIOR'}</span>
+            <span class="eyebrow">Learning</span>
+            <span class="big-readout" id="gaze-adapt-state">${usingRidge ? 'Learned' : 'Starting out'}</span>
             <span class="telemetry" id="gaze-adapt-count">${samples} clicks learned</span>
           </div>
           <div class="telemetry-cell">
-            <span class="eyebrow">Eye Overlay</span>
-            <span class="big-readout" id="gaze-overlay-readout">${overlayOn ? 'ACTIVE' : 'OFF'}</span>
-            <span class="telemetry">Click-through Wayland reticle</span>
+            <span class="eyebrow">Ring on screen</span>
+            <span class="big-readout" id="gaze-overlay-readout">${overlayOn ? 'On' : 'Off'}</span>
+            <span class="telemetry">A soft ring that never blocks clicks</span>
           </div>
           <div class="telemetry-cell">
-            <span class="eyebrow">State Estimator</span>
-            <span class="big-readout" id="gaze-kin">${pred ? esc((pred.kinematics || 'fixation').toUpperCase().replace('_', ' ')) : 'IDLE'}</span>
-            <span class="telemetry" id="gaze-suppressed">${stats.blinks_suppressed || 0} blinks / ${stats.outliers_suppressed || 0} REM gated</span>
+            <span class="eyebrow">Eye movement</span>
+            <span class="big-readout" id="gaze-kin">${pred ? esc(moveWord(pred.kinematics)) : 'Waiting'}</span>
+            <span class="telemetry" id="gaze-suppressed">${stats.blinks_suppressed || 0} blinks and ${stats.outliers_suppressed || 0} jumps ignored</span>
           </div>
         </div>
       </div>
@@ -479,22 +507,34 @@ function renderGaze(root) {
       <aside class="deck-rail">
         <section class="panel-section">
           <div class="row-between">
-            <span class="eyebrow">Optics & Overlay</span>
+            <span class="eyebrow">Camera and ring</span>
             <button id="gaze-overlay-btn" class="btn btn-sm" type="button" ${!running ? 'disabled' : ''}>
-              ${overlayOn ? 'Hide overlay' : 'Show overlay'}
+              ${overlayOn ? 'Hide ring' : 'Show ring'}
             </button>
           </div>
           <div class="seg-group">
             <button class="seg-btn ${state.cameraMode === 'auto' ? 'active' : ''}" data-cam-mode="auto" type="button" ${running ? 'disabled' : ''}>Auto</button>
-            <button class="seg-btn ${state.cameraMode === 'mono' ? 'active' : ''}" data-cam-mode="mono" type="button" ${running ? 'disabled' : ''}>Mono 10D</button>
-            <button class="seg-btn ${state.cameraMode === 'stereo' ? 'active' : ''}" data-cam-mode="stereo" type="button" ${running || !hasStereo ? 'disabled' : ''} title="${hasStereo ? 'Dual-camera binocular 20D' : 'Connect a second webcam for binocular mode'}">Bino 20D</button>
+            <button class="seg-btn ${state.cameraMode === 'mono' ? 'active' : ''}" data-cam-mode="mono" type="button" ${running ? 'disabled' : ''}>One camera</button>
+            <button class="seg-btn ${state.cameraMode === 'stereo' ? 'active' : ''}" data-cam-mode="stereo" type="button" ${running || !hasStereo ? 'disabled' : ''} title="${hasStereo ? 'Use two cameras' : 'Connect a second webcam to use two cameras'}">Two cameras</button>
           </div>
           <div class="telemetry">${cams.length ? esc(cams[0].name) : 'No webcam detected'}</div>
         </section>
 
         <section class="panel-section">
           <div class="row-between">
-            <span class="eyebrow">3D Display Rig</span>
+            <span class="eyebrow">Screens</span>
+            <span class="telemetry">${monitors.length || 1} detected</span>
+          </div>
+          <select id="gaze-screen-select" aria-label="Screens to track">
+            <option value="all" ${screenValue === 'all' ? 'selected' : ''}>All screens${monitors.length > 1 ? ` (${monitors.length})` : ''}</option>
+            ${monitors.map((m) => `<option value="${esc(m.connector)}" ${screenValue === m.connector ? 'selected' : ''}>${esc(m.connector)}${m.is_primary ? ' (primary)' : ''}</option>`).join('')}
+          </select>
+          <div class="telemetry">${displayMode === 'selected' ? `Tracking is pinned to ${esc(selectedConn || 'the primary display')}.` : 'Tracking spans every connected display.'}</div>
+        </section>
+
+        <section class="panel-section">
+          <div class="row-between">
+            <span class="eyebrow">Screen layout</span>
             <div class="row-gap">
               <span class="badge ${(state.rig && state.rig.auto_rig !== false) ? 'ok' : 'warn'}" id="gaze-rig-status">
                 ${(state.rig && state.rig.auto_rig !== false) ? ((state.rig && state.rig.rig_meta && state.rig.rig_meta.inferred) ? 'Auto' : 'Learning') : 'Manual'}
@@ -508,12 +548,12 @@ function renderGaze(root) {
             `).join(' &nbsp;|&nbsp; ')}
           </div>
           <details>
-            <summary class="telemetry" style="cursor:pointer;user-select:none;">Manual rig override</summary>
+            <summary class="telemetry" style="cursor:pointer;user-select:none;">Adjust layout by hand</summary>
             <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
               <div class="row-gap">
                 <button class="btn btn-sm" data-rig-preset="flat" type="button">Flat</button>
                 <button class="btn btn-sm" data-rig-preset="curved" type="button">Curved</button>
-                <button class="btn btn-sm" data-rig-preset="swap" type="button" ${((state.rig && state.rig.displays) || []).length < 2 ? 'disabled' : ''}>Swap L/R</button>
+                <button class="btn btn-sm" data-rig-preset="swap" type="button" ${((state.rig && state.rig.displays) || []).length < 2 ? 'disabled' : ''}>Swap left and right</button>
               </div>
               ${((state.rig && state.rig.displays) || []).length ? (() => {
                 const ds = state.rig.displays;
@@ -524,11 +564,11 @@ function renderGaze(root) {
                     ${ds.map((d, i) => `<button class="seg-btn ${i === state.selectedRigIdx ? 'active' : ''}" data-rig-sel="${i}" type="button">${esc(d.connector)}</button>`).join('')}
                   </div>
                   <div class="rig-num-grid">
-                    <div class="rig-num-field"><label>X (mm)</label><input type="number" step="10" data-rig-field="cx_mm" value="${ad.cx_mm}"></div>
-                    <div class="rig-num-field"><label>Z (mm)</label><input type="number" step="10" min="200" data-rig-field="cz_mm" value="${ad.cz_mm}"></div>
-                    <div class="rig-num-field"><label>Yaw</label><input type="number" step="1" min="-75" max="75" data-rig-field="yaw_deg" value="${ad.yaw_deg}"></div>
+                    <div class="rig-num-field"><label>Sideways (mm)</label><input type="number" step="10" data-rig-field="cx_mm" value="${ad.cx_mm}"></div>
+                    <div class="rig-num-field"><label>Distance (mm)</label><input type="number" step="10" min="200" data-rig-field="cz_mm" value="${ad.cz_mm}"></div>
+                    <div class="rig-num-field"><label>Turn (degrees)</label><input type="number" step="1" min="-75" max="75" data-rig-field="yaw_deg" value="${ad.yaw_deg}"></div>
                   </div>
-                  <button id="rig-save-btn" class="btn btn-sm" type="button">Apply override</button>
+                  <button id="rig-save-btn" class="btn btn-sm" type="button">Apply</button>
                 `;
               })() : ''}
             </div>
@@ -536,27 +576,27 @@ function renderGaze(root) {
         </section>
 
         <section class="panel-section">
-          <span class="eyebrow">Head Attitude</span>
+          <span class="eyebrow">Head position</span>
           <div class="attitude-row">
             <canvas id="attitude-canvas" class="attitude-dial" width="84" height="84"></canvas>
             <div style="display:flex;flex-direction:column;gap:4px;">
-              <div class="telemetry" id="att-yaw">YAW   ${pred ? `${(pred.yaw * 57.3).toFixed(1)} deg` : '--'}</div>
-              <div class="telemetry" id="att-pitch">PITCH ${pred ? `${(pred.pitch * 57.3).toFixed(1)} deg` : '--'}</div>
-              <div class="telemetry" id="att-roll">ROLL  ${pred ? `${(pred.roll * 57.3).toFixed(1)} deg` : '--'}</div>
-              <div class="telemetry" id="att-blink">BLINK ${pred && pred.blinking ? 'CLOSED' : 'OPEN'}</div>
+              <div class="telemetry" id="att-yaw">Turn ${pred ? `${(pred.yaw * 57.3).toFixed(1)}°` : '--'}</div>
+              <div class="telemetry" id="att-pitch">Tilt ${pred ? `${(pred.pitch * 57.3).toFixed(1)}°` : '--'}</div>
+              <div class="telemetry" id="att-roll">Lean ${pred ? `${(pred.roll * 57.3).toFixed(1)}°` : '--'}</div>
+              <div class="telemetry" id="att-blink">Eyes ${pred && pred.blinking ? 'closed' : 'open'}</div>
             </div>
           </div>
         </section>
 
         <section class="panel-section">
           <div class="row-between">
-            <span class="eyebrow">Passive Click Adaptation</span>
-            <span class="telemetry">${samples} samples</span>
+            <span class="eyebrow">Learning from your clicks</span>
+            <span class="telemetry">${samples} clicks</span>
           </div>
           <div class="seg-meter">${pips}</div>
           <div class="row-gap">
-            <label class="telemetry">Min <input id="gaze-min-clicks" type="number" min="2" max="50" value="${minClicks}" style="width:54px;" ${running ? 'disabled' : ''}></label>
-            <label class="telemetry">Alpha <input id="gaze-ridge-alpha" type="number" step="0.005" min="0.0001" max="10" value="0.01" style="width:68px;" ${running ? 'disabled' : ''}></label>
+            <label class="telemetry">Start after (clicks) <input id="gaze-min-clicks" type="number" min="2" max="50" value="${minClicks}" style="width:54px;" ${running ? 'disabled' : ''}></label>
+            <label class="telemetry">Smoothing <input id="gaze-ridge-alpha" type="number" step="0.005" min="0.0001" max="10" value="0.01" style="width:68px;" ${running ? 'disabled' : ''}></label>
           </div>
           <div class="row-gap">
             <button id="gaze-calibrate-btn" class="btn btn-sm" type="button">Follow the light</button>
@@ -573,6 +613,37 @@ function renderGaze(root) {
   root.querySelectorAll('[data-cam-mode]').forEach((btn) => {
     btn.addEventListener('click', () => { state.cameraMode = btn.dataset.camMode; renderGaze(root); });
   });
+
+  root.querySelectorAll('[data-display-mode]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (btn.dataset.displayMode === displayMode) return;
+      try {
+        clearError();
+        state.gaze = await api('/v1/gaze/display-mode', {
+          method: 'POST',
+          body: JSON.stringify({ mode: btn.dataset.displayMode }),
+        });
+        updateChrome();
+        renderGaze(root);
+      } catch (err) { showError('Could not change screens', err.message); }
+    });
+  });
+
+  const screenSelect = document.getElementById('gaze-screen-select');
+  if (screenSelect) {
+    screenSelect.addEventListener('change', async () => {
+      const value = screenSelect.value;
+      const body = value === 'all'
+        ? { mode: 'all', connector: '' }
+        : { mode: 'selected', connector: value };
+      try {
+        clearError();
+        state.gaze = await api('/v1/gaze/display-mode', { method: 'POST', body: JSON.stringify(body) });
+        updateChrome();
+        renderGaze(root);
+      } catch (err) { showError('Could not change screens', err.message); }
+    });
+  }
 
   document.getElementById('gaze-toggle-btn').addEventListener('click', async () => {
     try {
@@ -1086,29 +1157,19 @@ async function deleteCurrentEvent() {
 // ---- ACTIVITY VIEW -----------------------------------------------------
 
 function renderActivity(root) {
-  const q = state.historyQuery.trim().toLowerCase();
-  const items = (state.history || []).filter((it) =>
-    !q || `${it.transcript || ''} ${it.route || ''} ${it.target || ''} ${it.result || ''}`.toLowerCase().includes(q)
-  );
+  const items = state.history || [];
   root.innerHTML = `
-    <div class="viewport-bar">
-      <span class="eyebrow">Action history (${items.length})</span>
-      <input id="act-search" type="text" placeholder="Filter activity..." value="${esc(state.historyQuery)}" style="width:260px;">
-    </div>
-    ${items.length ? `
-      <table>
-        <thead><tr><th>Transcript</th><th>Route</th><th>Target / Result</th><th>Latency</th></tr></thead>
-        <tbody>
-          ${items.map((it) => `<tr><td>${esc(it.transcript || '')}</td><td class="muted">${esc(it.route || '')}</td><td>${esc(it.target || it.result || '')}</td><td class="telemetry">${it.latency_ms != null ? `${Math.round(it.latency_ms)} ms` : ''}</td></tr>`).join('')}
-        </tbody>
-      </table>
-    ` : '<div class="panel-section"><span class="muted">No voice or browser actions recorded yet.</span></div>'}
+    <h1 class="h-serif" >Activity</h1>
+    <section class="oled on-dark" aria-label="Recent actions">
+      <div class="silk">Recent</div>
+      ${items.length ? `<ul class="log" tabindex="0" aria-label="Recent actions">${items.map((it) => `
+        <li><span class="t">${esc(timeLabel(it.created_at))}</span>
+        <span class="m">${esc(it.transcript || it.result || '')}${it.success === false ? '<br><span class="n">That didn’t work. Nothing was changed.</span>' : (it.target || it.result) && it.transcript ? `<br><span class="n">${esc(it.target || it.result)}</span>` : ''}</span></li>`).join('')}</ul>`
+      : '<div style="padding:56px 0;text-align:center;color:var(--oled-muted);font-size:1.3rem">Nothing yet. Say “click” to try it.</div>'}
+    </section>
+    <div class="on-dark"><button id="act-manage" class="key quiet" type="button">Delete history in Settings</button></div>
   `;
-  document.getElementById('act-search').addEventListener('input', (e) => {
-    state.historyQuery = e.target.value; renderActivity(root);
-    const inp = document.getElementById('act-search');
-    if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
-  });
+  document.getElementById('act-manage').addEventListener('click', () => setView('settings'));
 }
 
 // ---- SETTINGS TWO-PANE SUB-NAVIGATION + 3D DISPLAY RIG EDITOR ----------
@@ -1141,6 +1202,86 @@ async function loadCameraDevices() {
 }
 
 function renderSettings(root) {
+  if (!state.settingsAdvanced) { renderSimpleSettings(root); return; }
+  renderAdvancedSettings(root);
+}
+
+function setRow(label, help, control) {
+  return `<div class="row-rule"><div class="txt"><strong>${esc(label)}</strong><small>${esc(help)}</small></div>${control}</div>`;
+}
+function setSwitch(key, label) {
+  const on = Boolean(state.config[key]);
+  return `<label class="sw"><input type="checkbox" role="switch" aria-label="${esc(label)}" data-setting-key="${esc(key)}" data-setting-type="bool" ${on ? 'checked' : ''}><span class="trk"></span><span class="st"></span></label>`;
+}
+
+function renderSimpleSettings(root) {
+  const always = Boolean(state.config.always_on_voice);
+  const ptt = (state.schema || []).find((s) => s.key === 'ptt_hotkey');
+  const pttVal = state.config.ptt_hotkey !== undefined ? state.config.ptt_hotkey : (ptt && ptt.default);
+  const pttControl = ptt && ptt.options && ptt.options.length
+    ? `<select data-setting-key="ptt_hotkey" data-setting-type="str" aria-label="Key to hold">${ptt.options.map((o) => `<option value="${esc(o)}" ${o === pttVal ? 'selected' : ''}>${esc(String(o).replace(/^KEY_/, '').replace(/_/g, ' ').toLowerCase())}</option>`).join('')}</select>`
+    : '';
+  root.innerHTML = `
+    <h1 class="h-serif" >Settings</h1>
+    <section class="chassis settings-chassis" aria-label="Settings">
+      ${screws()}
+      ${setRow('Listening', always ? '“Always” listens for your voice all the time.' : '“Hold a key” keeps the microphone off until you hold the key.',
+        `<fieldset class="seg" style="min-width:0"><legend style="position:absolute;left:-9999px">Listening</legend>
+          <label><input type="radio" name="listen" value="always" ${always ? 'checked' : ''}><span>Always</span></label>
+          <label><input type="radio" name="listen" value="hold" ${always ? '' : 'checked'}><span>Hold a key</span></label></fieldset>`)}
+      ${always ? '' : setRow('Key to hold', 'Hold this key while you speak.', pttControl)}
+      ${setRow('Eyes', 'Camera and learning.', '<button id="set-open-eyes" class="key" type="button">Open Eyes</button>')}
+      ${setRow('Show where I’m looking', 'A soft ring only. It never moves your mouse.', setSwitch('gaze_cursor_overlay', 'Show where I am looking'))}
+      ${setRow('Click sounds', 'A soft click when listening starts and stops, and a tone when text is ready.', `<label class="sw"><input id="set-sounds" type="checkbox" role="switch" aria-label="Click sounds" ${soundsEnabled() ? 'checked' : ''}><span class="trk"></span><span class="st"></span></label>`)}
+      ${setRow('Delete history', state.settingsNote || 'Removes the list of actions on the Activity page. This cannot be undone.', state.confirmDelete
+        ? '<span class="row-gap"><button id="set-del-yes" class="btn btn-danger" type="button">Delete it</button><button id="set-del-no" class="key" type="button">Keep it</button></span>'
+        : '<button id="set-del" class="key" type="button">Delete history…</button>')}
+      ${setRow('Save clicks to improve accuracy', 'Off: nothing is kept. On: click positions and screen outlines are saved on this computer.', setSwitch('gaze_collect_enabled', 'Save clicks to improve accuracy'))}
+    </section>
+    <details class="dev on-dark"><summary>For developers</summary>
+      <p class="muted" style="margin:0 0 12px">Models, cameras, AI providers and diagnostics.</p>
+      <button id="set-more" class="key dk" type="button">More settings</button>
+    </details>
+  `;
+  root.querySelectorAll('input[name="listen"]').forEach((el) => el.addEventListener('change', async () => {
+    try {
+      clearError();
+      const res = await api('/v1/ui/action', { method: 'POST', body: JSON.stringify({ action: 'set_config', arg: { always_on_voice: el.value === 'always' } }) });
+      if (res.result && res.result.config) state.config = res.result.config; else state.config.always_on_voice = el.value === 'always';
+      renderSettings(root);
+    } catch (err) { showError('Could not change listening', err.message); }
+  }));
+  document.getElementById('set-open-eyes').addEventListener('click', () => setView('gaze'));
+  const delBtn = document.getElementById('set-del');
+  if (delBtn) delBtn.addEventListener('click', () => { state.confirmDelete = true; state.settingsNote = ''; renderSettings(root); });
+  const delNo = document.getElementById('set-del-no');
+  if (delNo) delNo.addEventListener('click', () => { state.confirmDelete = false; renderSettings(root); });
+  const delYes = document.getElementById('set-del-yes');
+  if (delYes) delYes.addEventListener('click', async () => {
+    try {
+      clearError();
+      await api('/v1/history/clear', { method: 'POST', body: '{}' });
+      state.history = [];
+      state.confirmDelete = false;
+      state.settingsNote = 'History deleted.';
+      renderSettings(root);
+    } catch (err) { showError('Could not delete history', err.message); }
+  });
+  document.getElementById('set-sounds').addEventListener('change', (e) => { setSoundsEnabled(e.target.checked); if (e.target.checked) playSound('start'); });
+  document.getElementById('set-more').addEventListener('click', () => { state.settingsAdvanced = true; renderSettings(root); });
+  root.querySelectorAll('[data-setting-key]').forEach((el) => el.addEventListener('change', async () => {
+    const key = el.dataset.settingKey;
+    const val = el.dataset.settingType === 'bool' ? el.checked : el.value;
+    try {
+      clearError();
+      const res = await api('/v1/ui/action', { method: 'POST', body: JSON.stringify({ action: 'set_config', arg: { [key]: val } }) });
+      if (res.result && res.result.config) state.config = res.result.config;
+      if (key === 'gaze_cursor_overlay') state.gaze = await api('/v1/gaze/overlay', { method: 'POST', body: JSON.stringify({ enabled: Boolean(val) }) });
+    } catch (err) { showError(`Could not save ${key}`, err.message); }
+  }));
+}
+
+function renderAdvancedSettings(root) {
   const specs = platformSpecs();
   const q = state.settingsQuery.trim().toLowerCase();
   const sections = ['Hardware', 'Intelligence', 'System'];
@@ -1208,7 +1349,7 @@ function renderSettings(root) {
   root.innerHTML = `
     <div class="settings-shell">
       <nav class="settings-nav" aria-label="Settings categories">
-        <button id="settings-back-btn" class="settings-back" type="button">&larr; Back to app</button>
+        <button id="settings-back-btn" class="settings-back key dk" type="button">&larr; Simple settings</button>
         <input id="settings-search" type="text" placeholder="Search settings..." value="${esc(state.settingsQuery)}">
         ${navHtml}
       </nav>
@@ -1218,7 +1359,7 @@ function renderSettings(root) {
     </div>
   `;
 
-  document.getElementById('settings-back-btn').addEventListener('click', () => setView(state.prevView || 'home'));
+  document.getElementById('settings-back-btn').addEventListener('click', () => { state.settingsAdvanced = false; renderSettings(root); });
   document.getElementById('settings-search').addEventListener('input', (e) => {
     state.settingsQuery = e.target.value;
     renderSettings(root);
@@ -1331,7 +1472,11 @@ function renderSettings(root) {
         clearError();
         const res = await api('/v1/ui/action', { method: 'POST', body: JSON.stringify({ action: 'set_config', arg: { [key]: val } }) });
         if (res.result && res.result.config) state.config = res.result.config;
-        if (key === 'gaze_cursor_overlay') {
+        if (key === 'display_mode' || key === 'display_connector') {
+          const mode = key === 'display_mode' ? String(val) : String(state.config.display_mode || 'all');
+          const connector = key === 'display_connector' ? String(val) : String(state.config.display_connector || '');
+          state.gaze = await api('/v1/gaze/display-mode', { method: 'POST', body: JSON.stringify({ mode, connector }) });
+        } else if (key === 'gaze_cursor_overlay') {
           state.gaze = await api('/v1/gaze/overlay', { method: 'POST', body: JSON.stringify({ enabled: Boolean(val) }) });
         } else if (key === 'dev_active_monitor_border') {
           state.gaze = await api('/v1/gaze/dev-border', { method: 'POST', body: JSON.stringify({ enabled: Boolean(val) }) });
@@ -1391,7 +1536,7 @@ function renderDisplaysRigPane() {
             <div class="row-gap">
               <button class="btn btn-sm" data-rig-preset="flat" type="button">Flat</button>
               <button class="btn btn-sm" data-rig-preset="curved" type="button">Curved arc</button>
-              <button class="btn btn-sm" data-rig-preset="swap" type="button" ${displays.length < 2 ? 'disabled' : ''}>Swap L/R</button>
+              <button class="btn btn-sm" data-rig-preset="swap" type="button" ${displays.length < 2 ? 'disabled' : ''}>Swap left and right</button>
             </div>
           </div>
           ${active ? `
@@ -1405,7 +1550,7 @@ function renderDisplaysRigPane() {
               <div class="rig-num-field"><label>Width (mm)</label><input type="number" step="5" min="80" data-rig-field="width_mm" value="${active.width_mm}"></div>
               <div class="rig-num-field"><label>Height (mm)</label><input type="number" step="5" min="50" data-rig-field="height_mm" value="${active.height_mm}"></div>
               <div class="rig-num-field" style="justify-content:flex-end;">
-                <button id="rig-save-btn" class="btn btn-primary btn-sm" type="button">Apply override</button>
+                <button id="rig-save-btn" class="btn btn-primary btn-sm" type="button">Apply</button>
               </div>
             </div>
           ` : ''}
@@ -1733,6 +1878,7 @@ async function toggleListening() {
   try {
     clearError();
     const action = state.status.state === 'listening' ? 'pause' : 'start';
+    playSound(action === 'start' ? 'start' : 'stop');
     await api('/v1/ui/action', { method: 'POST', body: JSON.stringify({ action }) });
     await refreshCore();
     renderView();
@@ -1808,6 +1954,7 @@ function connectStreams() {
           if (state.gazeTrail.length > 20) state.gazeTrail.shift();
         }
         updateChrome();
+        if (state.view === 'home') updateHomeScreen();
         if (state.view === 'gaze') {
           drawAttitudeDial();
           const st = state.gaze.stats || {};
@@ -1815,16 +1962,16 @@ function connectStreams() {
           setTxt('gaze-coords', pred && pred.face_detected ? `X ${String(Math.round(pred.x)).padStart(4, '0')}  Y ${String(Math.round(pred.y)).padStart(4, '0')}` : 'X ----  Y ----');
           setTxt('gaze-fps', st.measured_fps ? String(st.measured_fps) : '--');
           setTxt('gaze-frame-counts', `${st.frames_read || 0} frames / ${st.faces_detected || 0} faces`);
-          setTxt('gaze-adapt-state', st.using_ridge ? 'LEARNED' : 'PRIOR');
+          setTxt('gaze-adapt-state', st.using_ridge ? 'Learned' : 'Starting out');
           setTxt('gaze-adapt-count', `${st.samples || 0} clicks learned`);
-          setTxt('gaze-overlay-readout', state.gaze.overlay_active ? 'ACTIVE' : 'OFF');
-          setTxt('gaze-kin', pred ? String(pred.kinematics || 'fixation').toUpperCase().replace('_', ' ') : 'IDLE');
-          setTxt('gaze-suppressed', `${st.blinks_suppressed || 0} blinks / ${st.outliers_suppressed || 0} REM gated`);
+          setTxt('gaze-overlay-readout', state.gaze.overlay_active ? 'On' : 'Off');
+          setTxt('gaze-kin', pred ? moveWord(pred.kinematics) : 'Waiting');
+          setTxt('gaze-suppressed', `${st.blinks_suppressed || 0} blinks and ${st.outliers_suppressed || 0} jumps ignored`);
           setTxt('gaze-disp-badge', pred && pred.display ? `${pred.display}${pred.in_gap ? ' (GAP)' : ''}` : '3D RIG');
-          setTxt('att-yaw', `YAW   ${pred ? `${(pred.yaw * 57.3).toFixed(1)} deg` : '--'}`);
-          setTxt('att-pitch', `PITCH ${pred ? `${(pred.pitch * 57.3).toFixed(1)} deg` : '--'}`);
-          setTxt('att-roll', `ROLL  ${pred ? `${(pred.roll * 57.3).toFixed(1)} deg` : '--'}`);
-          setTxt('att-blink', `BLINK ${pred && pred.blinking ? 'CLOSED' : 'OPEN'}`);
+          setTxt('att-yaw', `Turn ${pred ? `${(pred.yaw * 57.3).toFixed(1)}°` : '--'}`);
+          setTxt('att-pitch', `Tilt ${pred ? `${(pred.pitch * 57.3).toFixed(1)}°` : '--'}`);
+          setTxt('att-roll', `Lean ${pred ? `${(pred.roll * 57.3).toFixed(1)}°` : '--'}`);
+          setTxt('att-blink', `Eyes ${pred && pred.blinking ? 'closed' : 'open'}`);
           const led = document.getElementById('gaze-live-led');
           if (led) led.className = 'led ' + (state.gaze.running ? (pred && pred.face_detected ? 'ok' : 'warn') : '');
         }
@@ -1834,10 +1981,9 @@ function connectStreams() {
 }
 
 function initEvents() {
-  document.querySelectorAll('.nav-btn').forEach((btn) => {
-    btn.addEventListener('click', () => setView(btn.dataset.view));
+  document.querySelectorAll('[data-view]').forEach((btn) => {
+    btn.addEventListener('click', (e) => { e.preventDefault(); setView(btn.dataset.view); });
   });
-  document.getElementById('header-listen-btn').addEventListener('click', toggleListening);
   document.getElementById('error-dismiss-btn').addEventListener('click', clearError);
   document.getElementById('error-grant-btn').addEventListener('click', requestInputPermission);
   document.getElementById('error-copy-btn').addEventListener('click', (e) => {
@@ -1862,5 +2008,6 @@ function initEvents() {
   await refreshCore();
   await setView('home');
   connectStreams();
+  initVoiceHud();
   if (await Onboarding.shouldAutoOpen()) onboarding.open('hello');
 })();

@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from keyless.config.paths import HOME_ENV, AppPaths, default_paths
+from keyless.config.schema import AppConfig
 from keyless.core.lifecycle import NullController
 from keyless.core.ui_contract import build_ui_state
 from keyless.ipc.control import ControlServer
@@ -53,6 +54,8 @@ def test_static_web_app_assets_and_path_traversal_guard(web_server) -> None:
     assert st == 200
     assert "text/css" in ctype
     assert b"#efede5" in css and b"#c95b2b" in css and b"#634936" in css
+    st, ctype, css = _req(base, "GET", "/assets/humane.css")
+    assert st == 200 and b"--bone-1" in css
 
     st, ctype, js = _req(base, "GET", "/assets/app.js")
     assert st == 200
@@ -71,6 +74,7 @@ def test_gaze_status_commands_and_session_curation_http_roundtrip(web_server) ->
     assert st == 200
     gaze = json.loads(raw)
     assert gaze["running"] is False
+    assert gaze["display_mode"] == "all"
     assert "display" in gaze and "environment" in gaze
 
     st, _, raw = _req(base, "GET", "/v1/commands")
@@ -119,6 +123,34 @@ def test_gaze_status_commands_and_session_curation_http_roundtrip(web_server) ->
     st, _, raw = _req(base, "DELETE", f"/v1/sessions/{sid}")
     assert st == 200
     assert json.loads(raw)["deleted"] == sid
+
+
+def test_gaze_display_mode_endpoint_persists_and_rejects_unknown(web_server) -> None:
+    _srv, base, paths = web_server
+
+    st, _, raw = _req(base, "POST", "/v1/gaze/display-mode", {"mode": "selected", "connector": "DP-1"})
+    assert st == 200
+    gaze = json.loads(raw)
+    assert gaze["display_mode"] == "selected"
+    assert gaze["display_connector"] == "DP-1"
+    cfg = AppConfig.load(paths.settings_path)
+    assert cfg.display_mode == "selected" and cfg.display_connector == "DP-1"
+
+    st, _, raw = _req(base, "GET", "/v1/gaze/status")
+    status = json.loads(raw)
+    assert status["display_mode"] == "selected"
+    assert status["display_connector"] == "DP-1"
+
+    with pytest.raises(urllib.error.HTTPError) as exc_info:
+        _req(base, "POST", "/v1/gaze/display-mode", {"mode": "dual"})
+    assert exc_info.value.code == 400
+
+    st, _, raw = _req(base, "POST", "/v1/gaze/display-mode", {"mode": "all", "connector": ""})
+    assert st == 200
+    gaze = json.loads(raw)
+    assert gaze["display_mode"] == "all"
+    cfg = AppConfig.load(paths.settings_path)
+    assert cfg.display_mode == "all" and cfg.display_connector == ""
 
 
 def test_open_browser_url_prefers_xdg_open_on_linux(monkeypatch) -> None:
@@ -303,3 +335,61 @@ def test_config_schema_hides_retired_internal_keys(web_server) -> None:
         "skipped_update_version",
     ):
         assert settings[key]["hidden"] is True
+
+
+def test_humane_ui_assets_and_sounds_are_served(web_server) -> None:
+    _srv, base, _paths = web_server
+    for path, needle in (
+        ("/assets/voice-hud.js", b"dot_scope_fragment"),
+        ("/assets/sounds/NOTICE.md", b"MIT License"),
+    ):
+        st, _, body = _req(base, "GET", path)
+        assert st == 200 and needle in body
+    for name in ("start", "stop", "done", "error"):
+        st, ctype, body = _req(base, "GET", f"/assets/sounds/{name}.wav")
+        assert st == 200 and body[:4] == b"RIFF"
+        assert "audio" in ctype or "wav" in ctype or "octet" in ctype
+
+
+def test_history_clear_endpoint_deletes_every_action(web_server) -> None:
+    srv, base, _paths = web_server
+    from keyless.core.history import ActionRecord
+
+    srv.history.add(ActionRecord(transcript="click send"))
+    st, _, raw = _req(base, "GET", "/v1/history?limit=5")
+    assert st == 200 and len(json.loads(raw)["actions"]) == 1
+    st, _, raw = _req(base, "POST", "/v1/history/clear", {})
+    assert st == 200 and json.loads(raw)["ok"] is True
+    st, _, raw = _req(base, "GET", "/v1/history?limit=5")
+    assert json.loads(raw)["actions"] == []
+
+
+def test_voice_stream_publishes_level_and_live_transcript(web_server) -> None:
+    import http.client
+    import time
+    from urllib.parse import urlparse
+
+    from keyless.ipc.transcript import level_path_for, write_level, write_transcript
+
+    _srv, base, paths = web_server
+    write_transcript(paths.transcript_path, "open the settings", final=False)
+    write_level(level_path_for(paths.transcript_path), 0.12)
+    parsed = urlparse(base)
+    conn = http.client.HTTPConnection(parsed.hostname, parsed.port, timeout=5)
+    try:
+        conn.request("GET", "/v1/voice/stream")
+        resp = conn.getresponse()
+        assert resp.status == 200
+        assert "text/event-stream" in resp.getheader("Content-Type", "")
+        deadline = time.monotonic() + 4
+        buf = b""
+        while b"\n\n" not in buf and time.monotonic() < deadline:
+            buf += resp.fp.readline()
+        head, _, rest = buf.partition(b"data: ")
+        assert b"event: voice" in head
+        frame = json.loads(rest.split(b"\n")[0])
+        assert frame["text"] == "open the settings"
+        assert frame["final"] is False
+        assert frame["rms"] > 0
+    finally:
+        conn.close()

@@ -14,6 +14,8 @@ Endpoints (all JSON):
   GET  /v1/config/schema   -> {schema_version, settings: [SettingSpec...]}
   POST /v1/config          -> validated patch; {config, restart_required, changed}
   GET  /v1/history?limit=N -> {actions: [...]}
+  POST /v1/history/clear   -> {ok: true} (deletes all recorded actions)
+  GET  /v1/voice/stream    -> SSE `voice`: {rms, text, final, seq, age_s}
   GET  /v1/ui/state     -> schema-v1 UI document (503 until a builder is injected)
   POST /v1/ui/action    -> {action, arg?} -> {ok, action, result}
   POST /v1/start        -> start daemon child
@@ -400,7 +402,7 @@ class ControlServer:
     # -- live change stream (GET /v1/events) --------------------------------
 
     _EVENT_POLL_S = 1.0
-    _MAX_EVENT_STREAMS = 4
+    _MAX_EVENT_STREAMS = 6
 
     def _event_snapshot(self) -> dict[str, object]:
         """Compact change-detector payload for SSE; shells refetch full state."""
@@ -474,6 +476,45 @@ class ControlServer:
             handler.wfile.flush()
             delay = 0.033 if snap.get("running") else 0.75
             if self._events_stop.wait(delay):
+                break
+
+    def _serve_voice_stream(self, handler: BaseHTTPRequestHandler) -> None:
+        """SSE ``voice``: mic level plus the live (partial or final) transcript.
+
+        Reads the files the daemon's listener already publishes; sends a frame
+        when the level or transcript changes, and a keep-alive otherwise.
+        """
+        from keyless.ipc.transcript import level_path_for, read_level, read_transcript
+
+        handler.send_response(200)
+        handler.send_header("Content-Type", "text/event-stream")
+        handler.send_header("Cache-Control", "no-cache")
+        handler.send_header("Connection", "keep-alive")
+        handler.end_headers()
+        transcript_path = self.paths.transcript_path
+        level_path = level_path_for(transcript_path)
+        last: tuple[float, int, bool] | None = None
+        idle = 0
+        while not self._events_stop.is_set():
+            level = read_level(level_path)
+            rms = level.rms if level is not None and level.age_s < 0.5 else 0.0
+            transcript = read_transcript(transcript_path)
+            frame = {
+                "rms": round(min(1.0, rms), 4),
+                "text": transcript.text if transcript is not None else "",
+                "final": transcript.final if transcript is not None else True,
+                "seq": transcript.seq if transcript is not None else 0,
+                "age_s": round(transcript.age_s, 2) if transcript is not None else None,
+            }
+            key = (frame["rms"], frame["seq"], frame["final"])
+            idle += 1
+            if key != last or idle >= 30:
+                handler.wfile.write(
+                    b"event: voice\ndata: " + json.dumps(frame, separators=(",", ":")).encode() + b"\n\n"
+                )
+                handler.wfile.flush()
+                last, idle = key, 0
+            if self._events_stop.wait(0.05):
                 break
 
     def _serve_calibration_stream(self, handler: BaseHTTPRequestHandler) -> None:
@@ -663,6 +704,12 @@ class ControlServer:
                     except ValueError:
                         limit = 50
                     _json(self, {"actions": server.history.recent(limit)})
+                elif self.command == "POST" and path == "/v1/history/clear":
+                    length = int(self.headers.get("Content-Length", "0") or 0)
+                    if length:
+                        self.rfile.read(length)
+                    server.history.clear()
+                    _json(self, {"ok": True, "actions": []})
                 elif self.command == "POST" and path == "/v1/start":
                     length = int(self.headers.get("Content-Length", "0") or 0)
                     if length:
@@ -771,6 +818,20 @@ class ControlServer:
                     if payload is None:
                         return
                     _json(self, server.gaze_manager.set_overlay_enabled(bool(payload.get("enabled", True))))
+                elif self.command == "POST" and path == "/v1/gaze/display-mode":
+                    payload = server._read_json_body(self)
+                    if payload is None:
+                        return
+                    try:
+                        _json(
+                            self,
+                            server.gaze_manager.set_display_mode(
+                                str(payload.get("mode", "all")),
+                                payload.get("connector"),
+                            ),
+                        )
+                    except ValueError as exc:
+                        _json(self, {"error": str(exc)}, status=400)
                 elif self.command == "POST" and path == "/v1/gaze/dev-border":
                     payload = server._read_json_body(self)
                     if payload is None:
@@ -889,6 +950,19 @@ class ControlServer:
                         server._event_streams.add(self)
                     try:
                         server._serve_gaze_stream(self)
+                    except (BrokenPipeError, ConnectionResetError, OSError):
+                        pass
+                    finally:
+                        with server._event_lock:
+                            server._event_streams.discard(self)
+                elif self.command == "GET" and path == "/v1/voice/stream":
+                    with server._event_lock:
+                        if len(server._event_streams) >= server._MAX_EVENT_STREAMS:
+                            _json(self, {"error": "too many concurrent streams"}, status=503)
+                            return
+                        server._event_streams.add(self)
+                    try:
+                        server._serve_voice_stream(self)
                     except (BrokenPipeError, ConnectionResetError, OSError):
                         pass
                     finally:

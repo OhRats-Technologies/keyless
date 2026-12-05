@@ -105,7 +105,23 @@ class WebGazeManager:
         running = pub is not None
         pred = pub.latest_prediction() if pub is not None else None
         stats = pub.stats() if pub is not None else None
-        layout = pub.layout if pub is not None else cached_layout
+        # Hardware layout, not the tracked subset: the UI needs the full screen
+        # list so it can switch display_mode back to "all".
+        layout = cached_layout
+
+        display_mode = getattr(pub, "display_mode", None) if pub is not None else None
+        display_connector = ""
+        if display_mode == "selected":
+            display_connector = getattr(pub, "tracked_connector", "") or ""
+        if display_mode is None:
+            try:
+                cfg = AppConfig.load(self.paths.settings_path)
+                display_mode = (cfg.display_mode or "all").lower()
+                if display_mode == "selected":
+                    display_connector = (cfg.display_connector or "").strip()
+            except Exception:
+                display_mode = "all"
+                display_connector = ""
 
         monitors = []
         if layout is not None:
@@ -125,6 +141,8 @@ class WebGazeManager:
         return {
             "running": running,
             "mode": pub.active_mode if pub is not None else ("binocular" if len(cameras) >= 2 else "monocular"),
+            "display_mode": display_mode,
+            "display_connector": display_connector,
             "available_cameras": cameras,
             "recording": rec is not None,
             "recording_session_id": rec.session_id if rec is not None else None,
@@ -236,6 +254,36 @@ class WebGazeManager:
                 pub.stop()
             except Exception:
                 logger.debug("Error stopping monocular publisher", exc_info=True)
+        return self.gaze_status()
+
+    def set_display_mode(self, mode: str, connector: str | None = None) -> dict[str, Any]:
+        """Persist the screen target and restart the live publisher to apply it."""
+        from keyless.gaze.monocular import DISPLAY_MODES
+
+        mode = (mode or "all").strip().lower()
+        if mode not in DISPLAY_MODES:
+            raise ValueError(f"display_mode must be one of {', '.join(DISPLAY_MODES)}")
+        connector = (connector or "").strip()
+        cfg = AppConfig.load(self.paths.settings_path)
+        if cfg.display_mode != mode or cfg.display_connector != connector:
+            cfg.display_mode = mode
+            cfg.display_connector = connector
+            cfg.save(self.paths.settings_path)
+        with self._lock:
+            pub = self._publisher
+        if pub is not None and (
+            getattr(pub, "display_mode", "all") != mode
+            or getattr(pub, "display_connector", "") != connector
+        ):
+            camera_mode = getattr(pub, "requested_mode", "auto")
+            min_clicks = int(getattr(pub, "min_clicks", 5))
+            ridge_alpha = float(getattr(pub, "ridge_alpha", 0.01))
+            self.stop_gaze()
+            return self.start_gaze(
+                camera_mode=camera_mode,
+                min_clicks=min_clicks,
+                ridge_alpha=ridge_alpha,
+            )
         return self.gaze_status()
 
     def reset_adaptation(self) -> dict[str, Any]:
