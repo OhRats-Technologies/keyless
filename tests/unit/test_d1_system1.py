@@ -198,3 +198,15 @@ def test_open_youtube_routes_to_open_url() -> None:
     assert res.detail == "Opened https://www.youtube.com"
     assert res.payload is not None
     assert res.payload["url"] == "https://www.youtube.com"
+
+
+def test_fullscreen_commands_are_browser_goals_not_terminal_commands() -> None:
+    from keyless.routing.browser_policy import BrowserVoicePolicy
+
+    policy = BrowserVoicePolicy(object(), None, None, None)  # type: ignore[arg-type]
+    for text in (
+        "make the youtube video full screen",
+        "put it on theater mode",
+        "go fullscreen",
+    ):
+        assert policy._is_agent_goal(text, text, text, True), text

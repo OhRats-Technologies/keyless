@@ -331,6 +331,8 @@ class VoiceChain:
             require_command_prefix=(
                 self.config.require_command_prefix and not self._dictate_unprefixed
             ),
+            wake_word=self.config.wake_word_enabled and not self._dictate_unprefixed,
+            on_wake=lambda: self._earcons.play(Earcon.START),
             audio_device=self.config.audio_device,
             stt_engine=self._stt,
             on_transcript=lambda text: write_transcript(transcript_path, text),

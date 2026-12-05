@@ -10,6 +10,7 @@ from keyless.config.vocabulary import DEFAULT_VOCABULARY, VocabularyRegistry
 from keyless.gaze.candidates import Candidate
 from keyless.input.pointer import DryRunPointerBackend
 from keyless.routing.dispatcher import VoiceCommandRouter
+from keyless.routing.parsing import normalize_command
 from keyless.targeting.ladder import Tier
 from keyless.targeting.resolve import Evidence, TargetRequest, resolve_targets
 from keyless.targeting.scoring import keyword_scores, spatial_relevance
@@ -256,3 +257,10 @@ def test_ax_press_click_does_not_steal_hardware_mouse() -> None:
     assert ax.invoked == ["ax-1"]
     # Hardware pointer was NOT warped away from (700, 500)
     assert ptr.last_abs == (700.0, 500.0)
+
+
+def test_conversational_preamble_does_not_hide_a_browser_goal():
+    assert normalize_command("Now, can you open YouTube") == "open youtube"
+    assert normalize_command("So, could you play Cocomelon on YouTube") == (
+        "play cocomelon on youtube"
+    )

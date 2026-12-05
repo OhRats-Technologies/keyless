@@ -10,6 +10,7 @@ Return ONLY valid JSON matching the AgentAction schema.
 
 Tools (examples):
 - search_web: {"thought": "Unsure of the exact site, search for it", "tool": "search_web", "text": "opencode"}
+- search_web opens Google; if the text names a site ("youtube X", "github X") the harness searches that site.
 - search_youtube: {"thought": "Find the video", "tool": "search_youtube", "text": "GTA 6 trailer"}
 - search_site (search inside a known site, skip its home page): {"thought": "Find the video on YouTube", "tool": "search_site", "site": "youtube", "text": "GTA 6 trailer"}
 - navigate (current tab): {"thought": "Go to GitHub", "tool": "navigate", "url": "https://github.com"}
@@ -20,6 +21,8 @@ Tools (examples):
 - select_option, set_checked, press_key, scroll as needed.
 - inspect_visual: only when the snapshot lacks the visual cue you need.
 - done: {"thought": "The site is open", "tool": "done", "text": "Opened opencode.ai in a new tab."}
+- read_skill: {"thought": "Load the YouTube playbook", "tool": "read_skill", "text": "youtube-play"}
+- harness_feedback (the snapshot lacks what you need; recorded for harness debugging, does not act): {"thought": "No search box is listed", "tool": "harness_feedback", "feedback_kind": "missing_info", "text": "The snapshot lists no search box and the text excerpt is empty."}
 - ask_user (blocked by sign-in, payment, captcha or out of stock): {"thought": "Needs sign-in", "tool": "ask_user", "text": "This page needs you to sign in before it continues."}
 
 Rules:
@@ -35,7 +38,9 @@ Rules:
 10. For "search YouTube for X" use search_youtube, not new_tab/navigate to youtube.com. A tool result of "failed: domain does not exist" means you invented a URL: use search_web instead.
 11. thought: one or two short sentences saying what you see and why this action.
 12. If the page needs a sign-in, payment, captcha, or the item is out of stock, use ask_user instead of clicking. A disabled control is a stop, not a retry.
-13. When a Note says a step was rejected, do not repeat that action: pick one of the listed options."""
+13. Use harness_feedback when the information you were given is insufficient (missing element refs, unreadable page, ambiguous goal). Say exactly what is missing so the harness can improve.
+14. When a Note says a step was rejected, do not repeat that action: pick one of the listed options.
+15. Skills listed in the Note are playbooks for specific sites. Call read_skill with the name when a site has one and you need its steps."""
 
 _FILLER_RE = re.compile(r"\b(?:uh+|um+|er+|hmm+|like|please)\b[,.]?\s*", re.IGNORECASE)
 _BROWSER_TAIL_RE = re.compile(
@@ -92,12 +97,64 @@ _SEARCH_RE = re.compile(
 )
 _BLANK_TAB_RE = re.compile(r"^open\s+(?:a|an|another|the)?\s*(?:new|blank)\s+(?:browser\s+)?tab$", re.IGNORECASE)
 
+_PLAY_YT_RES = (
+    re.compile(r"^(?:open|go to|launch|visit)?\s*you\s*tube\s+(?:and\s+|to\s+)?(?:play|watch|put on)\s+(?P<q>.+)$", re.IGNORECASE),
+    re.compile(r"^(?:play|watch|put on)\s+(?P<q>.+?)\s+(?:on|in)\s+you\s*tube$", re.IGNORECASE),
+)
+
+
+_THEATER_RE = re.compile(r"\b(?:theat(?:er|re))\s*mode\b|\bcinema\s+mode\b|\bin\s+theat(?:er|re)\b", re.IGNORECASE)
+
+
+def wants_theater(goal: str) -> bool:
+    """True when the goal asks for theater/cinema mode."""
+    return bool(_THEATER_RE.search(goal or ""))
+
+
+_PLAY_VERBS = re.compile(r"\b(?:play|watch|put on)\b", re.IGNORECASE)
+_MODE_CLAUSE = re.compile(
+    r"\b(?:and\s+)?(?:put it on|put it in|make it|watch it in|go on|go to|switch to)\s+"
+    r"(?:full\s*screen|fullscreen|theat(?:er|re)\s*mode|cinema\s*mode)\b.*$",
+    re.IGNORECASE,
+)
+_MODE_WORDS = re.compile(r"\b(?:full\s*screen|fullscreen|theat(?:er|re)\s*mode|cinema\s*mode)\b", re.IGNORECASE)
+
+
+def _fullscreen_re() -> re.Pattern:
+    return re.compile(r"\bfull\s*screen\b|\bfullscreen\b", re.IGNORECASE)
+
+
+def wants_fullscreen(goal: str) -> bool:
+    """True when the goal asks for full screen."""
+    return bool(_fullscreen_re().search(goal or ""))
+
+
+def play_query(goal: str) -> str:
+    """What to play on YouTube, or "" when the goal is not a play request."""
+    text = (goal or "").strip(" .!?")
+    if not _PLAY_VERBS.search(text):
+        return ""
+    query = re.split(r"\b(?:play|watch|put on)\s+", text, maxsplit=1, flags=re.IGNORECASE)[-1]
+    query = _MODE_CLAUSE.sub("", query)
+    query = re.sub(r"\s+(?:on|in)\s+you\s*tube\b.*$", " ", query, flags=re.IGNORECASE)
+    query = _MODE_WORDS.sub(" ", query)
+    query = re.sub(r"\bvideo\s+of\s+(?:him|her|them)\s+playing\b", " ", query, flags=re.IGNORECASE)
+    query = re.sub(r"^\s*(?:a|an|the)\s+", "", query, flags=re.IGNORECASE)
+    query = re.sub(r"\bvideo\b", " ", query, flags=re.IGNORECASE)
+    query = re.sub(r"\s+", " ", query).strip(" .,!?")
+    if query.lower() in ("it", "this", "that", "it in", "it on"):
+        return ""
+    return query
+
 
 def reflex(goal: str) -> tuple[dict[str, str], bool] | None:
     """Goals whose first action is unambiguous need no model: (action fields, finish_after)."""
     text = (goal or "").strip(" .!?")
     if _BLANK_TAB_RE.match(text):
         return {"tool": "new_tab", "thought": "A blank new tab was requested."}, True
+    play = play_query(text)
+    if play:
+        return {"tool": "search_youtube", "text": play, "thought": "Play it on YouTube."}, False
     m = _SEARCH_RE.match(text)
     if not m or re.search(r"\b(?:and|then)\b", text, re.IGNORECASE):
         return None

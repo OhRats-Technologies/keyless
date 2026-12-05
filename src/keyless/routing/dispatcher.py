@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
@@ -13,6 +14,7 @@ from keyless.input.pointer import DryRunPointerBackend, PointerBackend
 from keyless.browser.bridge import BrowserBridge
 from keyless.routing.browser_policy import BrowserVoicePolicy
 from keyless.routing.command_splitter import execute_compound_voice_commands
+from keyless.routing.continuity import FocusEvent, FocusMemory
 from keyless.routing.commands import (
     DictateText,
     DispatchResult,
@@ -75,9 +77,16 @@ class VoiceCommandRouter:
             if gaze is not None
             else None
         )
+        self._focus = FocusMemory()
 
     def dispatch(self, transcript: str) -> DispatchResult:
         """Route an utterance, supporting one-breath compound trailing commands."""
+        resume = self._focus.resolve(normalize_command(transcript))
+        if resume is not None:
+            result = self._resume(resume)
+            if result is not None:
+                self._remember(result)
+                return result
         pause_s = 0.0 if self._dry_run else 0.12
         _, results = execute_compound_voice_commands(
             transcript,
@@ -85,15 +94,46 @@ class VoiceCommandRouter:
             pause_between_s=pause_s,
         )
         if not results:
-            return self._dispatch_single(transcript)
+            result = self._dispatch_single(transcript)
+            self._remember(result)
+            return result
         if len(results) == 1:
+            self._remember(results[0])
             return results[0]
-        return DispatchResult(
+        result = DispatchResult(
             results[-1].route,
             transcript.strip(),
             " -> ".join(f"{r.route}:{r.detail}" for r in results),
             payload={"steps": [r.__dict__ for r in results]},
         )
+        self._remember(result)
+        return result
+
+    def _resume(self, resume) -> DispatchResult | None:
+        """Re-run the remembered action from a deictic follow-up."""
+        event = resume.event
+        if resume.kind == "resume":
+            return self._dispatch_single(event.transcript, _from_llm=True)
+        if resume.kind == "open" and (event.url or event.target):
+            return self._dispatch_single(f"open {event.url or event.target}", _from_llm=True)
+        if resume.kind == "click" and event.target:
+            return self._dispatch_single(f"click {event.target}", _from_llm=True)
+        return None
+
+    def _remember(self, result: DispatchResult) -> None:
+        payload = result.payload if isinstance(result.payload, dict) else {}
+        coords = None
+        if payload.get("x") is not None and payload.get("y") is not None:
+            coords = (int(payload["x"]), int(payload["y"]))
+        self._focus.record(FocusEvent(
+            t=time.monotonic(),
+            transcript=result.transcript,
+            route=result.route,
+            target=str(payload.get("target") or "").strip(),
+            url=str(payload.get("url") or "").strip(),
+            coords=coords,
+            ok=result.route not in ("ignored", "empty", "unmatched", "gaze_vlm_miss"),
+        ))
 
     def _dispatch_single(
         self, transcript: str, *, _from_llm: bool = False
@@ -222,9 +262,14 @@ class VoiceCommandRouter:
                     cleaned_tgt,
                     flags=re.IGNORECASE,
                 ).strip(" .,!?")
+            if intent == "open_web":
+                # Open a page; never "focus" (click) a desktop window for a web target.
+                if not cleaned_tgt:
+                    return _finish("open browser")
+                if "new tab" in low_raw:
+                    return _finish(f"open {cleaned_tgt} in a new tab")
+                return _finish(f"open {cleaned_tgt}")
             if cleaned_tgt:
-                if any(k in low_raw for k in ("new tab", "website", "in browser", "on the web")):
-                    return _finish(f"focus web:{cleaned_tgt}")
                 if any(k in low_raw for k in ("desktop", " app")):
                     return _finish(f"focus app:{cleaned_tgt}")
                 return _finish(f"focus {cleaned_tgt}")

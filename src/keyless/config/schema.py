@@ -97,6 +97,7 @@ class AppConfig:
     llm_model: str = ""
     acp_agent_id: str = "opencode"
     llm_reasoning_effort: str = "low"
+    browser_planner_preset: str = ""
     ollama_model: str = "qwen2.5-coder:7b"
     gemini_model: str = "gemini-2.5-flash"
     pop_min_peak: float = 0.25
@@ -128,6 +129,7 @@ class AppConfig:
     always_on_voice: bool = False
     enable_pop_click: bool = False
     require_command_prefix: bool = True
+    wake_word_enabled: bool = True
     firefox_bridge_enabled: bool = True
     firefox_bridge_port: int = 8765
     # Phase 4: Local Underdog-Woof TTS & t3code-style update checks

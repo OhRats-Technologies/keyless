@@ -48,7 +48,7 @@ class DOMCandidate:
     is_editable: bool = False
 
 
-DomAction = Literal["click", "double_click", "type_into", "focus", "hover"]
+DomAction = Literal["click", "double_click", "type_into", "focus", "hover", "locate"]
 TabDirection = Literal["next", "prev"]
 
 

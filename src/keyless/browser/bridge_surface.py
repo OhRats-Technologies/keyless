@@ -47,8 +47,11 @@ def _describe(action: str, data: dict[str, Any]) -> str:
 class BridgeSurface:
     """Every call is one bridge command; results are typed outcomes, never exceptions."""
 
-    def __init__(self, bridge: BrowserBridge) -> None:
+    def __init__(
+        self, bridge: BrowserBridge, native_click: object | None = None
+    ) -> None:
         self.bridge = bridge
+        self._native_click = native_click
 
     @property
     def is_running(self) -> bool:
@@ -105,6 +108,21 @@ class BridgeSurface:
 
     async def click_ref(self, ref: str, fallback_text: str = "") -> str:
         return await self._by_ref("click", ref, lambda n: ExecuteDomAction(n, "click"))
+
+    async def click_native(self, ref: str) -> str:
+        """Locate the element and click it with the OS pointer (a trusted gesture)."""
+        n = parse_ref(ref)
+        if n is None or self._native_click is None:
+            return await self.click_ref(ref)
+        data = await self._call(ExecuteDomAction(n, "locate"), 3.0)
+        x, y = data.get("screen_x"), data.get("screen_y")
+        if x is None or y is None:
+            return await self.click_ref(ref)
+        try:
+            await asyncio.to_thread(self._native_click, int(x), int(y))  # type: ignore[operator]
+        except Exception as exc:
+            return f"failed: native click ({exc})"
+        return f"Clicked [{ref}] natively"
 
     async def type_ref(self, ref: str, text: str, press_enter: bool = False) -> str:
         return await self._by_ref("type", ref, lambda n: ExecuteDomAction(n, "type_into", text, press_enter))

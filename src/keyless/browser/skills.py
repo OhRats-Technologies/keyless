@@ -25,10 +25,13 @@ from __future__ import annotations
 
 import asyncio
 import re
+from pathlib import Path
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
 from keyless.browser.agent_prompt import site_name
+from urllib.parse import quote_plus
+
 from keyless.browser.page_tools import web_search_url
 
 # In-site search paths, used only when the caller already knows the domain.
@@ -84,6 +87,37 @@ def host_of(url: str) -> str:
     m = re.match(r"^(?:[a-z]+://)?([^/?#]+)", (url or "").strip(), re.I)
     host = (m.group(1) if m else "").lower().split("@")[-1].split(":")[0]
     return host[4:] if host.startswith("www.") else host
+
+
+_SEARCH_SITE_NAMES: dict[str, str] = {
+    "you tube": "youtube.com", "youtube": "youtube.com",
+    "github": "github.com", "get hub": "github.com",
+    "stack overflow": "stackoverflow.com", "stackoverflow": "stackoverflow.com",
+    "wikipedia": "wikipedia.org", "amazon": "amazon.com", "reddit": "reddit.com",
+    "npm": "npmjs.com", "pypi": "pypi.org", "arxiv": "arxiv.org",
+}
+
+
+def _site_pattern(name: str) -> re.Pattern:
+    return re.compile(r"\s*".join(re.escape(part) for part in name.split()), re.I)
+
+
+def search_url_for(query: str) -> str:
+    """Google, unless the query names a site whose own search we can open.
+
+    "YouTube Cocomelon" and "Cocomelon YouTube" both search YouTube, so the
+    model does not have to know which tool maps to which engine.
+    """
+    text = (query or "").strip()
+    for name in sorted(_SEARCH_SITE_NAMES, key=len, reverse=True):
+        match = _site_pattern(name).search(text)
+        if match is None:
+            continue
+        cleaned = (text[: match.start()] + " " + text[match.end():]).strip(" -")
+        template = SEARCH_PATHS.get(_SEARCH_SITE_NAMES[name])
+        if cleaned and template:
+            return template.format(q=quote_plus(cleaned))
+    return web_search_url(text)
 
 
 def site_search_url(site: str, query: str) -> str:
@@ -142,6 +176,114 @@ def pick_result(manifest: str, name: str) -> tuple[str, str, bool]:
         if name_score(name, label) >= _MIN_MATCH:
             return ref, label, True
     return "", "", False
+
+
+_NAV_LABELS = frozenset({
+    "home", "shorts", "subscriptions", "you", "history", "trending",
+    "music", "gaming", "news", "sports", "library", "settings", "sign in",
+})
+
+
+_DURATION_RE = re.compile(
+    r"\b\d+\s+(?:second|minute|hour)s?\b|\b\d{1,2}:\d{2}\b", re.IGNORECASE
+)
+
+_STOP_WORDS = frozenset({
+    "a", "an", "the", "of", "him", "her", "them", "video", "videos",
+    "on", "in", "it", "and", "watch", "play", "playing", "youtube",
+})
+
+
+def _token_score(query: str, label: str) -> float:
+    wanted = [t for t in re.findall(r"[a-z0-9]+", (query or "").lower())
+              if t not in _STOP_WORDS]
+    if not wanted:
+        return 0.0
+    text = (label or "").lower()
+    return sum(1 for token in wanted if token in text) / len(wanted)
+
+
+def pick_video(
+    manifest: str,
+    query: str,
+    exclude: set[str] | None = None,
+    exclude_labels: set[str] | None = None,
+) -> tuple[str, str]:
+    """(ref, label) for the video whose title best matches what to play."""
+    skip_refs = exclude or set()
+    skip_labels = exclude_labels or set()
+    best_ref, best_label, best_score = "", "", 0.0
+    for ref, label in organic_results(manifest):
+        stripped = label.strip()
+        if ref in skip_refs or stripped in skip_labels or norm(label) in _NAV_LABELS:
+            continue
+        low = stripped.lower()
+        if "subscribers" in low or low.startswith(("@", "go to channel")):
+            continue  # a channel card, not a video
+        if " " not in stripped and len(stripped) < 30:
+            continue  # a channel or shelf name
+        if _DURATION_RE.search(label):
+            return ref, label  # the first video in YouTube's order
+        score = max(name_score(query, label), _token_score(query, label))
+        if len(label) > 24:
+            score += 0.05  # a video title, not a channel name
+        if score > best_score:
+            best_ref, best_label, best_score = ref, label, score
+    return (best_ref, best_label) if best_score >= 0.6 else ("", "")
+
+
+def pick_control(manifest: str, include: str, exclude: str = "") -> tuple[str, str]:
+    """(ref, label) for the first control whose label matches include/exclude."""
+    want = re.compile(include, re.IGNORECASE)
+    skip = re.compile(exclude, re.IGNORECASE) if exclude else None
+    for ref, _role, label in elements(manifest):
+        if want.search(label) and not (skip and skip.search(label)):
+            return ref, label
+    return "", ""
+
+
+def view_mode_engaged(manifest: str, mode: str) -> bool:
+    """True when the player shows the exit/default control for that mode."""
+    if "theater" in mode:
+        return bool(pick_control(manifest, r"default\s+view|exit\s+theat(?:er|re)")[0])
+    return bool(pick_control(manifest, r"exit\s+full\s*screen")[0])
+
+
+RUNTIME_SKILLS_DIR = Path(__file__).with_name("runtime_skills")
+_FRONTMATTER = re.compile(r"^---\s*\n(.*?)\n---\s*\n(.*)$", re.DOTALL)
+
+
+def runtime_skill_catalog() -> list[dict[str, str]]:
+    skills = []
+    for path in sorted(RUNTIME_SKILLS_DIR.glob("*/SKILL.md")):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        meta = _FRONTMATTER.match(text)
+        header = meta.group(1) if meta else ""
+        name = re.search(r"^name:\s*(.+)$", header, re.M)
+        desc = re.search(r"^description:\s*(.+)$", header, re.M)
+        skills.append({
+            "name": (name.group(1) if name else path.parent.name).strip(),
+            "description": (desc.group(1) if desc else "").strip()[:160],
+            "path": str(path),
+        })
+    return skills
+
+
+def read_runtime_skill(name: str) -> str:
+    wanted = norm(name)
+    for path in sorted(RUNTIME_SKILLS_DIR.glob("*/SKILL.md")):
+        if norm(path.parent.name) != wanted:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            break
+        meta = _FRONTMATTER.match(text)
+        return (meta.group(2) if meta else text).strip()[:1500]
+    return f"No runtime skill named {name!r}."
 
 
 def candidate_titles(manifest: str, k: int = 3) -> list[str]:

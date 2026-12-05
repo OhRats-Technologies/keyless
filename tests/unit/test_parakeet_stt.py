@@ -32,3 +32,12 @@ def test_vocabulary_rewrites_sounds_like_to_the_term():
     assert vocabulary.correct("Go to Yuho zone.") == "Go to uOZone."
     assert vocabulary.correct("open uo zone") == "open uOZone"
     assert vocabulary.correct("your zone of the city") == "your zone of the city"
+
+
+def test_vocabulary_maps_cocoa_melon():
+    assert vocabulary.correct("Open YouTube and play Cocoa Melon.") == "Open YouTube and play Cocomelon."
+
+
+def test_vocabulary_maps_more_cocomelon_mishearings():
+    assert vocabulary.correct("Open CoComello") == "Open Cocomelon"
+    assert vocabulary.correct("play Coke Melon") == "play Cocomelon"

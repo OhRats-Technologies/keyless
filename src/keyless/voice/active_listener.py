@@ -21,6 +21,7 @@ import numpy as np
 
 from keyless.voice.listening import ListenEvent, ListenMachine, ListenState
 from keyless.voice.pop_detector import SpeechVetoedPopDetector
+from keyless.voice.wake_word import WakeGate
 from keyless.voice.speech_gate import (
     _VALID_COMMAND_PREFIXES as _VALID_COMMAND_PREFIXES,  # re-exported for router tests
     TranscriptAction,
@@ -133,6 +134,8 @@ class ActiveVoiceListener:
         is_user_attending: Callable[[], bool] | None = None,
         enable_pop_click: bool = False,
         require_command_prefix: bool = True,
+        wake_word: bool = False,
+        on_wake: Callable[[], None] | None = None,
         audio_device: int | str | None = None,
         stt_engine: SttEngine | None = None,
         on_transcript: Callable[[str], None] | None = None,
@@ -148,6 +151,8 @@ class ActiveVoiceListener:
         self.on_speech_onset = on_speech_onset
         self.is_user_attending = is_user_attending
         self.require_command_prefix = require_command_prefix
+        self.on_wake = on_wake
+        self._wake = WakeGate(enabled=wake_word)
         self.on_transcript = on_transcript
         self.on_partial = on_partial
         self.on_level = on_level
@@ -366,10 +371,17 @@ class ActiveVoiceListener:
         if not text or result.no_speech_prob > 0.48 or result.avg_logprob < -0.85:
             return ListenEvent.TRANSCRIBED
 
+        wake = self._wake.accept(text, self._clock())
+        if wake.woke:
+            self._safe_call(self.on_wake, message="Wake callback failed")
+            logger.info("Wake word heard; listening for a command.")
+        if not wake.accepted:
+            return ListenEvent.TRANSCRIBED
+
         decision = classify_transcript(
-            text,
+            wake.text,
             sleeping=self._machine.is_asleep,
-            require_command_prefix=self.require_command_prefix,
+            require_command_prefix=self.require_command_prefix and not wake.freeform,
         )
         if decision.action is TranscriptAction.SILENCE:
             return ListenEvent.TRANSCRIBED

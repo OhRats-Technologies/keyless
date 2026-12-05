@@ -144,6 +144,7 @@ class GazeActionExecutor:
             f"{label} -> ({tx}, {ty})",
             payload={
                 "action": intent.action,
+                "target": intent.target_query,
                 "x": tx,
                 "y": ty,
                 "tier": label,

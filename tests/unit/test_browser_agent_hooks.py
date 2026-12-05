@@ -9,6 +9,7 @@ stops the run.
 from __future__ import annotations
 
 import asyncio
+import json
 
 import pytest
 
@@ -43,6 +44,17 @@ Interactive Elements:
   [e1] link "Trending"
 """
 
+COCOMELON_RESULTS = """URL: https://www.youtube.com/results?search_query=cocoa+melon
+Title: cocoa melon - YouTube
+Interactive Elements:
+  [e1] a "Home"
+  [e2] a "Shorts"
+  [e9] a "Cocomelon - Nursery Rhymes | Kids Songs"
+  [e10] a "Cocomelon - Wheels on the Bus"
+  [e13] a "Nick Eh 30 Plays GTA 6 for the First Time"
+  [e17] a "Defunctland - The Absolute Debacle of Person of the Century"
+"""
+
 BLANK = """URL: about:blank
 Title: New Tab
 Interactive Elements:
@@ -57,6 +69,9 @@ class Surface:
         self.url = "about:blank"
         self.navigated: list[str] = []
         self.clicks: list[str] = []
+        self.keys: list[str] = []
+        self.theater = False
+        self.fullscreen = False
         self.click_result = click_result
 
     async def start(self) -> None:
@@ -69,6 +84,16 @@ class Surface:
                 manifest, title = YOUTUBE_RESULTS, "youtube - Google Search"
             else:
                 manifest, title = VERGE_RESULTS, "the verge - Google Search"
+        elif "youtube.com/results" in url:
+            manifest, title = COCOMELON_RESULTS, "cocoa melon - YouTube"
+        elif "watch?v=" in url:
+            theater = "Default view (t)" if self.theater else "Theater mode (t)"
+            full = "Exit full screen (f)" if self.fullscreen else "Full screen (f)"
+            manifest = (
+                f'URL: {url}\nTitle: Video\nInteractive Elements:\n'
+                f'  [e1] a "Trending"\n  [e81] button "{theater}"\n  [e82] button "{full}"'
+            )
+            title = "Video"
         elif "youtube" in url:
             manifest, title = YOUTUBE, "YouTube"
         elif "theverge" in url:
@@ -91,10 +116,29 @@ class Surface:
     async def scroll(self, direction: str = "down", amount: int = 600) -> str:
         return f"Scrolled {direction}"
 
+    async def go_back(self) -> str:
+        return "back"
+
+    async def press_key(self, key: str) -> str:
+        self.keys.append(key)
+        return f"Pressed {key}"
+
     async def click_ref(self, ref: str, fallback_text: str = "") -> str:
         self.clicks.append(ref)
-        if "google" in self.url:
-            self.url = "https://www.youtube.com/" if ref == "e5" else "https://www.theverge.com/"
+        if ref == "e81":
+            self.theater = True
+        elif ref == "e82":
+            self.fullscreen = True
+        elif ref == "e17":
+            self.url = "https://www.youtube.com/watch?v=defunct"
+        elif ref == "e13":
+            self.url = "https://www.youtube.com/watch?v=nick"
+        elif ref == "e9":
+            self.url = "https://www.youtube.com/watch?v=abc"
+        elif ref == "e5":
+            self.url = "https://www.youtube.com/"
+        elif "google" in self.url:
+            self.url = "https://www.theverge.com/"
         return self.click_result
 
 
@@ -277,3 +321,146 @@ def test_steer_when_idle_is_a_no_op():
     agent = VoiceBrowserAgent(session=Surface(), planner=_planner(AgentAction(tool="done")),
                               run_log=None)
     assert agent.steer("unsubscribe from Veritasium") is False
+
+
+def test_play_on_youtube_searches_youtube_and_clicks_a_video():
+    calls = {"n": 0}
+
+    async def plan(_system, _prompt, _image):
+        calls["n"] += 1
+        return AgentAction(tool="done", text="planner should not run")
+
+    surface = Surface()
+    agent = VoiceBrowserAgent(session=surface, planner=plan, max_steps=4, run_log=None)
+    final = asyncio.run(agent.run_goal("open youtube and play cocoa melon"))
+    assert calls["n"] == 0
+    assert surface.navigated[0].startswith("https://www.youtube.com/results?search_query=cocoa+melon")
+    assert surface.clicks == ["e9"]
+    assert final.startswith("Playing Cocomelon")
+
+
+def test_search_web_that_names_youtube_is_sent_to_youtube():
+    surface = Surface()
+    planner = _planner(AgentAction(tool="search_web", text="YouTube Cocomelon"))
+    agent = VoiceBrowserAgent(session=surface, planner=planner, max_steps=4, run_log=None)
+    asyncio.run(agent.run_goal("check youtube cocomelon"))
+    assert any("youtube.com/results" in target for target in surface.navigated)
+    assert not any("google.com/search" in target for target in surface.navigated)
+
+
+def test_repeated_search_is_rejected_and_bounded():
+    surface = Surface()
+    planner = _planner(AgentAction(tool="search_web", text="cats"))
+    agent = VoiceBrowserAgent(session=surface, planner=planner, max_steps=6, run_log=None)
+    final = asyncio.run(agent.run_goal("check cats"))
+    assert final == "Stopped repeating the same browser action."
+    assert len(surface.navigated) == 1
+
+
+def test_harness_feedback_is_logged_and_the_run_continues(tmp_path):
+    prompts: list[str] = []
+    actions = [
+        AgentAction(tool="harness_feedback", feedback_kind="missing_info", text="No search box."),
+        AgentAction(tool="done", text="ok"),
+    ]
+
+    async def plan(_system, prompt, _image):
+        prompts.append(prompt)
+        return actions.pop(0) if len(actions) > 1 else actions[0]
+
+    agent = VoiceBrowserAgent(session=Surface(), planner=plan, run_log=None,
+                              feedback_log=tmp_path / "feedback.jsonl")
+    final = asyncio.run(agent.run_goal("check the verge"))
+    assert final == "ok"
+    rows = [json.loads(line) for line in (tmp_path / "feedback.jsonl").read_text().splitlines()]
+    assert rows[0]["kind"] == "missing_info"
+    assert "search box" in rows[0]["text"]
+    assert "harness_feedback" in prompts[1]
+
+
+def test_harness_feedback_is_bounded(tmp_path):
+    async def plan(_system, _prompt, _image):
+        return AgentAction(tool="harness_feedback", text="I need the element list.")
+
+    agent = VoiceBrowserAgent(session=Surface(), planner=plan, max_steps=6, run_log=None,
+                              feedback_log=tmp_path / "feedback.jsonl")
+    final = asyncio.run(agent.run_goal("check the verge"))
+    assert final == "I need the element list."
+    rows = (tmp_path / "feedback.jsonl").read_text().splitlines()
+    assert len(rows) == 2
+
+
+def test_play_and_theater_are_deterministic():
+    calls = {"n": 0}
+
+    async def plan(_system, _prompt, _image):
+        calls["n"] += 1
+        return AgentAction(tool="done", text="planner should not run")
+
+    surface = Surface()
+    agent = VoiceBrowserAgent(session=surface, planner=plan, max_steps=4, run_log=None)
+    final = asyncio.run(agent.run_goal(
+        "play a Nick Eh 30 video of him playing GTA 6 and watch it in theatre mode on YouTube"))
+    assert calls["n"] == 0
+    assert surface.navigated[0].startswith(
+        "https://www.youtube.com/results?search_query=Nick+Eh+30+GTA+6")
+    assert surface.clicks == ["e13", "e81"]
+    assert surface.keys == []
+    assert "in theater mode" in final
+
+
+def test_checkpoint_and_catalog_appear_in_the_next_prompt():
+    prompts: list[str] = []
+    actions = [AgentAction(tool="scroll"), AgentAction(tool="done", text="ok")]
+
+    async def plan(_system, prompt, _image):
+        prompts.append(prompt)
+        return actions.pop(0) if len(actions) > 1 else actions[0]
+
+    agent = VoiceBrowserAgent(session=Surface(), planner=plan, run_log=None)
+    asyncio.run(agent.run_goal("check the verge"))
+    assert "youtube-play (" in prompts[0]
+    assert "Done: scroll" in prompts[1]
+
+
+def test_read_skill_loads_the_playbook_into_history():
+    prompts: list[str] = []
+    actions = [AgentAction(tool="read_skill", text="youtube-play"),
+               AgentAction(tool="done", text="ok")]
+
+    async def plan(_system, prompt, _image):
+        prompts.append(prompt)
+        return actions.pop(0) if len(actions) > 1 else actions[0]
+
+    agent = VoiceBrowserAgent(session=Surface(), planner=plan, run_log=None)
+    asyncio.run(agent.run_goal("check the verge"))
+    assert "theater mode" in prompts[1]
+
+
+def test_fullscreen_uses_the_player_button_and_confirms():
+    calls = {"n": 0}
+
+    async def plan(_system, _prompt, _image):
+        calls["n"] += 1
+        return AgentAction(tool="done", text="planner should not run")
+
+    surface = Surface()
+    agent = VoiceBrowserAgent(session=surface, planner=plan, max_steps=4, run_log=None)
+    final = asyncio.run(agent.run_goal(
+        "play the latest defunct land video and put it on full screen."))
+    assert calls["n"] == 0
+    assert surface.clicks == ["e17", "e82"]
+    assert "in full screen" in final
+
+
+def test_fullscreen_alone_clicks_the_player_button():
+    surface = Surface()
+    surface.url = "https://www.youtube.com/watch?v=abc"
+
+    async def plan(_system, _prompt, _image):
+        return AgentAction(tool="done", text="planner should not run")
+
+    agent = VoiceBrowserAgent(session=surface, planner=plan, run_log=None)
+    final = asyncio.run(agent.run_goal("make the YouTube video full screen."))
+    assert surface.clicks == ["e82"]
+    assert "in full screen" in final

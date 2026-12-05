@@ -1,6 +1,6 @@
 // Wire protocol shared with src/keyless/browser/bridge_protocol.py.
 
-export type DomAction = 'click' | 'double_click' | 'type_into' | 'focus' | 'hover';
+export type DomAction = 'click' | 'double_click' | 'type_into' | 'focus' | 'hover' | 'locate';
 export type TabDirection = 'next' | 'prev';
 export type HistoryDirection = 'back' | 'forward' | 'reload';
 export type AgentState = 'running' | 'done' | 'stopped' | 'failed' | 'idle';

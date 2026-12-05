@@ -18,6 +18,10 @@ if TYPE_CHECKING:
     from keyless.routing.gaze_tracker import GazeTracker
     from keyless.targeting import TargetingService
 
+_MEDIA_RE = re.compile(
+    r"\b(?:full\s*screen|fullscreen|theat(?:er|re)\s*mode|cinema\s*mode)\b", re.IGNORECASE
+)
+
 _BARGE_IN_STOP = {"stop", "cancel", "abort", "stop browsing", "never mind", "halt"}
 
 _EXPLICIT_BROWSE_PREFIXES = (
@@ -322,6 +326,8 @@ class BrowserVoicePolicy:
             _NON_BROWSE_OPEN_PREFIXES
         )
         if is_explicit_browse:
+            return True
+        if in_browser and _MEDIA_RE.search(norm):
             return True
         if not in_browser or norm in _IN_BROWSER_DETERMINISTIC_EXCLUSIONS:
             return False

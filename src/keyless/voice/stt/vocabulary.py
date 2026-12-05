@@ -18,6 +18,12 @@ VOCABULARY_PATH = Path.home() / "Library" / "Application Support" / "Keyless" / 
 DEFAULT_TERMS: tuple[dict, ...] = (
     {"term": "uOZone", "sounds_like": ["uo zone", "u o zone", "uoh zone", "yuho zone", "you owe zone"]},
     {"term": "uOttawa", "sounds_like": ["you ottawa", "u ottawa"]},
+    {"term": "Nick Eh 30", "sounds_like": ["nikkei 30", "nikkei thirty", "nick a 30", "nick eh thirty"]},
+    {"term": "Defunctland", "sounds_like": ["defunct land", "defunked land", "defunk land"]},
+    {"term": "Cocomelon", "sounds_like": [
+        "cocoa melon", "coco melon", "cocoa melons", "cocomelons",
+        "cocomello", "cocomellow", "coke melon", "co co melon", "coocomelon",
+    ]},
 )
 
 

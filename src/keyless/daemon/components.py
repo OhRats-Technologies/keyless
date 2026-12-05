@@ -7,6 +7,8 @@ never reaches into a subsystem itself: tests replace these callables with fakes
 
 from __future__ import annotations
 
+import sys
+
 import logging
 import threading
 from collections.abc import Callable
@@ -163,8 +165,20 @@ def create_browser_runtime(
             base_url="http://127.0.0.1:11434",
         )
     )
+    planner_text = resolved_text
+    if config.browser_planner_preset:
+        from keyless.config.presets import get_preset
+        from keyless.models.providers.secrets import resolve_api_key
+
+        preset = get_preset(config.browser_planner_preset)
+        planner_text = ProviderEndpoint(
+            kind="openai_compat",
+            model=preset.default_model,
+            base_url=preset.base_url,
+            api_key=resolve_api_key(preset.id, preset.api_key_env) or "",
+        )
     planner = build_browser_planner(
-        text_provider=resolved_text,
+        text_provider=planner_text,
         vision_provider=resolved_vision,
     )
     if bridge is None:
@@ -175,8 +189,14 @@ def create_browser_runtime(
         if assistant_path is not None:
             _publish_agent_to_hud(assistant_path, state, goal, steps)
 
+    native_click = None
+    if sys.platform == "darwin":
+        from keyless.platform.macos.native_click import click_at
+
+        native_click = click_at
     runtime = BrowserRuntime(
-        planner=planner, speak=speak, session=BridgeSurface(bridge), on_status=push_status
+        planner=planner, speak=speak,
+        session=BridgeSurface(bridge, native_click=native_click), on_status=push_status,
     )
     bridge.on_agent_stop = runtime.cancel
     return runtime

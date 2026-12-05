@@ -125,7 +125,7 @@ DEFAULT_VOCABULARY = VocabularyRegistry(
         hesitations=("umm", "uhh", "erm", "um", "uh", "er", "ah"),
         leading_wrappers=(
             "hey", "hi", "hello", "okay", "ok", "alright", "all right",
-            "so", "well", "like", "just", "actually", "wait", "please",
+            "so", "well", "now", "right", "like", "just", "actually", "wait", "please",
             "can you", "could you", "would you", "will you",
             "go ahead and", "try to",
         ),

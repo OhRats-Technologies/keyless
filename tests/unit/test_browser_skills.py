@@ -10,7 +10,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from keyless.browser.agent_prompt import site_name
+from keyless.browser.agent_prompt import (
+    play_query, reflex, site_name, wants_fullscreen, wants_theater,
+)
 from keyless.browser.skills import (
     action_sig,
     candidate_titles,
@@ -19,9 +21,15 @@ from keyless.browser.skills import (
     dead_end,
     landed,
     pick_result,
+    pick_control,
+    pick_video,
+    read_runtime_skill,
+    view_mode_engaged,
+    runtime_skill_catalog,
     recovery_options,
     is_search_page,
     search_blocked,
+    search_url_for,
     site_search_url,
     split_open_goals,
     wants_search,
@@ -166,3 +174,84 @@ def test_search_page_detection_and_intent():
     assert not is_search_page("https://example.com/search?q=x")
     assert wants_search("search for cats")
     assert not wants_search("open the docs")
+
+
+def test_play_goal_is_a_youtube_search():
+    fields, finish_after = reflex("open youtube and play cocoa melon")
+    assert fields["tool"] == "search_youtube" and fields["text"] == "cocoa melon"
+    assert finish_after is False
+    assert play_query("watch cocomelon on youtube") == "cocomelon"
+    assert play_query("open the verge") == ""
+
+
+def test_pick_video_skips_navigation_links():
+    page = """Interactive Elements:
+  [e1] a "Home"
+  [e2] a "Shorts"
+  [e9] a "Cocomelon - Nursery Rhymes | Kids Songs"
+"""
+    assert pick_video(page, "cocoa melon") == ("e9", "Cocomelon - Nursery Rhymes | Kids Songs")
+
+
+def test_search_destination_follows_the_named_site():
+    assert search_url_for("YouTube Cocomelon").startswith(
+        "https://www.youtube.com/results?search_query=Cocomelon")
+    assert search_url_for("Cocomelon YouTube").startswith(
+        "https://www.youtube.com/results?search_query=Cocomelon")
+    assert "github.com/search" in search_url_for("github keyless")
+    assert "amazon.com/s" in search_url_for("amazon headphones")
+    assert search_url_for("weather tomorrow").startswith("https://www.google.com/search")
+    assert search_url_for("youtube").startswith("https://www.google.com/search")
+
+
+def test_play_query_strips_video_and_theater_phrases():
+    goal = ("play a Nick Eh 30 video of him playing GTA 6 and watch it in theatre mode on YouTube")
+    assert play_query(goal) == "Nick Eh 30 GTA 6"
+    assert wants_theater(goal)
+
+
+def test_runtime_skill_catalog_and_read():
+    names = {entry["name"] for entry in runtime_skill_catalog()}
+    assert {"youtube-play", "github-repo"} <= names
+    assert "theater mode" in read_runtime_skill("youtube-play").lower()
+
+
+def test_play_queries_cover_bare_and_mode_clauses():
+    assert play_query("Play a Nikkei 30 video") == "Nikkei 30"
+    assert play_query("play the latest defunct land video and put it on full screen.") == (
+        "latest defunct land"
+    )
+    assert play_query("watch it in theater mode") == ""
+    assert wants_fullscreen("put it on full screen") is True
+    assert wants_fullscreen("play a video") is False
+
+
+def test_pick_control_and_view_mode():
+    page = """Interactive Elements:
+  [e81] button "Theater mode (t)"
+  [e82] button "Full screen (f)"
+"""
+    assert pick_control(page, r"theat(?:er|re)\s*mode", exclude=r"exit|default")[0] == "e81"
+    assert pick_control(page, r"full\s*screen|fullscreen", exclude=r"exit")[0] == "e82"
+    engaged = 'Interactive Elements:\n  [e82] button "Exit full screen (f)"'
+    assert view_mode_engaged(engaged, "full screen")
+    assert not view_mode_engaged(page, "full screen")
+
+
+def test_pick_video_skips_channels_and_excluded_refs():
+    page = """Interactive Elements:
+  [e19] a "Defunctland"
+  [e20] a "Defunctland: The Absolute Debacle of Person of the Century"
+"""
+    assert pick_video(page, "defunctland")[0] == "e20"
+    assert pick_video(page, "defunctland", exclude={"e20"})[0] == ""
+
+
+def test_pick_video_prefers_duration_shaped_videos():
+    page = """Interactive Elements:
+  [e15] a "Defunctland @Defunctland•2.22M subscribers Hello and welcome"
+  [e17] a "The Absolute Debacle of 'Person of the Century' 1 hour, 41 minutes"
+  [e18] a "Go to channel Defunctland"
+  [e19] a "Defunctland"
+"""
+    assert pick_video(page, "latest defunct land")[0] == "e17"

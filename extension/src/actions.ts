@@ -88,6 +88,11 @@ export function executeDomAction(
   const screenX = Math.round(originX + rect.left + rect.width * 0.5);
   const screenY = Math.round(originY + rect.top + rect.height * 0.5);
 
+  if (action === 'locate') {
+    // Coordinates only: the daemon performs a trusted OS click for controls
+    // (the Fullscreen API and some player buttons ignore synthetic clicks).
+    return { ok: true, screen_x: screenX, screen_y: screenY };
+  }
   if (action === 'hover') {
     dispatchMouseSequence(el, ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'mousemove']);
   } else if (action === 'focus') {

@@ -97,5 +97,16 @@
     "local": true,
     "latency_class": "fast",
     "image_input": true
+  },
+  {
+    "id": "fireworks",
+    "name": "Fireworks / Nexus",
+    "base_url": "https://api.fireworks.ai/inference/v1",
+    "api_key_env": "FIREWORKS_API_KEY",
+    "default_model": "auto",
+    "docs": "https://fireworks.ai/account/api-keys",
+    "local": false,
+    "latency_class": "fast",
+    "image_input": false
   }
 ]

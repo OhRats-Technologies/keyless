@@ -311,6 +311,9 @@
     const { originX, originY } = viewportOffset();
     const screenX = Math.round(originX + rect.left + rect.width * 0.5);
     const screenY = Math.round(originY + rect.top + rect.height * 0.5);
+    if (action === "locate") {
+      return { ok: true, screen_x: screenX, screen_y: screenY };
+    }
     if (action === "hover") {
       dispatchMouseSequence(el, ["pointerover", "pointerenter", "mouseover", "mouseenter", "mousemove"]);
     } else if (action === "focus") {

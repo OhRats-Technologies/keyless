@@ -16,9 +16,12 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from keyless.browser.agent_prompt import SYSTEM_PROMPT, clean_goal, is_open_goal, page_note, reflex, site_name, wants_new_tab
+from keyless.browser.agent_prompt import (
+    SYSTEM_PROMPT, clean_goal, is_open_goal, page_note, play_query, reflex, site_name,
+    wants_fullscreen, wants_new_tab, wants_theater,
+)
 from keyless.browser import site_check, skills
-from keyless.browser.page_tools import web_search_url, youtube_search_url
+from keyless.browser.page_tools import youtube_search_url
 from keyless.browser.surface import PageObservation
 from keyless.browser.surface import BrowserSurface
 from keyless.models.reasoning import TOOLS, ToolCall
@@ -49,9 +52,17 @@ class AgentAction(BaseModel):
         "close_tab",
         "switch_tab",
         "inspect_visual",
+        "read_skill",
+        "harness_feedback",
         "ask_user",
         "done",
-    ] = Field(description="Browser tool to invoke.")
+    ] = Field(
+        description=(
+            "Browser tool to invoke. search_web opens Google, unless the text names a site "
+            "(e.g. 'youtube cocomelon', 'github keyless'), which searches that site; "
+            "search_youtube opens YouTube results; search_site searches inside a named site."
+        )
+    )
     ref: str = Field(default="", description="Element ref like 'e12' for click/type.")
     url: str = Field(default="", description="Target URL for navigate or new_tab.")
     site: str = Field(default="", description="Site name for search_site, e.g. 'youtube'.")
@@ -68,6 +79,9 @@ class AgentAction(BaseModel):
         default=True,
         description="Desired state for a checkbox or switch when using set_checked.",
     )
+    feedback_kind: Literal[
+        "missing_info", "ambiguous_goal", "page_unreadable", "tool_gap", "other"
+    ] = Field(default="other", description="Why the harness feedback was raised.")
 
 
 PlannerFn = Callable[[str, str, bytes | None], Awaitable[AgentAction]]
@@ -75,6 +89,7 @@ SpeakFn = Callable[[str], Any]
 StatusFn = Callable[[str, str, list[dict[str, Any]]], Any]
 
 RUN_LOG = Path.home() / "Library" / "Logs" / "Keyless" / "browser_agent.jsonl"
+HARNESS_FEEDBACK_LOG = Path.home() / "Library" / "Logs" / "Keyless" / "harness_feedback.jsonl"
 
 _SYSTEM_PROMPT = SYSTEM_PROMPT
 
@@ -133,10 +148,33 @@ class _GoalRun:
         self.rejections = 0
         self.done_rejections = 0
         self.additions: list[str] = []
+        self.play_query = play_query(goal)
+        self.theater = wants_theater(goal)
+        self.theater_done = False
+        self.fullscreen = wants_fullscreen(goal)
+        self.fullscreen_done = False
+        self.search_counts: dict[str, int] = {}
+        self.feedback_count = 0
+        self.done: list[str] = []
+        self.blocked: list[str] = []
+        self.learned: list[str] = []
+        self.tried_videos: set[str] = set()
+        self.tried_titles: set[str] = set()
+        self.latest = bool(re.search(r"\b(?:latest|newest|most recent)\b", goal, re.IGNORECASE))
+        self.latest_applied = False
+        self.pending_video_ref = ""
 
     def is_repeating(self, url: str, action: AgentAction) -> bool:
-        """True when this click/press repeats the previous one or the one before it."""
-        sig = (url, action.tool, (action.ref or action.key or action.url or action.text).strip().strip("[]"))
+        """True when this action repeats the previous one or the one before it.
+
+        Searches and navigations compare on the target alone: doing the same
+        search from a different page is still the same loop.
+        """
+        target = (action.ref or action.key or action.url or action.text).strip().strip("[]")
+        if action.tool in ("search_web", "search_youtube", "navigate", "new_tab"):
+            sig = (action.tool, target)
+        else:
+            sig = (url, action.tool, target)
         repeating = bool(
             self._recent_sigs
             and (
@@ -159,6 +197,7 @@ class VoiceBrowserAgent:
         max_steps: int = 10,
         on_status: StatusFn | None = None,
         run_log: Path | None = RUN_LOG,
+        feedback_log: Path | None = HARNESS_FEEDBACK_LOG,
     ) -> None:
         self.session = session
         self.planner = planner
@@ -166,6 +205,7 @@ class VoiceBrowserAgent:
         self.max_steps = max_steps
         self.on_status = on_status
         self.run_log = run_log
+        self.feedback_log = feedback_log
 
         self._running = False
         self._cancelled = False
@@ -223,6 +263,24 @@ class VoiceBrowserAgent:
                 fh.write(json.dumps({"t": time.time(), "goal": goal, **entry}) + "\n")
         except OSError as exc:
             logger.debug("Browser agent run log failed: %s", exc)
+
+    def _log_feedback(self, goal: str, step: int, action: AgentAction, obs: PageObservation) -> None:
+        if self.feedback_log is None:
+            return
+        try:
+            self.feedback_log.parent.mkdir(parents=True, exist_ok=True)
+            with self.feedback_log.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps({
+                    "t": time.time(),
+                    "goal": goal,
+                    "step": step,
+                    "kind": action.feedback_kind,
+                    "text": action.text,
+                    "url": obs.url,
+                    "model": str(getattr(self.planner, "model_name", "")),
+                }) + "\n")
+        except OSError as exc:
+            logger.debug("Harness feedback log failed: %s", exc)
 
     @staticmethod
     def _build_user_prompt(
@@ -344,6 +402,32 @@ class VoiceBrowserAgent:
 
         # Hook: resolve a named site in the user's browser instead of asking the
         # model to invent a URL. Recipes answer instantly; otherwise Google does.
+        if (
+            (run.theater or run.fullscreen)
+            and not run.play_query
+            and "watch?v=" in (obs.url or "")
+        ):
+            suffix = await self._apply_view_mode(run, obs)
+            return self._finish("Done" + suffix)
+
+        if run.latest and run.play_query and not run.latest_applied and "/results" in (obs.url or ""):
+            ref, label = skills.pick_control(obs.manifest, r"recently uploaded")
+            if ref:
+                run.latest_applied = True
+                return await self._act(
+                    run, step, AgentAction(tool="click", ref=ref, text=label), obs
+                )
+
+        if run.play_query and step > 1:
+            ref, label = skills.pick_video(
+                obs.manifest, run.play_query,
+                exclude=run.tried_videos, exclude_labels=run.tried_titles,
+            )
+            if ref:
+                run.pending_video_ref = ref
+                action = AgentAction(tool="click", ref=ref, text=label, thought=f"Play {label}.")
+                return await self._act(run, step, action, obs)
+
         if run.open_goal and step == 1 and not run.opened_url and not run.searched:
             resolved = await skills.resolve_open(
                 run.goal, self.session, new_tab=run.wants_tab and not run.tab_opened
@@ -364,6 +448,20 @@ class VoiceBrowserAgent:
             return self._finish(message)
 
         note = page_note(obs.url, run.wants_tab, run.tab_opened, run.searched)
+        if run.done or run.blocked or run.learned:
+            parts = []
+            if run.done:
+                parts.append("Done: " + "; ".join(run.done[-5:]))
+            if run.blocked:
+                parts.append("Blocked: " + "; ".join(run.blocked[-3:]))
+            if run.learned:
+                parts.append("Learned: " + "; ".join(run.learned[-3:]))
+            note = (note + "\n" if note else "") + "\n".join(parts)
+        catalog = skills.runtime_skill_catalog()
+        if catalog:
+            note = (note + "\n" if note else "") + "Skills: " + "; ".join(
+                f"{entry['name']} ({entry['description']})" for entry in catalog
+            )
         if run.additions:
             note = (note + "\n" if note else "") + "User additions: " + "; ".join(run.additions)
         prompt = self._build_user_prompt(run.goal, obs, run.history, step, self.max_steps, note)
@@ -373,6 +471,17 @@ class VoiceBrowserAgent:
 
         if self._cancelled:
             return self._finish("Cancelled.")
+
+        if action.tool == "harness_feedback":
+            self._log_feedback(run.goal, step, action, obs)
+            run.feedback_count += 1
+            self._emit_call(step, action, action.text or "Harness feedback", True, 0.0, run.think_s)
+            run.history.append(
+                f"step {step}: harness_feedback ({action.feedback_kind}) {action.text}"
+            )
+            if run.feedback_count >= 2:
+                return self._finish(action.text or "I need more information to continue.")
+            return None
 
         if action.tool in ("done", "ask_user"):
             if (
@@ -407,6 +516,19 @@ class VoiceBrowserAgent:
         if action.tool in ("navigate", "new_tab") and run.opened_url and not skip_guard:
             return self._finish(f"Opened {run.opened_url}.")
 
+        if action.tool in ("search_web", "search_youtube"):
+            query = skills.norm(action.text or action.url)
+            if query and run.search_counts.get(query, 0) >= 1:
+                if run.rejections < 2:
+                    run.rejections += 1
+                    run.history.append(
+                        f"step {step}: {action.tool} rejected. Already searched that; "
+                        "click a result instead of searching again."
+                    )
+                    return None
+                return self._finish("Stopped repeating the same browser action.")
+            run.search_counts[query] = run.search_counts.get(query, 0) + 1
+
         signature = skills.action_sig(action)
         repeated = action.tool in (
             "click", "press_key", "search_web", "navigate", "new_tab"
@@ -430,8 +552,18 @@ class VoiceBrowserAgent:
             f"  [Browser] step {step}: {action.tool}"
             f"({action.ref or action.url or action.text}) -> {outcome}"
         )
-        if not succeeded:
-            run.failed[signature] = skills.classify(outcome) or "failed"
+        target = (action.ref or action.url or action.text or "").strip()
+        if succeeded:
+            run.done.append(f"{action.tool} {target[:40]}".strip())
+            del run.done[:-8]
+        else:
+            kind = run.failed.get(signature) or skills.classify(outcome) or "failed"
+            run.blocked.append(f"{action.tool} {target[:40]} ({kind})".strip())
+            del run.blocked[:-5]
+            host = skills.host_of(action.url)
+            if kind in ("dns", "wrong_site") and host:
+                run.learned.append(f"{host} is not the target")
+                del run.learned[:-5]
         run.history.append(f"step {step}: {action.tool} ({action.thought[:70]}) -> {outcome}")
         self._record(run.goal, step, action, outcome, obs.url)
 
@@ -439,6 +571,25 @@ class VoiceBrowserAgent:
             run.searched = True
         if succeeded and run.finish_after_first:
             return self._finish("Done.")
+        if (
+            succeeded
+            and run.play_query
+            and action.tool == "click"
+            and run.pending_video_ref
+            and action.ref == run.pending_video_ref
+        ):
+            landing = await self.session.observe()
+            if "watch?v=" not in (landing.url or ""):
+                run.tried_videos.add(action.ref)
+                run.tried_titles.add((action.text or "").strip())
+                run.history.append(
+                    f"step {step}: clicked a result but landed on {landing.url}; not a video"
+                )
+                await self._execute_tool(AgentAction(tool="go_back"))
+                return None
+            suffix = await self._apply_view_mode(run, landing)
+            return self._finish(f"Playing {action.text or 'the video'}{suffix}")
+
         if succeeded and run.open_goal:
             if action.tool in ("navigate", "new_tab") and run.opened_url:
                 return self._finish(f"Opened {run.opened_url}.")
@@ -467,13 +618,54 @@ class VoiceBrowserAgent:
             return action.model_copy(update={"tool": "new_tab"})
         if action.tool == "search_web":
             return action.model_copy(
-                update={"tool": "new_tab", "url": web_search_url(action.text or action.url)}
+                update={"tool": "new_tab", "url": skills.search_url_for(action.text or action.url)}
             )
         if action.tool == "search_youtube":
             return action.model_copy(
                 update={"tool": "new_tab", "url": youtube_search_url(action.text or action.url)}
             )
         return action
+
+    async def _apply_view_mode(self, run: _GoalRun, obs: PageObservation) -> str:
+        """Toggle theater/full screen with the player button, then verify it."""
+        wanted: list[str] = []
+        if run.theater and not run.theater_done:
+            run.theater_done = True
+            ref, label = skills.pick_control(
+                obs.manifest, r"theat(?:er|re)\s*mode", exclude=r"exit|default"
+            )
+            native = getattr(self.session, "click_native", None)
+            if ref and native is not None:
+                await native(ref)
+            elif ref:
+                await self._execute_tool(AgentAction(tool="click", ref=ref, text=label))
+            else:
+                await self._execute_tool(AgentAction(tool="press_key", key="t"))
+            wanted.append("theater mode")
+        if run.fullscreen and not run.fullscreen_done:
+            run.fullscreen_done = True
+            ref, label = skills.pick_control(
+                obs.manifest, r"full\s*screen|fullscreen", exclude=r"exit"
+            )
+            native = getattr(self.session, "click_native", None)
+            if ref and native is not None:
+                await native(ref)
+            elif ref:
+                await self._execute_tool(AgentAction(tool="click", ref=ref, text=label))
+            else:
+                await self._execute_tool(AgentAction(tool="press_key", key="f"))
+            wanted.append("full screen")
+        if not wanted:
+            return "."
+        landing = await self.session.observe()
+        confirmed = [mode for mode in wanted if skills.view_mode_engaged(landing.manifest, mode)]
+        run.history.append(
+            "view mode: " + ", ".join(wanted)
+            + (" (confirmed)" if len(confirmed) == len(wanted) else " (unconfirmed)")
+        )
+        if len(confirmed) == len(wanted):
+            return " in " + " and ".join(wanted) + "."
+        return " (" + ", ".join(wanted) + " requested; couldn't confirm)."
 
     async def _attempt(
         self, run: _GoalRun, action: AgentAction, before_url: str = ""
@@ -524,13 +716,17 @@ class VoiceBrowserAgent:
         if action.tool == "search_youtube":
             return await self.session.navigate(youtube_search_url(action.text or action.url))
         if action.tool == "search_web":
-            return await self.session.navigate(web_search_url(action.text or action.url))
+            return await self.session.navigate(skills.search_url_for(action.text or action.url))
         if action.tool == "search_site":
             return await self.session.navigate(
                 skills.site_search_url(action.site or action.text, action.text)
             )
         if action.tool == "ask_user":
             return f"Asked the user: {action.text}"
+        if action.tool == "read_skill":
+            return skills.read_runtime_skill(action.text or action.url)
+        if action.tool == "harness_feedback":
+            return f"Harness feedback: {action.text}"
         if action.tool == "click":
             return await self.session.click_ref(action.ref, fallback_text=action.text)
         if action.tool == "type":
