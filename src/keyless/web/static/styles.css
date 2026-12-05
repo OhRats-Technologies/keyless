@@ -66,29 +66,6 @@ html, body {
   transition: grid-template-columns 0.18s ease;
 }
 
-html[data-sidebar="closed"] .site-shell {
-  grid-template-columns: 54px minmax(0, 1fr);
-}
-
-.site-sidebar {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  background: var(--or-surface);
-  border-right: 1px solid var(--or-border-soft);
-  overflow: hidden;
-}
-
-.site-brand {
-  height: 52px;
-  padding: 0 10px 0 14px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  border-bottom: 1px solid var(--or-border-soft);
-  flex: none;
-}
-
 .brand-lockup {
   display: flex;
   align-items: center;
@@ -109,15 +86,6 @@ html[data-sidebar="closed"] .site-shell {
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-}
-
-.sidebar-scroll {
-  flex: 1 1 auto;
-  overflow-y: auto;
-  padding: 14px 8px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
 }
 
 .nav-heading {
@@ -165,33 +133,6 @@ html[data-sidebar="closed"] .site-shell {
   box-shadow: inset 3px 0 0 var(--or-accent);
 }
 
-.nav-btn svg {
-  width: 16px;
-  height: 16px;
-  flex: none;
-  stroke: currentColor;
-  fill: none;
-  stroke-width: 1.75;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.sidebar-footer {
-  flex: none;
-  padding: 8px;
-  border-top: 1px solid var(--or-border-soft);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.footer-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 2px;
-}
-
 .status-chip {
   display: inline-flex;
   align-items: center;
@@ -215,36 +156,6 @@ html[data-sidebar="closed"] .site-shell {
 .led.ok { background: var(--or-positive); box-shadow: 0 0 8px var(--or-positive); }
 .led.warn { background: var(--or-warning); }
 .led.err { background: var(--or-negative); box-shadow: 0 0 8px var(--or-negative); }
-.led.accent { background: var(--or-accent); box-shadow: 0 0 8px var(--or-accent); }
-
-.icon-btn {
-  width: 30px;
-  height: 30px;
-  display: grid;
-  place-items: center;
-  border: 1px solid transparent;
-  border-radius: var(--or-radius);
-  background: transparent;
-  color: var(--or-text-muted);
-  cursor: pointer;
-}
-
-.icon-btn:hover {
-  background: var(--or-surface-hover);
-  color: var(--or-text);
-  border-color: var(--or-border-soft);
-}
-
-html[data-sidebar="closed"] .brand-lockup strong,
-html[data-sidebar="closed"] .brand-lockup img,
-html[data-sidebar="closed"] .nav-heading,
-html[data-sidebar="closed"] .nav-label,
-html[data-sidebar="closed"] .status-chip span:last-child {
-  display: none;
-}
-
-html[data-sidebar="closed"] .nav-btn { justify-content: center; padding: 0; }
-html[data-sidebar="closed"] .footer-row { flex-direction: column; gap: 4px; }
 
 /* Main Instrument Workspace */
 .site-content {
@@ -253,49 +164,6 @@ html[data-sidebar="closed"] .footer-row { flex-direction: column; gap: 4px; }
   display: flex;
   flex-direction: column;
   overflow: hidden;
-}
-
-.workspace-header {
-  height: 52px;
-  flex: none;
-  padding: 0 22px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  background: var(--or-surface);
-  border-bottom: 1px solid var(--or-border-soft);
-}
-
-.header-left {
-  display: flex;
-  align-items: baseline;
-  gap: 14px;
-  min-width: 0;
-}
-
-.workspace-title {
-  margin: 0;
-  font-family: var(--or-font-mono);
-  font-size: 0.9rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-.workspace-sub {
-  color: var(--or-text-muted);
-  font-size: 0.8rem;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.header-actions {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex: none;
 }
 
 .workspace-body {
@@ -469,7 +337,6 @@ html[data-sidebar="closed"] .footer-row { flex-direction: column; gap: 4px; }
 
 .badge.ok { color: var(--or-positive); border-color: var(--or-positive); }
 .badge.warn { color: var(--or-warning); border-color: var(--or-warning); }
-.badge.err { color: var(--or-negative); border-color: var(--or-negative); }
 
 /* Optical Viewport with Drafting Blueprint Texture */
 .viewport-stage {
@@ -580,69 +447,6 @@ html[data-sidebar="closed"] .footer-row { flex-direction: column; gap: 4px; }
   gap: 12px;
 }
 
-.or-copy-field {
-  padding: 6px 10px;
-  border: 1px solid var(--or-border);
-  border-radius: var(--or-radius);
-  background: var(--or-bg);
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-family: var(--or-font-mono);
-  font-size: 0.76rem;
-}
-
-.or-copy-field code {
-  flex: 1 1 auto;
-  overflow-x: auto;
-  white-space: nowrap;
-  user-select: all;
-}
-
-/* Home Architectural Grid */
-.home-hero {
-  padding: 36px 28px 28px;
-  border-bottom: 1px solid var(--or-border-soft);
-  background-color: var(--or-bg);
-  background-image: radial-gradient(var(--or-grid-dot) 1px, transparent 1px);
-  background-size: 20px 20px;
-  display: grid;
-  grid-template-columns: minmax(0, 1.3fr) minmax(260px, 0.7fr);
-  gap: 28px;
-  align-items: end;
-}
-
-.home-hero h1 {
-  margin: 6px 0 8px;
-  font-size: 2.1rem;
-  font-weight: 700;
-  letter-spacing: -0.035em;
-  line-height: 1.08;
-}
-
-.home-hero p {
-  margin: 0 0 18px;
-  color: var(--or-text-muted);
-  max-width: 56ch;
-}
-
-.home-stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  border-bottom: 1px solid var(--or-border-soft);
-  background: var(--or-surface);
-}
-
-.home-stat-cell {
-  padding: 18px 24px;
-  border-right: 1px solid var(--or-border-soft);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.home-stat-cell:last-child { border-right: 0; }
-
 /* Sessions 3-Column Full-Bleed Workbench */
 .sessions-deck {
   flex: 1 1 auto;
@@ -734,11 +538,13 @@ th {
 .muted { color: var(--or-text-muted); }
 .error-text { color: var(--or-accent); font-size: 12px; }
 
-@media (max-width: 1020px) {
-  .deck-gaze, .sessions-deck, .home-hero, .home-stats, .telemetry-strip {
+@media (max-width: 1020px) {.deck-gaze,
+  .sessions-deck,
+  .telemetry-strip {
     grid-template-columns: 1fr;
-  }
-  .deck-main, .sessions-col, .home-stat-cell, .telemetry-cell {
+  }.deck-main,
+  .sessions-col,
+  .telemetry-cell {
     border-right: 0;
     border-bottom: 1px solid var(--or-border-soft);
   }
@@ -806,32 +612,6 @@ th {
   gap: 4px;
 }
 
-/* 3D Display Rig Top-Down Blueprint */
-.rig-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(300px, 0.9fr);
-  gap: 16px;
-  align-items: start;
-}
-
-.rig-canvas-wrap {
-  position: relative;
-  width: 100%;
-  height: 290px;
-  border: 1px solid var(--or-border-soft);
-  background-color: var(--or-bg);
-  background-image: radial-gradient(var(--or-grid-dot) 1px, transparent 1px);
-  background-size: 18px 18px;
-}
-
-.rig-canvas-wrap canvas {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  display: block;
-}
-
 .rig-num-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -856,23 +636,8 @@ th {
   width: 100%;
 }
 
-/* Home Compact Command Tabs (Zero-Scroll Viewport) */
-.cmd-tabs {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-wrap: wrap;
-}
-
-.cmd-grid-compact {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px 24px;
-  margin-top: 8px;
-}
-
 @media (max-width: 1020px) {
-  .settings-shell, .rig-grid, .cmd-grid-compact {
+  .settings-shell {
     grid-template-columns: 1fr;
   }
   .settings-nav {

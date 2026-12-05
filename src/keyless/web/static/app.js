@@ -10,7 +10,6 @@ let rafId = null;
 
 const state = {
   view: 'home',
-  prevView: 'home',
   host: 'linux',
   status: { state: 'stopped', detail: '' },
   gaze: null,
@@ -24,10 +23,7 @@ const state = {
   selectedEventIdx: 0,
   eventFilter: 'all',
   history: [],
-  historyQuery: '',
   commands: [],
-  commandQuery: '',
-  selectedCmdCat: 0,
   config: {},
   schema: [],
   models: null,
@@ -40,17 +36,9 @@ const state = {
   selectedRigIdx: 0,
   settingsTab: 'gaze',
   settingsQuery: '',
-  settingsAdvanced: false,
-  confirmDelete: false,
+  settingsMode: 'simple',
+  deleteState: 'idle',
   settingsNote: '',
-  lastError: null,
-};
-
-const VIEW_META = {
-  home: ['Home', 'Voice, eyes and what just happened'],
-  gaze: ['Eyes', 'Camera, learning and the technical tracking view'],
-  activity: ['Activity', 'What Keyless did, newest first'],
-  settings: ['Settings', 'A few simple choices'],
 };
 
 const SETTINGS_TABS = [
@@ -89,7 +77,6 @@ function esc(v) {
 }
 
 function showError(title, message, { command = '', showGrant = false } = {}) {
-  state.lastError = { title, message, command };
   document.getElementById('error-title').textContent = title;
   document.getElementById('error-body').textContent = message;
   const grantBtn = document.getElementById('error-grant-btn');
@@ -106,7 +93,6 @@ function showError(title, message, { command = '', showGrant = false } = {}) {
 }
 
 function clearError() {
-  state.lastError = null;
   document.getElementById('error-callout').hidden = true;
 }
 
@@ -123,54 +109,40 @@ async function copyText(text, btn) {
   }
 }
 
-function applyTheme(dark) {
-  document.documentElement.classList.toggle('dark', dark);
-  localStorage.setItem('keyless-theme', dark ? 'dark' : 'light');
-}
-
-function initThemeAndSidebar() {
-  const saved = localStorage.getItem('keyless-theme');
-  const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-  applyTheme(saved ? saved === 'dark' : prefersDark);
-
-  const themeBtn = document.getElementById('theme-toggle');
-  if (themeBtn) themeBtn.addEventListener('click', () => {
-    applyTheme(!document.documentElement.classList.contains('dark'));
-    if (state.view === 'gaze') { drawGazeCanvas(); drawAttitudeDial(); }
-    if (state.view === 'sessions') drawSessionCanvas();
-    if (state.view === 'settings' && state.settingsTab === 'displays') drawRigCanvas();
-  });
-
-  if (localStorage.getItem('keyless-sidebar') === 'closed') {
-    document.documentElement.setAttribute('data-sidebar', 'closed');
-  }
-  const sideBtn = document.getElementById('sidebar-toggle');
-  if (sideBtn) sideBtn.addEventListener('click', () => {
-    const closed = document.documentElement.getAttribute('data-sidebar') === 'closed';
-    document.documentElement.setAttribute('data-sidebar', closed ? 'open' : 'closed');
-    localStorage.setItem('keyless-sidebar', closed ? 'open' : 'closed');
-    setTimeout(() => {
-      if (state.view === 'gaze') drawGazeCanvas();
-      if (state.view === 'sessions') drawSessionCanvas();
-      if (state.view === 'settings' && state.settingsTab === 'displays') drawRigCanvas();
-    }, 200);
-  });
-
+function initResizeRedraw() {
   window.addEventListener('resize', () => {
     if (state.view === 'gaze') drawGazeCanvas();
     if (state.view === 'sessions') drawSessionCanvas();
-    if (state.view === 'settings' && state.settingsTab === 'displays') drawRigCanvas();
   });
 }
 
+const VOICE_COPY = {
+  listening: {
+    dot: 'ok', chip: 'Voice on', heading: 'Listening', button: 'Listening. Press to pause.',
+    body: () => 'Say “click”, “scroll down” or “undo that”.',
+  },
+  paused: {
+    dot: 'warn', chip: 'Voice paused', heading: 'Paused', button: 'Paused. Press to start listening.',
+    body: () => 'Press the big button to start again.',
+  },
+  error: {
+    dot: 'err', chip: 'Needs attention', heading: 'Something went wrong', button: 'Press to start listening.',
+    body: (detail) => esc(detail || 'Open Settings, then More settings, for details.'),
+  },
+  stopped: {
+    dot: '', chip: 'Not started', heading: 'Not started', button: 'Press to start listening.',
+    body: () => 'Press the big button to start listening.',
+  },
+};
+
+function voiceCopy() {
+  return VOICE_COPY[state.status.state] || VOICE_COPY.stopped;
+}
+
 function updateChrome() {
-  const st = state.status.state || 'stopped';
-  const dotCls = st === 'listening' ? 'ok' : st === 'error' ? 'err' : st === 'paused' ? 'warn' : '';
-  document.getElementById('sidebar-dot').className = 'led ' + dotCls;
-  document.getElementById('sidebar-state').textContent =
-    st === 'listening' ? 'Voice on' : st === 'paused' ? 'Voice paused' : st === 'error' ? 'Needs attention' : 'Not started';
-
-
+  const copy = voiceCopy();
+  document.getElementById('sidebar-dot').className = 'led ' + copy.dot;
+  document.getElementById('sidebar-state').textContent = copy.chip;
 }
 
 async function refreshCore() {
@@ -189,7 +161,7 @@ async function refreshCore() {
 const VIEWS = ['home', 'gaze', 'sessions', 'activity', 'settings'];
 
 function syncHash() {
-  const h = state.view === 'settings' && state.settingsAdvanced ? `settings/${state.settingsTab}` : state.view;
+  const h = state.view === 'settings' && state.settingsMode === 'advanced' ? `settings/${state.settingsTab}` : state.view;
   if (location.hash !== '#' + h) history.replaceState(null, '', '#' + h);
 }
 
@@ -199,19 +171,19 @@ function viewFromHash() {
 }
 
 async function setView(view, { settingsTab = null } = {}) {
-  if (view !== 'settings' && state.view !== 'settings') state.prevView = view;
-  else if (view === 'settings' && state.view !== 'settings') state.prevView = state.view;
-  if (view === 'settings' && state.view !== 'settings') { state.confirmDelete = false; state.settingsNote = ''; if (!settingsTab) state.settingsAdvanced = false; }
+  if (!VIEWS.includes(view)) view = 'home';
+  if (view === 'settings' && state.view !== 'settings') {
+    state.deleteState = 'idle';
+    state.settingsNote = '';
+    if (!settingsTab) state.settingsMode = 'simple';
+  }
   state.view = view;
-  if (settingsTab) { state.settingsTab = settingsTab; state.settingsAdvanced = true; }
+  if (settingsTab) { state.settingsTab = settingsTab; state.settingsMode = 'advanced'; }
   syncHash();
 
   document.querySelectorAll('.nav-btn').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.view === view);
   });
-  const [title, sub] = VIEW_META[view] || ['Keyless', ''];
-  const vt = document.getElementById('view-title'); if (vt) vt.textContent = title;
-  const vs = document.getElementById('view-sub'); if (vs) vs.textContent = sub;
 
   if (view === 'home') {
     const [hist, cmds] = await Promise.all([
@@ -301,10 +273,6 @@ function updateHomeScreen() {
   line.textContent = !on ? 'Turn on Eyes to see where you look.' : seen ? 'I can see you.' : 'I can’t see you. Move into view or add some light.';
 }
 
-function lampLabel(kind, text) {
-  return `<span style="display:inline-flex;align-items:center;gap:8px;font-weight:600"><span class="led ${kind}" aria-hidden="true"></span>${esc(text)}</span>`;
-}
-
 async function toggleEyes() {
   try {
     clearError();
@@ -324,16 +292,14 @@ async function toggleEyes() {
 
 function renderHome(root) {
   const st = state.status.state || 'stopped';
+  const copy = voiceCopy();
   const g = state.gaze || {};
   const stats = g.stats || {};
   const pred = g.prediction || null;
   const listening = st === 'listening';
   const eyesOn = Boolean(g.running);
-  const heading = listening ? 'Listening' : st === 'paused' ? 'Paused' : st === 'error' ? 'Something went wrong' : 'Not started';
-  const body = listening ? 'Say “click”, “scroll down” or “undo that”.'
-    : st === 'paused' ? 'Press the big button to start again.'
-    : st === 'error' ? esc(state.status.detail || 'Open Settings, then More settings, for details.')
-    : 'Press the big button to start listening.';
+  const heading = copy.heading;
+  const body = copy.body(state.status.detail);
   const cats = state.commands || [];
   const first = (cats[0] && cats[0].commands) || [];
   const recent = (state.history || []).slice(0, 1);
@@ -341,7 +307,7 @@ function renderHome(root) {
     : pred && pred.face_detected ? 'I can see you.' : 'I can’t see you. Move into view or add some light.';
   const learned = stats.samples || 0;
   const btnClass = listening ? 'on' : 'off';
-  const btnLabel = listening ? 'Listening. Press to pause.' : st === 'paused' ? 'Paused. Press to start listening.' : 'Press to start listening.';
+  const btnLabel = copy.button;
 
   root.innerHTML = `
     <h1 class="h-serif" >Ready when you are.</h1>
@@ -629,21 +595,6 @@ function renderGaze(root) {
     btn.addEventListener('click', () => { state.cameraMode = btn.dataset.camMode; renderGaze(root); });
   });
 
-  root.querySelectorAll('[data-display-mode]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      if (btn.dataset.displayMode === displayMode) return;
-      try {
-        clearError();
-        state.gaze = await api('/v1/gaze/display-mode', {
-          method: 'POST',
-          body: JSON.stringify({ mode: btn.dataset.displayMode }),
-        });
-        updateChrome();
-        renderGaze(root);
-      } catch (err) { showError('Could not change screens', err.message); }
-    });
-  });
-
   const screenSelect = document.getElementById('gaze-screen-select');
   if (screenSelect) {
     screenSelect.addEventListener('change', async () => {
@@ -743,9 +694,6 @@ function renderGaze(root) {
     state.gazeTrail = [];
     renderGaze(root);
   });
-  const grantBtn = document.getElementById('gaze-grant-btn');
-  if (grantBtn) grantBtn.addEventListener('click', requestInputPermission);
-
   if (state.viewportMode === 'top') viewport3d.setPreset('top');
   drawAttitudeDial();
   startGazeRaf();
@@ -1217,7 +1165,7 @@ async function loadCameraDevices() {
 }
 
 function renderSettings(root) {
-  if (!state.settingsAdvanced) { renderSimpleSettings(root); return; }
+  if (state.settingsMode !== 'advanced') { renderSimpleSettings(root); return; }
   renderAdvancedSettings(root);
 }
 
@@ -1260,7 +1208,7 @@ function renderSimpleSettings(root) {
       ${setRow('Eyes', 'Camera and learning.', '<button id="set-open-eyes" class="key" type="button">Open Eyes</button>')}
       ${setRow('Show where I’m looking', 'A soft ring only. It never moves your mouse.', setSwitch('gaze_cursor_overlay', 'Show where I am looking'))}
       ${setRow('Click sounds', 'A soft click when listening starts and stops, and a tone when text is ready.', `<label class="sw"><input id="set-sounds" type="checkbox" role="switch" aria-label="Click sounds" ${soundsEnabled() ? 'checked' : ''}><span class="trk"></span><span class="st"></span></label>`)}
-      ${setRow('Delete history', state.settingsNote || 'Removes the list of actions on the Activity page. This cannot be undone.', state.confirmDelete
+      ${setRow('Delete history', state.settingsNote || 'Removes the list of actions on the Activity page. This cannot be undone.', state.deleteState === 'confirm'
         ? '<span class="row-gap"><button id="set-del-yes" class="btn btn-danger" type="button">Delete it</button><button id="set-del-no" class="key" type="button">Keep it</button></span>'
         : '<button id="set-del" class="key" type="button">Delete history…</button>')}
       ${setRow('Save clicks to improve accuracy', 'Off: nothing is kept. On: click positions and screen outlines are saved on this computer.', setSwitch('gaze_collect_enabled', 'Save clicks to improve accuracy'))}
@@ -1280,22 +1228,22 @@ function renderSimpleSettings(root) {
   }));
   document.getElementById('set-open-eyes').addEventListener('click', () => setView('gaze'));
   const delBtn = document.getElementById('set-del');
-  if (delBtn) delBtn.addEventListener('click', () => { state.confirmDelete = true; state.settingsNote = ''; renderSettings(root); });
+  if (delBtn) delBtn.addEventListener('click', () => { state.deleteState = 'confirm'; state.settingsNote = ''; renderSettings(root); });
   const delNo = document.getElementById('set-del-no');
-  if (delNo) delNo.addEventListener('click', () => { state.confirmDelete = false; renderSettings(root); });
+  if (delNo) delNo.addEventListener('click', () => { state.deleteState = 'idle'; renderSettings(root); });
   const delYes = document.getElementById('set-del-yes');
   if (delYes) delYes.addEventListener('click', async () => {
     try {
       clearError();
       await api('/v1/history/clear', { method: 'POST', body: '{}' });
       state.history = [];
-      state.confirmDelete = false;
+      state.deleteState = 'deleted';
       state.settingsNote = 'History deleted.';
       renderSettings(root);
     } catch (err) { showError('Could not delete history', err.message); }
   });
   document.getElementById('set-sounds').addEventListener('change', (e) => { setSoundsEnabled(e.target.checked); if (e.target.checked) playSound('start'); });
-  document.getElementById('set-more').addEventListener('click', () => { state.settingsAdvanced = true; syncHash(); renderSettings(root); });
+  document.getElementById('set-more').addEventListener('click', () => { state.settingsMode = 'advanced'; syncHash(); renderSettings(root); });
   root.querySelectorAll('[data-setting-key]').forEach((el) => el.addEventListener('change', async () => {
     const key = el.dataset.settingKey;
     const val = el.dataset.settingType === 'bool' ? el.checked : el.value;
@@ -1386,7 +1334,7 @@ function renderAdvancedSettings(root) {
     </div>
   `;
 
-  document.getElementById('settings-back-btn').addEventListener('click', () => { state.settingsAdvanced = false; syncHash(); renderSettings(root); });
+  document.getElementById('settings-back-btn').addEventListener('click', () => { state.settingsMode = 'simple'; syncHash(); renderSettings(root); });
   document.getElementById('settings-search').addEventListener('input', (e) => {
     state.settingsQuery = e.target.value;
     renderSettings(root);
@@ -1514,198 +1462,6 @@ function renderAdvancedSettings(root) {
     });
   });
 }
-
-function renderDisplaysRigPane() {
-  const displays = (state.rig && state.rig.displays) || [];
-  const autoRig = state.rig ? state.rig.auto_rig !== false : true;
-  const meta = (state.rig && state.rig.rig_meta) || {};
-  const clicksByDisp = meta.clicks_per_display || {};
-  if (state.selectedRigIdx >= displays.length) state.selectedRigIdx = 0;
-  const active = displays[state.selectedRigIdx] || null;
-
-  return `
-    <div class="settings-card" style="gap:14px;">
-      <div class="row-between">
-        <div>
-          <span class="eyebrow">Automatic 3D Multi-Display Detection</span>
-          <div class="telemetry">
-            Keyless infers monitor order (including swapped screens), bezel gaps, distance, and yaw angles passively from your clicks. No manual setup required.
-          </div>
-        </div>
-        <div class="row-gap">
-          <span class="badge ${autoRig ? 'ok' : 'warn'}">${autoRig ? (meta.inferred ? 'Auto-learned' : 'Auto-detecting') : 'Manual override'}</span>
-          ${meta.swapped ? '<span class="badge ok">Swap detected</span>' : ''}
-          <button class="btn btn-sm" data-rig-preset="auto" type="button">Reset to auto</button>
-        </div>
-      </div>
-
-      <div class="rig-canvas-wrap">
-        <canvas id="rig-canvas"></canvas>
-      </div>
-
-      <div class="row-gap">
-        ${displays.map((d) => `
-          <span class="badge">${esc(d.connector)}: ${clicksByDisp[d.connector] || 0} clicks (${Math.round(d.cx_mm)}mm, ${d.yaw_deg} deg)</span>
-        `).join('')}
-      </div>
-
-      <details style="border-top:1px solid var(--or-border-soft);padding-top:10px;">
-        <summary class="eyebrow" style="cursor:pointer;user-select:none;">Manual geometry override (optional)</summary>
-        <div style="display:flex;flex-direction:column;gap:12px;margin-top:12px;">
-          <div class="row-between">
-            <div class="seg-group">
-              ${displays.map((d, i) => `
-                <button class="seg-btn ${i === state.selectedRigIdx ? 'active' : ''}" data-rig-sel="${i}" type="button">
-                  ${esc(d.connector)}
-                </button>
-              `).join('')}
-            </div>
-            <div class="row-gap">
-              <button class="btn btn-sm" data-rig-preset="flat" type="button">Flat</button>
-              <button class="btn btn-sm" data-rig-preset="curved" type="button">Curved arc</button>
-              <button class="btn btn-sm" data-rig-preset="swap" type="button" ${displays.length < 2 ? 'disabled' : ''}>Swap left and right</button>
-            </div>
-          </div>
-          ${active ? `
-            <div class="rig-num-grid">
-              <div class="rig-num-field"><label>Center X (mm)</label><input type="number" step="10" data-rig-field="cx_mm" value="${active.cx_mm}"></div>
-              <div class="rig-num-field"><label>Center Y (mm)</label><input type="number" step="10" data-rig-field="cy_mm" value="${active.cy_mm}"></div>
-              <div class="rig-num-field"><label>Distance Z (mm)</label><input type="number" step="10" min="200" data-rig-field="cz_mm" value="${active.cz_mm}"></div>
-              <div class="rig-num-field"><label>Yaw angle (deg)</label><input type="number" step="1" min="-75" max="75" data-rig-field="yaw_deg" value="${active.yaw_deg}"></div>
-              <div class="rig-num-field"><label>Pitch tilt (deg)</label><input type="number" step="1" min="-60" max="60" data-rig-field="pitch_deg" value="${active.pitch_deg}"></div>
-              <div class="rig-num-field"><label>Roll (deg)</label><input type="number" step="1" min="-90" max="90" data-rig-field="roll_deg" value="${active.roll_deg}"></div>
-              <div class="rig-num-field"><label>Width (mm)</label><input type="number" step="5" min="80" data-rig-field="width_mm" value="${active.width_mm}"></div>
-              <div class="rig-num-field"><label>Height (mm)</label><input type="number" step="5" min="50" data-rig-field="height_mm" value="${active.height_mm}"></div>
-              <div class="rig-num-field" style="justify-content:flex-end;">
-                <button id="rig-save-btn" class="btn btn-primary btn-sm" type="button">Apply</button>
-              </div>
-            </div>
-          ` : ''}
-        </div>
-      </details>
-    </div>
-  `;
-}
-
-function wireDisplaysRigEvents(root) {
-  root.querySelectorAll('[data-rig-sel]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      state.selectedRigIdx = Number(btn.dataset.rigSel);
-      renderSettings(root);
-    });
-  });
-
-  root.querySelectorAll('[data-rig-preset]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      try {
-        clearError();
-        state.rig = await api('/v1/displays/rig/preset', {
-          method: 'POST',
-          body: JSON.stringify({ preset: btn.dataset.rigPreset }),
-        });
-        renderSettings(root);
-      } catch (err) { showError('Could not apply preset', err.message); }
-    });
-  });
-
-  root.querySelectorAll('[data-rig-field]').forEach((inp) => {
-    inp.addEventListener('input', () => {
-      const d = state.rig && state.rig.displays[state.selectedRigIdx];
-      if (!d) return;
-      const v = parseFloat(inp.value);
-      if (Number.isFinite(v)) {
-        d[inp.dataset.rigField] = v;
-        drawRigCanvas();
-      }
-    });
-  });
-
-  const saveBtn = document.getElementById('rig-save-btn');
-  if (saveBtn) {
-    saveBtn.addEventListener('click', async () => {
-      try {
-        clearError();
-        state.rig = await api('/v1/displays/rig', {
-          method: 'POST',
-          body: JSON.stringify(state.rig),
-        });
-        saveBtn.textContent = 'Applied';
-        setTimeout(() => { saveBtn.textContent = 'Apply 3D Rig'; }, 1200);
-        drawRigCanvas();
-      } catch (err) { showError('Could not save 3D rig', err.message); }
-    });
-  }
-}
-
-function drawRigCanvas() {
-  const canvas = document.getElementById('rig-canvas');
-  if (!canvas || !state.rig) return;
-  const rect = canvas.getBoundingClientRect();
-  if (rect.width < 10 || rect.height < 10) return;
-  const dpr = window.devicePixelRatio || 1;
-  canvas.width = Math.floor(rect.width * dpr); canvas.height = Math.floor(rect.height * dpr);
-  const ctx = canvas.getContext('2d'); ctx.scale(dpr, dpr);
-
-  const cs = getComputedStyle(document.documentElement);
-  const border = cs.getPropertyValue('--or-border').trim();
-  const borderSoft = cs.getPropertyValue('--or-border-soft').trim();
-  const accent = cs.getPropertyValue('--or-accent').trim();
-  const muted = cs.getPropertyValue('--or-text-muted').trim();
-  const text = cs.getPropertyValue('--or-text').trim();
-
-  ctx.clearRect(0, 0, rect.width, rect.height);
-
-  // Top-down XZ projection: user eye/camera at bottom-center (0, 0), +Z goes UP on canvas, +X goes RIGHT
-  const displays = state.rig.displays || [];
-  let maxExtentX = 650, maxZ = 850;
-  for (const d of displays) {
-    maxExtentX = Math.max(maxExtentX, Math.abs(d.cx_mm) + d.width_mm * 0.65);
-    maxZ = Math.max(maxZ, d.cz_mm + 200);
-  }
-  const scale = Math.min((rect.width * 0.44) / maxExtentX, (rect.height - 50) / maxZ);
-  const toCanvas = (x_mm, z_mm) => [rect.width / 2 + x_mm * scale, rect.height - 26 - z_mm * scale];
-
-  // Sightlines + eye origin
-  const [ex, ey] = toCanvas(0, 0);
-  ctx.strokeStyle = borderSoft;
-  ctx.setLineDash([4, 4]);
-  ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(ex, 12); ctx.stroke();
-  ctx.setLineDash([]);
-
-  ctx.fillStyle = text;
-  ctx.beginPath(); ctx.arc(ex, ey, 5, 0, Math.PI * 2); ctx.fill();
-  ctx.font = '600 10px "MesloLGS Nerd Font Mono", monospace';
-  ctx.fillStyle = muted; ctx.textAlign = 'center';
-  ctx.fillText('EYES / CAM (0,0)', ex, ey + 16);
-
-  displays.forEach((d, idx) => {
-    const yawRad = (d.yaw_deg * Math.PI) / 180;
-    const ux = Math.cos(yawRad);
-    const uz = -Math.sin(yawRad);
-    const half = d.width_mm * 0.5;
-    const [x1, y1] = toCanvas(d.cx_mm - half * ux, d.cz_mm - half * uz);
-    const [x2, y2] = toCanvas(d.cx_mm + half * ux, d.cz_mm + half * uz);
-    const [cx, cy] = toCanvas(d.cx_mm, d.cz_mm);
-
-    const isSel = idx === state.selectedRigIdx;
-    // Ray from eye to monitor center
-    ctx.strokeStyle = borderSoft;
-    ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(ex, ey); ctx.lineTo(cx, cy); ctx.stroke();
-
-    // Physical monitor slab
-    ctx.strokeStyle = isSel ? accent : border;
-    ctx.lineWidth = isSel ? 5 : 3.5;
-    ctx.lineCap = 'round';
-    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-
-    ctx.fillStyle = isSel ? text : muted;
-    ctx.textAlign = 'center';
-    ctx.fillText(`${d.connector} (${d.yaw_deg} deg)`, cx, cy - 12);
-  });
-}
-
-
 
 async function loadLlmOptions(presetId, { force = false } = {}) {
   if (!presetId) return;
@@ -1912,30 +1668,6 @@ async function toggleListening() {
   } catch (err) { showError('Engine control failed', err.message); }
 }
 
-async function toggleRecording() {
-  try {
-    clearError();
-    if (state.gaze && state.gaze.recording) {
-      state.gaze = await api('/v1/sessions/record/stop', { method: 'POST', body: '{}' });
-      await loadSessionsList();
-    } else {
-      state.gaze = await api('/v1/sessions/record/start', { method: 'POST', body: JSON.stringify({ save_screenshots: true, use_ocr: true }) });
-    }
-    updateChrome();
-    renderView();
-  } catch (err) {
-    const p = err.payload || {};
-    showError(p.needs_input_permission ? 'Global click capture is locked' : 'Recording failed', err.message, {
-      command: state.host === 'macos' ? '' : (p.manual_command || ''), showGrant: Boolean(p.needs_input_permission),
-    });
-  }
-}
-
-const PERMISSION_LABELS = {
-  camera: 'Camera', microphone: 'Microphone', input_monitoring: 'Input Monitoring',
-  accessibility: 'Accessibility', screen_capture: 'Screen Recording',
-};
-
 const PERMISSION_INFO = {
   camera: ['Camera', 'Sees where you look. On only while Eyes is on.'],
   input_monitoring: ['Input Monitoring', 'Learns from your natural clicks.'],
@@ -2098,7 +1830,7 @@ function initEvents() {
 }
 
 (async function boot() {
-  initThemeAndSidebar();
+  initResizeRedraw();
   initEvents();
   await refreshCore();
   const start = viewFromHash();
