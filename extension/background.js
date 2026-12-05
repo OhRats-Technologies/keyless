@@ -49,6 +49,66 @@
   var socket = null;
   var reconnectTimer = null;
   var reconnectDelayMs = RECONNECT_MIN_MS;
+  function actionApi() {
+    return ext.action ?? ext.browserAction;
+  }
+  function renderIconData(connected) {
+    const sizes = [16, 32];
+    const out = {};
+    for (const s of sizes) {
+      if (typeof ImageData === "undefined")
+        break;
+      const img = new ImageData(s, s);
+      const data = img.data;
+      const r = connected ? 34 : 110;
+      const g = connected ? 197 : 115;
+      const b = connected ? 94 : 125;
+      const pad = Math.max(1, Math.floor(s * 0.12));
+      for (let y = 0;y < s; y += 1) {
+        for (let x = 0;x < s; x += 1) {
+          const inside = x >= pad && x < s - pad && y >= pad && y < s - pad;
+          const idx = (y * s + x) * 4;
+          if (inside) {
+            data[idx] = r;
+            data[idx + 1] = g;
+            data[idx + 2] = b;
+            data[idx + 3] = 255;
+          } else {
+            data[idx] = 0;
+            data[idx + 1] = 0;
+            data[idx + 2] = 0;
+            data[idx + 3] = 0;
+          }
+        }
+      }
+      out[s] = img;
+    }
+    return out;
+  }
+  function setConnectedVisualState(connected) {
+    const api = actionApi();
+    if (!api)
+      return;
+    try {
+      api.setBadgeText({ text: connected ? "ON" : "" });
+      api.setBadgeBackgroundColor({ color: connected ? "#16a34a" : "#6b7280" });
+      api.setTitle?.({
+        title: connected ? "Keyless DOM Bridge — Connected (ws://127.0.0.1:8765)" : "Keyless DOM Bridge — Waiting for server (ws://127.0.0.1:8765)"
+      });
+      const icons = renderIconData(connected);
+      if (Object.keys(icons).length > 0) {
+        api.setIcon?.({ imageData: icons });
+      }
+    } catch {}
+  }
+  ext.runtime?.onMessage?.addListener((raw, _sender, sendResponse) => {
+    if (raw && typeof raw === "object" && raw.type === "get_bridge_status") {
+      const connected = Boolean(socket && socket.readyState === WebSocket.OPEN);
+      sendResponse({ connected, wsUrl: WS_URL });
+      return true;
+    }
+    return false;
+  });
   function sendJson(payload) {
     if (socket && socket.readyState === WebSocket.OPEN) {
       socket.send(JSON.stringify(payload));
@@ -61,6 +121,7 @@
     reconnectDelayMs = Math.min(RECONNECT_MAX_MS, Math.round(reconnectDelayMs * 1.5));
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
+      setConnectedVisualState(false);
       connectWebSocket();
     }, delay);
   }
@@ -200,6 +261,7 @@
       return;
     }
     socket.onopen = () => {
+      setConnectedVisualState(true);
       reconnectDelayMs = RECONNECT_MIN_MS;
       if (reconnectTimer !== null) {
         clearTimeout(reconnectTimer);
@@ -216,6 +278,7 @@
       handleMessage(msg);
     };
     socket.onclose = () => {
+      setConnectedVisualState(false);
       socket = null;
       scheduleReconnect();
     };

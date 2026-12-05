@@ -38,6 +38,13 @@ interface WebExtScriptingApi {
   executeScript(injection: { target: { tabId: number }; files: string[] }): Promise<unknown>;
 }
 
+interface WebExtActionApi {
+  setBadgeText(details: { text: string; tabId?: number }): Promise<void> | void;
+  setBadgeBackgroundColor(details: { color: string | [number, number, number, number]; tabId?: number }): Promise<void> | void;
+  setTitle?(details: { title: string; tabId?: number }): Promise<void> | void;
+  setIcon?(details: { imageData: Record<number, ImageData>; tabId?: number }): Promise<void> | void;
+}
+
 interface WebExtRuntimeApi {
   onMessage: {
     addListener(
@@ -56,6 +63,8 @@ interface WebExtBrowserApi {
   windows: WebExtWindowsApi;
   runtime: WebExtRuntimeApi;
   scripting?: WebExtScriptingApi;
+  action?: WebExtActionApi;
+  browserAction?: WebExtActionApi;
 }
 
 declare const browser: WebExtBrowserApi;

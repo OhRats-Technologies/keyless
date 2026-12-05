@@ -5,6 +5,10 @@
   "description": "Cross-browser accessibility, zero-cursor scroll, and tab bridge for Keyless.",
   "permissions": ["tabs", "activeTab", "scripting", "alarms"],
   "host_permissions": ["<all_urls>"],
+  "action": {
+    "default_title": "Keyless DOM Bridge",
+    "default_popup": "popup.html"
+  },
   "background": { "service_worker": "sw.js" },
   "content_scripts": [
     {
