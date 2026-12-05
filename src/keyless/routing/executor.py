@@ -12,7 +12,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Protocol
 
 from keyless.input.pointer import DryRunPointerBackend, PointerBackend
-from keyless.ipc.firefox_bridge import FirefoxDOMBridge
+from keyless.browser.bridge import FirefoxDOMBridge
 from keyless.routing.commands import (
     KEY_BINDINGS,
     AmbiguousSwitch,

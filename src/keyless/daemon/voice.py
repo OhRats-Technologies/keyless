@@ -21,7 +21,7 @@ from keyless.voice.active_listener import ActiveVoiceListener
 from keyless.voice.pop_detector import PopTriggerStateMachine
 from keyless.voice.audio_io import UnifiedAudioService
 from keyless.config import AppConfig, current_paths
-from keyless.ipc.firefox_bridge import FirefoxDOMBridge
+from keyless.browser.bridge import FirefoxDOMBridge
 from keyless.ipc.transcript import level_path_for, write_level, write_transcript
 from keyless.models.providers.roles import resolve_gaze_vlm_role, resolve_text_role
 from keyless.platform.base import DisplayLayout

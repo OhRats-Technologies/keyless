@@ -169,7 +169,7 @@ def probe_module(module: str, capability: Capability, label: str) -> CapabilityI
 def _model_cua_status() -> Mapping[str, Any]:
     # The pinned binary lives in the models layer; the app may inject this
     # instead. Kept lazy so platform stays importable without models.
-    from keyless.models import runtimes
+    from keyless.platform.cua import runtime as runtimes
 
     return runtimes.status()
 
@@ -182,7 +182,7 @@ def probe_cua_driver(
     Available when ``keyless models download cua-driver`` has fetched and
     verified the pinned binary; otherwise unavailable with the download as
     the one action. Upgrading the driver is a version + hash bump in
-    ``keyless.models.runtimes``, never platform-code maintenance.
+    ``keyless.platform.cua.runtime``, never platform-code maintenance.
     """
     try:
         info = (status or _model_cua_status)()

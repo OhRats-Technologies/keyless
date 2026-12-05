@@ -127,7 +127,7 @@ def detect_capabilities(
 ) -> CapabilityReport:
     """Probe the host and return the shared capability report.
 
-    ``cua_status`` is the optional ``keyless.models.runtimes.status`` seam; the
+    ``cua_status`` is the optional ``keyless.platform.cua.runtime.status`` seam; the
     app layer supplies it so this module never imports a higher layer.
     """
     from keyless.platform import probes, probes_macos

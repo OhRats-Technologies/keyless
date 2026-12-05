@@ -6,9 +6,9 @@ import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
-from keyless.input.keys import BUTTON_LEFT, BUTTON_RIGHT
+from keyless.platform.keys import BUTTON_LEFT, BUTTON_RIGHT
 from keyless.input.pointer import DryRunPointerBackend, PointerBackend
-from keyless.ipc.firefox_bridge import FirefoxDOMBridge
+from keyless.browser.bridge import FirefoxDOMBridge
 from keyless.routing.commands import (
     ClickIntent,
     DispatchResult,

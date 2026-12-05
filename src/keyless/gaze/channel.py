@@ -116,10 +116,16 @@ class SharedGazeWriter:
 
         try:
             self._shm = shared_memory.SharedMemory(name=shm_name, create=True, size=SHM_SIZE)
+            self._buf = self._shm.buf
+            self._buf[:SHM_SIZE] = b"\x00" * SHM_SIZE
         except FileExistsError:
+            # Attaching (e.g. a restarted publisher) must not erase the last committed
+            # frame: resume from its sequence. An odd value is a torn write left by a
+            # crashed writer; the next write commits past it.
             self._shm = shared_memory.SharedMemory(name=shm_name, create=False, track=False)
-        self._buf = self._shm.buf
-        self._buf[:SHM_SIZE] = b"\x00" * SHM_SIZE
+            self._buf = self._shm.buf
+            existing = struct.unpack_from("=Q", self._buf, GAZE_STATE_LAYOUT.offset("seq"))[0]
+            self._seq = existing - (existing & 1)
 
     def write(self, x: float, y: float, flags: int, timestamp_ns: int | None = None) -> None:
         """Atomically publish `(x, y, flags, timestamp_ns)` without tearing."""
@@ -187,6 +193,8 @@ class SharedGazeReader:
         seq_offset = GAZE_STATE_LAYOUT.offset("seq")
         for _ in range(max_retries):
             seq1 = struct.unpack_from("=Q", self._buf, seq_offset)[0]
+            if seq1 == 0:
+                return None  # segment exists but no write has ever committed
             if seq1 & 1:
                 continue
             values = GAZE_STATE_LAYOUT.unpack(self._buf)

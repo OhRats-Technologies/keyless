@@ -22,7 +22,7 @@ from keyless.browser.planner import (
 from keyless.browser.profile_sync import find_default_firefox_profile, sync_firefox_profile
 from keyless.browser.session import PageObservation
 from keyless.input.pointer import DryRunPointerBackend
-from keyless.ipc import bridge_protocol as _protocol
+from keyless.browser import bridge_protocol as _protocol
 from keyless.cli import app
 from keyless.models.providers.ollama import OllamaProvider
 from keyless.models.providers.openai_compat import OpenAICompatProvider
@@ -411,8 +411,8 @@ def test_cli_browser_sync_command(tmp_path: Path) -> None:
 
 
 def test_bare_click_with_dom_candidate_and_filler_prefixed_browser_commands() -> None:
-    from keyless.input.keys import BUTTON_LEFT
-    from keyless.ipc.firefox_bridge import DOMCandidate
+    from keyless.platform.keys import BUTTON_LEFT
+    from keyless.browser.bridge import DOMCandidate
 
     class _FakeBridge:
         is_connected = True
@@ -457,7 +457,7 @@ def test_bare_click_with_dom_candidate_and_filler_prefixed_browser_commands() ->
     router2 = VoiceCommandRouter(pointer=ptr2)
     res2 = router2.dispatch("Click.")
     assert res2.route == "deterministic"
-    assert ptr2.clicks[-1] == BUTTON_LEFT  # keyless.input.keys abstract id, mapped to ecodes.BTN_LEFT by real backends
+    assert ptr2.clicks[-1] == BUTTON_LEFT  # keyless.platform.keys abstract id, mapped to ecodes.BTN_LEFT by real backends
 
     # Filler words ("Uh scroll down.", "Can you find me a video about GTA 6") route to browser
     class _FakeAgent:
@@ -906,8 +906,8 @@ def test_bridge_protocol_rejects_unknown_and_malformed_messages() -> None:
 
 
 def test_resolve_tab_by_ordinal_and_title() -> None:
-    from keyless.ipc.bridge_protocol import TabInfo
-    from keyless.ipc.dom_matching import resolve_tab, resolve_tab_url
+    from keyless.browser.bridge_protocol import TabInfo
+    from keyless.browser.dom_matching import resolve_tab, resolve_tab_url
 
     tabs = [
         TabInfo(1, 10, 0, True, "Cyberpunk 2077 - YouTube", "https://www.youtube.com/watch?v=1"),
@@ -982,7 +982,7 @@ def test_every_bridge_command_variant_round_trips() -> None:
 
 
 def test_bridge_parses_extension_responses_and_selects_tab_commands() -> None:
-    from keyless.ipc.firefox_bridge import FirefoxDOMBridge
+    from keyless.browser.bridge import FirefoxDOMBridge
 
     bridge = FirefoxDOMBridge()
     try:

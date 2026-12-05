@@ -3,7 +3,7 @@
  *
  * Uses wlr-layer-shell-v1 (supported by KWin Plasma 6 Wayland, Hyprland, Sway)
  * and xdg-output-unstable-v1 to place one transparent, click-through overlay
- * surface on every physical output, reading the 32-byte seqlock shared memory
+ * surface on every physical output, reading the 40-byte seqlock shared memory
  * channel (/keyless_gaze_v1) directly at 60 Hz with minimal dirty-rect damage.
  *
  * Build: gcc -O2 overlay_wayland.c -o keyless-overlay -lwayland-client -lrt -lm
@@ -31,7 +31,7 @@
 #define FLAG_BLINKING           (1u << 1)
 #define FLAG_DEV_MONITOR_BORDER (1u << 4)
 
-/* Packed 32-byte seqlock layout matching keyless/ipc/state.py ("=QddIIQ") */
+/* Packed 40-byte seqlock layout matching keyless/gaze/channel.py ("=QddIIQ") */
 struct __attribute__((packed)) gaze_shm_layout {
     uint64_t seq;
     double x;

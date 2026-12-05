@@ -14,7 +14,7 @@ from typing import Any, cast
 import ollama
 from websockets.asyncio.server import ServerConnection, serve
 
-from keyless.ipc.bridge_protocol import (
+from keyless.browser.bridge_protocol import (
     BridgeCommand,
     BridgeProtocolError,
     CommandResponse,
@@ -37,7 +37,7 @@ from keyless.ipc.bridge_protocol import (
     decode_event,
     encode_command,
 )
-from keyless.ipc.dom_matching import (
+from keyless.browser.dom_matching import (
     match_dom_candidate,
     resolve_tab,
     resolve_tab_url,

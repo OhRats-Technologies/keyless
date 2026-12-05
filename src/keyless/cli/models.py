@@ -36,7 +36,7 @@ def _model_asset(which: str):
 @models_app.command("status")
 def models_status() -> None:
     """Show pinned assets, local state, and whether a receipt verifies."""
-    from keyless.models import runtimes
+    from keyless.platform.cua import runtime as runtimes
     from keyless.models.catalog import ASSETS
     from keyless.models.store import ModelStore
 
@@ -77,7 +77,7 @@ def models_download(
 ) -> None:
     """Download and verify a pinned model (or the pinned cua-driver runtime)."""
     if which == "cua-driver":
-        from keyless.models import runtimes
+        from keyless.platform.cua import runtime as runtimes
 
         target = runtimes.current_target()
         console.print(

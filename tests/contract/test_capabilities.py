@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 import importlib.util
 import os
 from pathlib import Path
@@ -44,20 +43,6 @@ class _FakeSoundDevice:
 class _BrokenSoundDevice:
     def query_devices(self) -> list[dict[str, object]]:
         raise RuntimeError("PortAudio unavailable")
-
-
-PLATFORM_ROOT = Path(__file__).resolve().parents[2] / "src" / "keyless" / "platform"
-
-
-def _owned_platform_files() -> list[Path]:
-    """Platform files outside the cursor slice (``cua/`` and ``pointer_mode.py``)."""
-    files = []
-    for path in sorted(PLATFORM_ROOT.rglob("*.py")):
-        relative = path.relative_to(PLATFORM_ROOT)
-        if relative.parts[0] == "cua" or relative == Path("macos/pointer_mode.py"):
-            continue
-        files.append(path)
-    return files
 
 
 def test_pointer_probe_reports_missing_device(tmp_path: Path) -> None:
@@ -267,68 +252,3 @@ def test_detect_capabilities_injects_the_cua_probe_and_paths() -> None:
     assert cua is not None and cua.status is CapabilityStatus.AVAILABLE
     assert "9.9.9" in cua.detail
 
-
-
-_UPWARD_PREFIXES = (
-    "keyless.gaze",
-    "keyless.ipc",
-    "keyless.models",
-    "keyless.router",
-    "keyless.routing",
-    "keyless.browser",
-    "keyless.web",
-    "keyless.daemon",
-    "keyless.main",
-)
-
-# Function-local model probes keep a documented seam until the app injects them.
-_LAZY_UPWARD_ALLOWLIST = {
-    ("probes.py", "_model_cua_status", "keyless.models"),
-    ("router.py", "_cua_status", "keyless.models"),
-}
-
-
-def _module_level_imports(path: Path) -> list[tuple[int, str]]:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    found: list[tuple[int, str]] = []
-    for node in tree.body:
-        if isinstance(node, ast.ImportFrom) and node.module:
-            found.append((node.lineno, node.module))
-        elif isinstance(node, ast.Import):
-            found.extend((node.lineno, alias.name) for alias in node.names)
-    return found
-
-
-def _function_local_imports(path: Path) -> list[tuple[str, str]]:
-    tree = ast.parse(path.read_text(encoding="utf-8"))
-    found: list[tuple[str, str]] = []
-    for node in ast.walk(tree):
-        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        for child in ast.walk(node):
-            module = None
-            if isinstance(child, ast.ImportFrom):
-                module = child.module
-            elif isinstance(child, ast.Import) and child.names:
-                module = child.names[0].name
-            if module:
-                found.append((node.name, module))
-    return found
-
-
-def test_platform_has_no_module_level_upward_imports() -> None:
-    violations = []
-    for path in _owned_platform_files():
-        for lineno, module in _module_level_imports(path):
-            if module.startswith(_UPWARD_PREFIXES):
-                violations.append(f"{path.relative_to(PLATFORM_ROOT)}:{lineno} imports {module}")
-    assert violations == []
-
-
-def test_platform_lazy_upward_imports_are_allowlisted() -> None:
-    realised = set()
-    for path in _owned_platform_files():
-        for function, module in _function_local_imports(path):
-            if module.startswith(_UPWARD_PREFIXES):
-                realised.add((path.name, function, module))
-    assert realised == _LAZY_UPWARD_ALLOWLIST

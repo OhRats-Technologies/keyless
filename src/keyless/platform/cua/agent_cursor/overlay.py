@@ -88,7 +88,7 @@ class AgentCursorOverlay:
         if sys.platform != "darwin":
             return False, "The cua-driver agent cursor is macOS-only."
         try:
-            from keyless.models import runtimes
+            from keyless.platform.cua import runtime as runtimes
 
             status = runtimes.status()
         except Exception as exc:  # pragma: no cover - import/runtime guard

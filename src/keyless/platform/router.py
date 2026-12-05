@@ -91,7 +91,7 @@ def pointer_position() -> tuple[float, float] | None:
 def _cua_status() -> Any:
     # Lazy: the pinned binary's receipts belong to the models layer, so the app
     # may inject a checker instead of this default.
-    from keyless.models import runtimes
+    from keyless.platform.cua import runtime as runtimes
 
     return runtimes.status()
 

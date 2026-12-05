@@ -46,7 +46,7 @@ class CuaDriverManager:
         host_bundle_id: str = "party.ohrats.Keyless",
         socket_dir: Path | None = None,
     ) -> None:
-        from keyless.models import runtimes
+        from keyless.platform.cua import runtime as runtimes
 
         self.binary = Path(binary) if binary is not None else runtimes.binary_path()
         self.host_bundle_id = host_bundle_id

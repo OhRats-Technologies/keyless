@@ -12,7 +12,7 @@ import threading
 import numpy as np
 
 from keyless.gaze import GazeFrame
-from keyless.ipc.state import FLAG_FACE_DETECTED
+from keyless.gaze.channel import FLAG_FACE_DETECTED
 from keyless.platform.base import DisplayLayout
 from keyless.platform.router import monitor_at_point
 

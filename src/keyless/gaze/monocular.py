@@ -28,7 +28,7 @@ from keyless.gaze.estimator import (
     MonocularPrediction,
     observation_to_frame_section,
 )
-from keyless.ipc.state import (
+from keyless.gaze.channel import (
     FLAG_BLINKING,
     FLAG_DEV_MONITOR_BORDER,
     FLAG_FACE_DETECTED,
@@ -241,7 +241,7 @@ class MonocularGazePublisher:
 
                 ov: Any = LinuxGazeOverlay(self.paths, shm_name=self.shm_name)
             elif host == "macos":
-                from keyless.ipc.state import FLAG_FACE_DETECTED, SharedGazeReader
+                from keyless.gaze.channel import FLAG_FACE_DETECTED, SharedGazeReader
                 from keyless.platform.macos.gaze_cursor import MacGazeCursor
 
                 ov = MacGazeCursor(

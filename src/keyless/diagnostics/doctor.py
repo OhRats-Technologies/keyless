@@ -228,7 +228,7 @@ def _capability_section(
 
 def _cua_section() -> dict[str, Any]:
     try:
-        from keyless.models import runtimes
+        from keyless.platform.cua import runtime as runtimes
 
         return runtimes.status()
     except Exception as exc:

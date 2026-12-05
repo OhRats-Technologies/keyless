@@ -23,6 +23,15 @@ LOOPBACK = "127.0.0.1"
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
+def _is_gaze_manager(node: ast.expr) -> bool:
+    """`x.gaze_manager`, a local `manager`, or the ipc handlers' `_manager(request)`."""
+    if isinstance(node, ast.Attribute):
+        return node.attr in {"gaze_manager", "_gaze_manager"}
+    if isinstance(node, ast.Name):
+        return node.id == "manager"
+    return isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_manager"
+
+
 def test_gaze_manager_exposes_every_method_the_control_plane_calls() -> None:
     called = set()
     for source in (REPO_ROOT / "src/keyless").rglob("*.py"):
@@ -30,9 +39,7 @@ def test_gaze_manager_exposes_every_method_the_control_plane_calls() -> None:
         called.update(
             node.attr
             for node in ast.walk(tree)
-            if isinstance(node, ast.Attribute)
-            and isinstance(node.value, ast.Attribute)
-            and node.value.attr in {"gaze_manager", "_gaze_manager"}
+            if isinstance(node, ast.Attribute) and _is_gaze_manager(node.value)
         )
     assert {"gaze_status", "gaze_stream_tick", "shutdown"} <= called
     missing = sorted(name for name in called if not hasattr(WebGazeManager, name))

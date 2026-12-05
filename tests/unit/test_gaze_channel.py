@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from hypothesis import given, strategies as st
 
-from keyless.ipc.state import (
+from keyless.gaze.channel import (
     FLAG_FACE_DETECTED,
     GAZE_STATE_LAYOUT,
     LAYOUT_VERSION,

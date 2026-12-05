@@ -39,16 +39,15 @@ TIERS: dict[str, int] = {
     "input": 1,
     "gaze": 2,
     "voice": 2,
-    "audio": 2,
     "models": 2,
     "vision": 2,
-    "router": 3,
     "routing": 3,
     "browser": 3,
     "ipc": 4,
     "web": 4,
     "daemon": 5,
     "main": 6,
+    "cli": 6,
 }
 
 # `core`, `diagnostics` and `updater` are not placed by the refactor brief.
@@ -60,56 +59,15 @@ MAX_MODULE_LINES = 800
 
 # (importer module, imported module) -> why the edge is tolerated today.
 ALLOWLIST_EDGES: dict[tuple[str, str], str] = {
-    # config is supposed to be the bottom of the stack, but it reaches into
-    # platform for display layout and camera discovery. foundation removes it.
-    ("keyless.config", "keyless.platform.base"): "config defaults use DisplayLayout/MonitorInfo; foundation slice",
-    ("keyless.config", "keyless.platform.router"): "config builds display layout via platform router; foundation slice",
-    ("keyless.config", "keyless.platform.linux.cameras"): "config discovers V4L2 cameras by id; foundation slice",
-    ("keyless.config", "keyless.platform.linux.display"): "config builds Linux display layout; foundation slice",
-    # platform reaches up into models to pick a runtime, and into ipc for the
-    # shared-memory gaze channel. platform slice breaks these.
-    ("keyless.platform.capabilities", "keyless.models"): "capability probe selects model runtime; platform slice",
-    ("keyless.platform.capabilities", "keyless.models.runtimes"): "capability probe selects model runtime; platform slice",
-    ("keyless.platform.router", "keyless.models"): "platform factory selects model runtime; platform slice",
-    ("keyless.platform.router", "keyless.models.runtimes"): "platform factory selects model runtime; platform slice",
-    ("keyless.platform.cua.agent_cursor", "keyless.models"): "cua driver selects model runtime; platform slice",
-    ("keyless.platform.cua.agent_cursor", "keyless.models.runtimes"): "cua driver selects model runtime; platform slice",
-    ("keyless.platform.cua.driver", "keyless.models"): "cua driver selects model runtime; platform slice",
-    ("keyless.platform.cua.driver", "keyless.models.runtimes"): "cua driver selects model runtime; platform slice",
-    ("keyless.platform.linux.gaze_overlay", "keyless.ipc.state"): "overlay reads shared-memory gaze channel; gaze-live/platform slices",
-    ("keyless.platform.macos.gaze_cursor", "keyless.ipc.state"): "overlay reads shared-memory gaze channel; gaze-live/platform slices",
-    ("keyless.platform.macos.stage_window", "keyless.gaze.stage"): "legacy gaze stage window; gaze-live deletes it",
-    # gaze owns the shared-memory frame protocol but its implementation lives
-    # in ipc.state today. The protocol should move down into gaze.
-    ("keyless.gaze.monocular", "keyless.ipc.state"): "gaze publisher uses ipc shared-memory layout; gaze-live slice",
-    ("keyless.gaze.shared_memory", "keyless.ipc.state"): "gaze source wraps ipc shared-memory reader; gaze-live slice",
-    # router is routing-tier code dispatching into the firefox bridge today.
-    ("keyless.router.dispatcher", "keyless.ipc.firefox_bridge"): "dispatcher drives browser via firefox bridge; routing slice",
-    ("keyless.router.dispatcher", "keyless.ipc.state"): "dispatcher reads shared gaze state; routing slice",
-    ("keyless.router.gaze_vlm_clicker", "keyless.ipc.firefox_bridge"): "gaze clicker drives browser via firefox bridge; routing slice",
 }
 
 # Package edges whose removal makes the package graph acyclic. Prefer fixing
 # the import over adding a line here; each entry is a real cycle participant.
 ALLOWLIST_CYCLES: dict[tuple[str, str], str] = {
-    ("config", "platform"): "config -> platform -> config; foundation removes the upward config import",
-    ("platform", "models"): "platform -> models -> config -> platform; platform slice breaks the upward import",
-    ("platform", "gaze"): "platform stage window -> gaze; deleted by gaze-live",
-    ("platform", "ipc"): "platform gaze overlays -> ipc -> platform; platform/ipc slices break the upward imports",
-    ("ipc", "web"): "ipc control serves web runtime; ipc slice moves this behind daemon injection",
-    ("audio", "voice"): "audio and voice import each other; audio-voice slice merges them",
-    ("input", "platform"): "input -> platform -> input; cursor/platform slices break the back edge",
 }
 
 # Files over the 800-line backstop today, with the slice that splits them.
 ALLOWLIST_OVERSIZE: dict[str, str] = {
-    "keyless/main.py": "1520 lines; cli slice replaces it with keyless/cli/",
-    "keyless/router/dispatcher.py": "1261 lines; routing slice splits it by responsibility",
-    "keyless/web/runtime.py": "1188 lines; web slice splits it",
-    "keyless/ipc/control.py": "1098 lines; ipc slice splits routes from handlers",
-    "keyless/browser/session.py": "1017 lines; browser slice splits it",
-    "keyless/gaze/monocular.py": "1012 lines; gaze-live slice splits it",
-    "keyless/ipc/firefox_bridge.py": "828 lines; browser slice splits it",
 }
 
 

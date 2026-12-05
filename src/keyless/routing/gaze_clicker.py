@@ -16,7 +16,7 @@ import numpy as np
 import ollama
 
 from keyless.platform.base import DisplayLayout
-from keyless.ipc.firefox_bridge import DOMCandidate, FirefoxDOMBridge
+from keyless.browser.bridge import DOMCandidate, FirefoxDOMBridge
 from keyless.models.providers.base import Provider
 from keyless.platform.linux.accessibility import LinuxDesktopAccessibilityBridge
 from keyless.platform.linux.screen import monitor_at_point

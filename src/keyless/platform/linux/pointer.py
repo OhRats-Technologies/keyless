@@ -235,7 +235,7 @@ class UInputManager:
 
     def click(self, button: int = 1) -> None:
         """Press and release a mouse button via the relative/button device."""
-        from keyless.input.keys import linux_button
+        from keyless.platform.keys import linux_button
 
         code = linux_button(button)
         with self._io_lock:
@@ -263,7 +263,7 @@ class UInputManager:
 
     def key_combo(self, *keys: str) -> None:
         """Press modifier keys first, tap the final key, then release in reverse order."""
-        from keyless.input.keys import linux_keycode
+        from keyless.platform.keys import linux_keycode
 
         codes = [linux_keycode(k) for k in keys]
         if not codes:
@@ -293,7 +293,7 @@ class UInputManager:
         tap_delay: float = 0.035,
     ) -> None:
         """Hold `hold_key` while tapping `tap_key` `count` times (for GNOME Alt+Tab MRU cycling)."""
-        from keyless.input.keys import linux_keycode
+        from keyless.platform.keys import linux_keycode
 
         hold, tap = linux_keycode(hold_key), linux_keycode(tap_key)
         taps = max(1, int(count))

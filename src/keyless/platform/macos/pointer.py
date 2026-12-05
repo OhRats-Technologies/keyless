@@ -175,7 +175,7 @@ class macOSPointerBackend:
         """
         import time
 
-        from keyless.input.keys import mac_keycode
+        from keyless.platform.keys import mac_keycode
 
         codes = [mac_keycode(k) for k in keys]
         if not codes:

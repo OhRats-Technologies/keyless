@@ -20,7 +20,7 @@ from keyless.config import AppConfig, current_paths
 from keyless.config.paths import AppPaths
 from keyless.gaze import SharedMemoryGazeSource
 from keyless.input.pointer import DryRunPointerBackend
-from keyless.ipc.firefox_bridge import FirefoxDOMBridge
+from keyless.browser.bridge import FirefoxDOMBridge
 from keyless.platform.base import DisplayLayout, PointerBackend
 from keyless.platform.router import create_pointer_backend, current_host, get_display_layout
 

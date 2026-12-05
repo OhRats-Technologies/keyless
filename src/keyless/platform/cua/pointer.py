@@ -21,7 +21,7 @@ from __future__ import annotations
 import logging
 import threading
 
-from keyless.input.keys import BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, canonical
+from keyless.platform.keys import BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT, canonical
 from keyless.platform.cua.driver import CuaDriverError, CuaDriverManager
 
 logger = logging.getLogger(__name__)

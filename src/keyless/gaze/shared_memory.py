@@ -8,7 +8,7 @@ calibration, features, or regression leaks across the boundary.
 from __future__ import annotations
 
 from keyless.gaze.types import GazeFrame
-from keyless.ipc.state import SharedGazeReader
+from keyless.gaze.channel import SharedGazeReader
 
 
 class SharedMemoryGazeSource:

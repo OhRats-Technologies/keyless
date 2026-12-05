@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 
-from keyless.input.keys import BUTTON_LEFT
+from keyless.platform.keys import BUTTON_LEFT
 from keyless.platform.base import PointerBackend
 
 logger = logging.getLogger(__name__)

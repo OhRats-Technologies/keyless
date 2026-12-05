@@ -19,7 +19,7 @@ from keyless.daemon import DaemonFactories, DaemonSession, run_combined_daemon
 from keyless.daemon.gaze_hub import GazeHub
 from keyless.daemon.voice import CaptionsGate
 from keyless.gaze import GazeFrame
-from keyless.ipc.state import FLAG_FACE_DETECTED
+from keyless.gaze.channel import FLAG_FACE_DETECTED
 from keyless.platform.base import DisplayLayout, MonitorInfo
 
 

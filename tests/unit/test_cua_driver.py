@@ -9,7 +9,7 @@ import pytest
 
 
 def test_canonical_key_names_fold_aliases() -> None:
-    from keyless.input import keys
+    from keyless.platform import keys
 
     assert keys.canonical("PgDn") == "PAGEDOWN"
     assert keys.canonical("page-down") == "PAGEDOWN"
@@ -28,7 +28,7 @@ def test_canonical_key_names_fold_aliases() -> None:
 
 
 def test_mac_keycodes_cover_router_keys() -> None:
-    from keyless.input import keys
+    from keyless.platform import keys
 
     for name in (
         "LEFTCTRL", "C", "V", "X", "Z", "A", "W", "T", "TAB", "ENTER",
@@ -42,7 +42,7 @@ def test_mac_keycodes_cover_router_keys() -> None:
 
 
 def test_linux_keycodes_need_evdev() -> None:
-    from keyless.input import keys
+    from keyless.platform import keys
 
     evdev = pytest.importorskip("evdev")
     assert keys.linux_keycode("LEFTCTRL") == evdev.ecodes.KEY_LEFTCTRL
@@ -52,7 +52,7 @@ def test_linux_keycodes_need_evdev() -> None:
 
 
 def test_runtimes_pin_current_platform(tmp_path) -> None:
-    from keyless.models import runtimes
+    from keyless.platform.cua import runtime as runtimes
 
     target = runtimes.current_target()
     assert target.asset.startswith(f"cua-driver-rs-{runtimes.CUA_DRIVER_VERSION}-")
@@ -66,7 +66,7 @@ def test_runtimes_pin_current_platform(tmp_path) -> None:
 
 
 def test_capability_probe_reports_missing_binary(monkeypatch) -> None:
-    from keyless.models import runtimes
+    from keyless.platform.cua import runtime as runtimes
     from keyless.platform.base import CapabilityStatus
     from keyless.platform.probes import probe_cua_driver
 

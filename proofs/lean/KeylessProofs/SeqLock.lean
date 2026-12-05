@@ -1,7 +1,7 @@
 /-!
 # Shared-memory frame protocol (seqlock)
 
-Mirrors `ipc/state.py` (`SharedGazeWriter` / `SharedGazeReader`) and
+Mirrors `gaze/channel.py` (`SharedGazeWriter` / `SharedGazeReader`) and
 `gaze/shared_memory.py`.
 
 The writer publishes a frame with an even/odd sequence marker: it stores an odd
@@ -10,12 +10,13 @@ the sequence, the frame, and the sequence again, and accepts only when both
 sequence reads are equal and even.
 
 The model treats the frame as one atomic payload (`struct.pack_into` writes the
-32-byte record in a single call). The proof shows the marker protocol is what
+40-byte record in a single call). The proof shows the marker protocol is what
 makes the read sound: if the sequence is unchanged across the read, no write
 began or committed while the frame was being read, so the frame is a committed
-one. It also exposes the one assumption the implementation does *not* check:
-`seq = 0` on a freshly zeroed segment is even, so the reader accepts a frame
-that no writer ever produced. `phantom_frame` names that trace.
+one. An earlier reader accepted any even marker, including `seq = 0` on a freshly
+zeroed segment, i.e. a frame no writer ever produced (`phantom_frame`). The
+reader now also rejects `seq = 0`; `accepted_implies_written` proves that this
+is enough for every writer trace starting from the zeroed segment.
 -/
 
 namespace Keyless.SeqLock
@@ -98,24 +99,43 @@ theorem reader_no_tear (w w' : World) (as : List Action)
   subst hw'
   exact run_frame_of_seq_eq w as hstable hseq
 
-/-- The implemented accept test: an even sequence marker. It does not check
-that a writer ever committed. -/
-def readAccepts (w : World) : Prop := w.seq % 2 = 0
+/-- The old accept test: any even sequence marker. -/
+def readAcceptsEven (w : World) : Prop := w.seq % 2 = 0
 
-/-- The sound accept test: committed and stable. -/
-def readSound (w : World) : Prop := w.written = true ∧ w.seq % 2 = 0
+/-- The implemented accept test (`SharedGazeReader.read`): even and non-zero. -/
+def readAccepts (w : World) : Prop := w.seq % 2 = 0 ∧ w.seq ≠ 0
 
-/-- **Counterexample trace.** The zeroed segment has an even sequence, so the
-implemented reader accepts it as a frame at `(0, 0)` although no write
-completed. A reader attached before the publisher writes therefore observes a
-frame that never existed. -/
-theorem phantom_frame : readAccepts initial ∧ initial.written = false := by
+/-- **Old counterexample.** The zeroed segment has an even marker, so the old
+reader accepted a frame at `(0, 0)` that no write produced. -/
+theorem phantom_frame : readAcceptsEven initial ∧ initial.written = false := by
   constructor
-  · simp [readAccepts, initial]
+  · simp [readAcceptsEven, initial]
   · rfl
 
-/-- A reader that required `written` would reject the same segment. -/
-theorem sound_reader_rejects_initial : ¬ readSound initial := by
-  simp [readSound, initial]
+/-- Until the first commit the writer is either untouched or mid-way through
+its first write. -/
+def Fresh (w : World) : Prop :=
+  w.written = false → (w.seq = 0 ∧ w.writing = false) ∨ (w.seq = 1 ∧ w.writing = true)
+
+theorem step_fresh (w : World) (a : Action) (h : Fresh w) : Fresh (step w a) := by
+  unfold Fresh at *
+  cases a <;> simp only [step] <;> split <;> simp_all <;> omega
+
+theorem run_fresh (w : World) (as : List Action) (h : Fresh w) : Fresh (run w as) := by
+  induction as generalizing w with
+  | nil => simpa [run] using h
+  | cons a rest ih =>
+    simp only [run, List.foldl_cons]
+    exact ih (step w a) (step_fresh w a h)
+
+/-- **No phantom frame.** For every writer trace from the zeroed segment, a
+frame the reader accepts was committed by some write. -/
+theorem accepted_implies_written (as : List Action) (h : readAccepts (run initial as)) :
+    (run initial as).written = true := by
+  have hf := run_fresh initial as (by simp [Fresh, initial])
+  unfold readAccepts at h
+  cases hw : (run initial as).written
+  · rcases hf hw with ⟨h0, _⟩ | ⟨h1, _⟩ <;> omega
+  · rfl
 
 end Keyless.SeqLock

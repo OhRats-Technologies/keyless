@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Literal, TypeAlias
 
-from keyless.input.keys import BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT
+from keyless.platform.keys import BUTTON_LEFT, BUTTON_MIDDLE, BUTTON_RIGHT
 
 ClickAction = Literal["click", "double_click", "right_click", "hover", "type_into"]
 ScrollDirection = Literal["down", "up", "left", "right", "top", "bottom"]

@@ -14,7 +14,7 @@ from urllib.parse import quote_plus
 from pydantic import BaseModel, Field
 from rapidfuzz import fuzz
 
-from keyless.ipc.bridge_protocol import DOMCandidate, TabInfo
+from keyless.browser.bridge_protocol import DOMCandidate, TabInfo
 
 logger = logging.getLogger(__name__)
 

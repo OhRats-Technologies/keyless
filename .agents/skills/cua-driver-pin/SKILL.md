@@ -49,7 +49,7 @@ cd <repo>
 Direct Python API (same as the CLI uses):
 
 ```python
-from keyless.models import runtimes
+from keyless.platform.cua import runtime as runtimes
 print(runtimes.status())
 runtimes.download()   # verifies bytes/hash, writes receipt
 ```
@@ -57,7 +57,7 @@ runtimes.download()   # verifies bytes/hash, writes receipt
 Verify the binary reports the pinned version:
 
 ```bash
-"<data_dir>/runtimes/cua-driver/$(python -c 'from keyless.models.runtimes import CUA_DRIVER_VERSION as v;print(v)')/cua-driver" --version
+"<data_dir>/runtimes/cua-driver/$(python -c 'from keyless.platform.cua.runtime import CUA_DRIVER_VERSION as v;print(v)')/cua-driver" --version
 # expect: 0.59.2 (matching CUA_DRIVER_VERSION)
 ```
 

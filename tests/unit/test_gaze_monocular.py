@@ -26,7 +26,7 @@ from keyless.gaze.recorder import ScreenSnapshot, SessionRecorder
 from keyless.gaze.replay import load_session
 from keyless.gaze.schema import validate_event
 from keyless.gaze.shared_memory import SharedMemoryGazeSource
-from keyless.ipc.state import FLAG_FACE_DETECTED, SharedGazeWriter
+from keyless.gaze.channel import FLAG_FACE_DETECTED, SharedGazeWriter
 from keyless.platform.base import DisplayLayout, MonitorInfo
 from keyless.vision.landmarks import CameraObservation
 
@@ -171,7 +171,7 @@ def test_shared_memory_writer_and_source_roundtrip() -> None:
     shm_name = f"keyless_mono_test_{uuid.uuid4().hex[:8]}"
     writer = SharedGazeWriter(shm_name=shm_name)
     try:
-        from keyless.ipc.state import SharedGazeReader
+        from keyless.gaze.channel import SharedGazeReader
 
         reader = SharedGazeReader(shm_name=shm_name)
         try:
