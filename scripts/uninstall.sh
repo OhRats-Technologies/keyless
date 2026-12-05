@@ -10,6 +10,7 @@ CACHE_HOME="${XDG_CACHE_HOME:-${HOME}/.cache}"
 DESKTOP_DIR="${DATA_HOME}/applications"
 ICON_DIR="${DATA_HOME}/icons/hicolor"
 APP_DIR="${KEYLESS_APPIMAGE_DIR:-${DATA_HOME}/keyless}"
+APP_BUNDLE="${KEYLESS_APP_BUNDLE:-${HOME}/Applications/Keyless.app}"
 
 PURGE=0
 for arg in "$@"; do
@@ -39,6 +40,9 @@ rm -f "${DESKTOP_DIR}/keyless.desktop"
 rm -f "${ICON_DIR}/scalable/apps/keyless.svg"
 rm -f "${ICON_DIR}/256x256/apps/keyless.png"
 rm -f "${APP_DIR}/Keyless.AppImage"
+if [ "$(uname -s)" = "Darwin" ]; then
+  rm -rf "${APP_BUNDLE}"
+fi
 
 if [ "$PURGE" -eq 1 ]; then
   rm -rf "${APP_DIR}" "${CONFIG_HOME}/keyless" "${CACHE_HOME}/keyless"
