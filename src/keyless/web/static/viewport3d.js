@@ -342,7 +342,7 @@ export class Viewport3D {
         ctx.font = '700 10px "MesloLGS Nerd Font Mono", monospace';
         ctx.textAlign = 'center';
         ctx.fillStyle = isActive ? palette.text : palette.muted;
-        ctx.fillText(`${d.connector}  ${d.yaw_deg >= 0 ? '+' : ''}${Number(d.yaw_deg || 0).toFixed(1)} deg`, pTop.x, pTop.y);
+        if (displays.length > 1) ctx.fillText(d.connector, pTop.x, pTop.y);
       }
     }
 
@@ -507,15 +507,5 @@ export class Viewport3D {
         ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.stroke();
       }
     }
-
-    // Subtle HUD hint in bottom-left corner of 3D viewport
-    ctx.fillStyle = palette.muted;
-    ctx.font = '600 10px "MesloLGS Nerd Font Mono", monospace';
-    ctx.textAlign = 'left';
-    ctx.fillText(
-      faceOk ? 'DRAG TO ORBIT  |  SCROLL TO ZOOM  |  DBL-CLICK RESET' : (running ? 'AWAITING FACE LOCK' : 'PRESS START TRACKING FOR LIVE 3D EYEBALLS & RAYS'),
-      14,
-      rect.height - 12
-    );
   }
 }

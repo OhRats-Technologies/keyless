@@ -39,7 +39,7 @@ class ControlServer:
     """Owns one DaemonController + HistoryStore behind a loopback HTTP server."""
 
     _EVENT_POLL_S = 1.0
-    _MAX_EVENT_STREAMS = 6
+    _MAX_EVENT_STREAMS = 24
 
     def __init__(
         self,

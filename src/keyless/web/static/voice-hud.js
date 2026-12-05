@@ -1,3 +1,5 @@
+import { liveSource } from '/assets/live.js';
+
 // Voice HUD: a floating capsule with a dot-scope (WebGL port of Hex's dot plate shader), the
 // live transcript. Shader attribution: see NOTICE.md.
 
@@ -229,8 +231,7 @@ export function initVoiceHud() {
   const scope = new DotScope();
   const st = { rms: 0, text: '', final: true, seq: 0, active: false, quietFor: 9, lastSeq: -1, shownAt: 0, last: performance.now() };
 
-  const es = new EventSource('/v1/voice/stream');
-  es.addEventListener('voice', (e) => {
+  liveSource('/v1/voice/stream', (es) => es.addEventListener('voice', (e) => {
     try {
       const f = JSON.parse(e.data);
       st.rms = f.rms || 0;
@@ -241,7 +242,7 @@ export function initVoiceHud() {
         st.lastSeq = f.seq;
       }
     } catch { /* ignore a malformed frame */ }
-  });
+  }));
 
   function frame(now) {
     const dt = Math.min(0.05, (now - st.last) / 1000);
