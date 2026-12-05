@@ -188,7 +188,9 @@ def test_eval_candidates_regenerate_measures_latency_on_real_png(paths: AppPaths
 
     # Use a fast deterministic OCR stub so the test does not depend on model downloads
     fake_gen = CandidateGenerator(ocr_fn=lambda im: [((5, 10, 30, 20), "OK", 0.99)])
-    monkeypatch.setattr("keyless.main._candidate_generator_for_eval", lambda: fake_gen)
+    monkeypatch.setattr(
+        "keyless.cli.gaze.evaluate.candidate_generator_for_eval", lambda: fake_gen
+    )
 
     runner = CliRunner()
     res = runner.invoke(

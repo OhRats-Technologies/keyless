@@ -28,7 +28,7 @@ dependencies = [
 ]
 
 [project.scripts]
-keyless = "keyless.main:app"
+keyless = "keyless.cli:app"
 
 [project.optional-dependencies]
 # Linux CUDA build of onnxruntime. The base install stays CPU-only (macOS

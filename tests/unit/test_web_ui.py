@@ -219,7 +219,7 @@ def test_keyless_ui_cli_starts_and_stops_cleanly(monkeypatch) -> None:
     def _interrupt_immediately(_secs: float) -> None:
         raise KeyboardInterrupt
 
-    monkeypatch.setattr("keyless.main.time.sleep", _interrupt_immediately)
+    monkeypatch.setattr("keyless.cli.ui.time.sleep", _interrupt_immediately)
     runner = CliRunner()
     res = runner.invoke(app, ["ui", "--port", "0", "--no-open", "--no-tray"])
     assert res.exit_code == 0, res.output
