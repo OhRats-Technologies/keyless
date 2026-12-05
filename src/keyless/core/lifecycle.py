@@ -1,8 +1,21 @@
-"""UI session controller: starts/stops the existing daemon without rewriting it."""
+"""App lifecycle as explicit state machines.
+
+Two machines live here:
+
+* :class:`SessionState` -- what the UI shows for the daemon it controls
+  (stopped / listening / paused / error). :class:`NullController` and
+  :class:`DaemonController` drive it through :data:`SESSION_TRANSITIONS`.
+* :class:`DaemonPhase` -- the in-process daemon's own build/start/stop phase.
+  :class:`keyless.daemon.session.DaemonSession` drives it through
+  :data:`DAEMON_TRANSITIONS`.
+
+Transitions are data. Every (state, event) pair is exercised in
+``tests/unit/test_lifecycle.py``; a pair missing from the table raises
+:class:`IllegalTransition`.
+"""
 
 from __future__ import annotations
 
-import re
 import signal
 import subprocess
 import sys
@@ -13,6 +26,39 @@ from pathlib import Path
 from typing import Protocol
 
 from keyless.config.paths import AppPaths, current_paths
+from keyless.core.failures import DaemonFailureReport, inspect_daemon_error
+
+__all__ = [
+    "DAEMON_TRANSITIONS",
+    "SESSION_TRANSITIONS",
+    "DaemonController",
+    "DaemonFailureReport",
+    "DaemonPhase",
+    "IllegalTransition",
+    "NullController",
+    "SessionController",
+    "SessionEvent",
+    "SessionMachine",
+    "SessionState",
+    "SessionStatus",
+    "inspect_daemon_error",
+    "next_daemon_phase",
+    "next_session_state",
+]
+
+
+class IllegalTransition(RuntimeError):
+    """An event was offered to a state that does not accept it."""
+
+    def __init__(self, state: Enum, event: Enum) -> None:
+        super().__init__(f"{type(state).__name__} {state.value!r} does not accept {event.value!r}")
+        self.state = state
+        self.event = event
+
+
+# ---------------------------------------------------------------------------
+# UI session state
+# ---------------------------------------------------------------------------
 
 
 class SessionState(str, Enum):
@@ -22,10 +68,59 @@ class SessionState(str, Enum):
     ERROR = "error"
 
 
-@dataclass
+class SessionEvent(str, Enum):
+    START = "start"
+    PAUSE = "pause"
+    QUIT = "quit"
+    FAILED = "failed"
+
+
+SESSION_TRANSITIONS: dict[tuple[SessionState, SessionEvent], SessionState] = {
+    (SessionState.STOPPED, SessionEvent.START): SessionState.LISTENING,
+    (SessionState.LISTENING, SessionEvent.START): SessionState.LISTENING,
+    (SessionState.PAUSED, SessionEvent.START): SessionState.LISTENING,
+    (SessionState.ERROR, SessionEvent.START): SessionState.LISTENING,
+    (SessionState.STOPPED, SessionEvent.PAUSE): SessionState.PAUSED,
+    (SessionState.LISTENING, SessionEvent.PAUSE): SessionState.PAUSED,
+    (SessionState.PAUSED, SessionEvent.PAUSE): SessionState.PAUSED,
+    (SessionState.STOPPED, SessionEvent.QUIT): SessionState.STOPPED,
+    (SessionState.LISTENING, SessionEvent.QUIT): SessionState.STOPPED,
+    (SessionState.PAUSED, SessionEvent.QUIT): SessionState.STOPPED,
+    (SessionState.ERROR, SessionEvent.QUIT): SessionState.STOPPED,
+    (SessionState.STOPPED, SessionEvent.FAILED): SessionState.ERROR,
+    (SessionState.LISTENING, SessionEvent.FAILED): SessionState.ERROR,
+    (SessionState.PAUSED, SessionEvent.FAILED): SessionState.ERROR,
+    (SessionState.ERROR, SessionEvent.FAILED): SessionState.ERROR,
+}
+
+
+def next_session_state(state: SessionState, event: SessionEvent) -> SessionState:
+    try:
+        return SESSION_TRANSITIONS[(state, event)]
+    except KeyError:
+        raise IllegalTransition(state, event) from None
+
+
+@dataclass(frozen=True)
 class SessionStatus:
     state: SessionState = SessionState.STOPPED
     detail: str = ""
+
+
+class SessionMachine:
+    """Hold one :class:`SessionStatus` and apply checked transitions."""
+
+    def __init__(self, status: SessionStatus | None = None) -> None:
+        self._status = status or SessionStatus()
+
+    @property
+    def status(self) -> SessionStatus:
+        return self._status
+
+    def apply(self, event: SessionEvent, *, detail: str = "") -> SessionStatus:
+        state = next_session_state(self._status.state, event)
+        self._status = SessionStatus(state, detail)
+        return self._status
 
 
 class SessionController(Protocol):
@@ -43,127 +138,84 @@ class NullController:
     """Used by tests and screenshots; records requested transitions."""
 
     def __init__(self) -> None:
-        self._status = SessionStatus()
+        self._machine = SessionMachine()
         self.history: list[str] = []
 
     @property
     def status(self) -> SessionStatus:
-        return self._status
+        return self._machine.status
 
     def start(self) -> SessionStatus:
         self.history.append("start")
-        self._status = SessionStatus(SessionState.LISTENING, "Dry run; no daemon process.")
-        return self._status
+        return self._machine.apply(SessionEvent.START, detail="Dry run; no daemon process.")
 
     def pause(self) -> SessionStatus:
         self.history.append("pause")
-        self._status = SessionStatus(SessionState.PAUSED, "Paused.")
-        return self._status
+        try:
+            return self._machine.apply(SessionEvent.PAUSE, detail="Paused.")
+        except IllegalTransition:
+            return self._machine.status
 
     def quit(self) -> None:
         self.history.append("quit")
-        self._status = SessionStatus(SessionState.STOPPED, "Stopped.")
+        try:
+            self._machine.apply(SessionEvent.QUIT, detail="Stopped.")
+        except IllegalTransition:
+            pass
 
 
-_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+# ---------------------------------------------------------------------------
+# In-process daemon phase
+# ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class DaemonFailureReport:
-    """User-friendly explanation and stripped log excerpt for a daemon failure."""
-
-    summary: str
-    hint: str
-    code: int
-    log_path: Path
-    log_excerpt: str = ""
-
-    def formatted_clipboard_text(self) -> str:
-        parts = [f"Keyless Error: {self.summary}", f"Suggested Fix: {self.hint}", f"Exit Code: {self.code}", f"Log File: {self.log_path}"]
-        if self.log_excerpt:
-            parts.append("\n--- Recent Log ---\n" + self.log_excerpt)
-        return "\n".join(parts)
+class DaemonPhase(str, Enum):
+    NEW = "new"
+    BUILT = "built"
+    RUNNING = "running"
+    STOPPED = "stopped"
 
 
-def inspect_daemon_error(log_path: Path, code: int = 1) -> DaemonFailureReport:
-    """Build a human-friendly failure summary and clean log excerpt from ``daemon.log``."""
+class DaemonEvent(str, Enum):
+    BUILD = "build"
+    START = "start"
+    STOP = "stop"
+
+
+DAEMON_TRANSITIONS: dict[tuple[DaemonPhase, DaemonEvent], DaemonPhase] = {
+    (DaemonPhase.NEW, DaemonEvent.BUILD): DaemonPhase.BUILT,
+    (DaemonPhase.STOPPED, DaemonEvent.BUILD): DaemonPhase.BUILT,
+    (DaemonPhase.BUILT, DaemonEvent.START): DaemonPhase.RUNNING,
+    (DaemonPhase.NEW, DaemonEvent.STOP): DaemonPhase.STOPPED,
+    (DaemonPhase.BUILT, DaemonEvent.STOP): DaemonPhase.STOPPED,
+    (DaemonPhase.RUNNING, DaemonEvent.STOP): DaemonPhase.STOPPED,
+    (DaemonPhase.STOPPED, DaemonEvent.STOP): DaemonPhase.STOPPED,
+}
+
+
+def next_daemon_phase(phase: DaemonPhase, event: DaemonEvent) -> DaemonPhase:
     try:
-        raw_lines = log_path.read_text(errors="replace").splitlines()
-    except OSError:
-        raw_lines = []
-    clean_lines = [_ANSI_RE.sub("", line).rstrip() for line in raw_lines]
-    non_empty = [line for line in clean_lines if line.strip()]
-    tail_lines = non_empty[-35:]
-    excerpt = "\n".join(tail_lines)
-    tail_text = "\n".join(tail_lines)
-
-    if "Failed to open V4L2 capture" in tail_text or "Camera is unavailable or busy" in tail_text:
-        return DaemonFailureReport(
-            summary="Camera is busy",
-            hint="Close any open calibration or video call using the webcam, or turn on 'Share camera' in Settings.",
-            code=code,
-            log_path=log_path,
-            log_excerpt=excerpt,
-        )
-    if "Camera symlink not found" in tail_text:
-        return DaemonFailureReport(
-            summary="Configured camera wasn't found",
-            hint="Check the USB connection and pick your active camera in Settings.",
-            code=code,
-            log_path=log_path,
-            log_excerpt=excerpt,
-        )
-    if "SttModelMissing" in tail_text or ("parakeet" in tail_text.lower() and "missing" in tail_text.lower()):
-        return DaemonFailureReport(
-            summary="Speech model isn't downloaded yet",
-            hint="Open Settings and download the offline speech model.",
-            code=code,
-            log_path=log_path,
-            log_excerpt=excerpt,
-        )
-    if "PortAudio" in tail_text or "Error opening InputStream" in tail_text:
-        return DaemonFailureReport(
-            summary="Microphone couldn't be opened",
-            hint="Choose your microphone in Settings and run Check mic.",
-            code=code,
-            log_path=log_path,
-            log_excerpt=excerpt,
-        )
-    if "PermissionError" in tail_text and "uinput" in tail_text.lower():
-        return DaemonFailureReport(
-            summary="Input permission is required",
-            hint="Add your user to the input group or install the udev rule via Settings → Diagnostics.",
-            code=code,
-            log_path=log_path,
-            log_excerpt=excerpt,
-        )
-    for line in reversed(tail_lines):
-        for prefix in ("RuntimeError:", "FileNotFoundError:", "OSError:", "ValueError:"):
-            if prefix in line:
-                detail = line.split(prefix, 1)[1].strip()
-                if detail:
-                    return DaemonFailureReport(
-                        summary=detail,
-                        hint="View recent logs below or copy the error report for troubleshooting.",
-                        code=code,
-                        log_path=log_path,
-                        log_excerpt=excerpt,
-                    )
-    return DaemonFailureReport(
-        summary=f"Background service stopped (code {code})",
-        hint="Inspect the recent logs or copy the diagnostic report.",
-        code=code,
-        log_path=log_path,
-        log_excerpt=excerpt,
-    )
+        return DAEMON_TRANSITIONS[(phase, event)]
+    except KeyError:
+        raise IllegalTransition(phase, event) from None
 
 
-def _extract_daemon_error(log_path: Path, code: int) -> str:
-    """Summarize the underlying daemon error cleanly for end users."""
-    rep = inspect_daemon_error(log_path, code)
-    if rep.summary == "Camera is busy":
-        return "Camera is currently in use by another app or calibration. Close it or enable 'Share camera' in Settings."
-    return f"{rep.summary}. {rep.hint}"
+class DaemonLifecycle:
+    def __init__(self) -> None:
+        self._phase = DaemonPhase.NEW
+
+    @property
+    def phase(self) -> DaemonPhase:
+        return self._phase
+
+    def apply(self, event: DaemonEvent) -> DaemonPhase:
+        self._phase = next_daemon_phase(self._phase, event)
+        return self._phase
+
+
+# ---------------------------------------------------------------------------
+# Subprocess-backed controller
+# ---------------------------------------------------------------------------
 
 
 class DaemonController:
@@ -185,7 +237,7 @@ class DaemonController:
         self.python = python or sys.executable
         self._proc: subprocess.Popen[bytes] | None = None
         self._log: object | None = None
-        self._status = SessionStatus()
+        self._machine = SessionMachine()
         self._last_failure: DaemonFailureReport | None = None
         self._lock = threading.RLock()
         self._reaper: threading.Thread | None = None
@@ -203,18 +255,16 @@ class DaemonController:
                 self._close_log()
                 report = inspect_daemon_error(self.paths.logs_dir / "daemon.log", code)
                 self._last_failure = report
-                self._status = SessionStatus(
-                    SessionState.ERROR,
-                    f"{report.summary}. {report.hint}",
+                self._machine.apply(
+                    SessionEvent.FAILED, detail=f"{report.summary}. {report.hint}"
                 )
-            return self._status
+            return self._machine.status
 
     def start(self) -> SessionStatus:
         self._wait_for_reaper()
         with self._lock:
             if self._proc is not None and self._proc.poll() is None:
-                self._status = SessionStatus(SessionState.LISTENING, "Already running.")
-                return self._status
+                return self._machine.apply(SessionEvent.START, detail="Already running.")
             self.paths.ensure_directories()
             log_path = self.paths.logs_dir / "daemon.log"
             args = list(self.extra_args)
@@ -238,10 +288,10 @@ class DaemonController:
                 )
             except OSError as exc:
                 self._close_log()
-                self._status = SessionStatus(SessionState.ERROR, f"Could not start: {exc}")
-                return self._status
-            self._status = SessionStatus(SessionState.LISTENING, "Listening.")
-            return self._status
+                return self._machine.apply(
+                    SessionEvent.FAILED, detail=f"Could not start: {exc}"
+                )
+            return self._machine.apply(SessionEvent.START, detail="Listening.")
 
     def pause(self) -> SessionStatus:
         """Report paused immediately and stop the child in the background.
@@ -255,16 +305,19 @@ class DaemonController:
             proc = self._proc
             self._proc = None
             self._close_log()
-            self._status = SessionStatus(SessionState.PAUSED, "Paused.")
+            try:
+                status = self._machine.apply(SessionEvent.PAUSE, detail="Paused.")
+            except IllegalTransition:
+                return self._machine.status
             if proc is None or proc.poll() is not None:
-                return self._status
+                return status
             proc.send_signal(signal.SIGINT)
             reaper = threading.Thread(
                 target=self._reap, args=(proc,), name="keyless-daemon-reap", daemon=True
             )
             self._reaper = reaper
             reaper.start()
-            return self._status
+            return status
 
     def _wait_for_reaper(self, timeout: float = 2.0) -> None:
         reaper = self._reaper
@@ -293,5 +346,9 @@ class DaemonController:
             self._log = None
 
     def quit(self) -> None:
-        self.pause()
+        with self._lock:
+            self.pause()
         self._wait_for_reaper(timeout=3.0)
+        with self._lock:
+            if self._machine.status.state is not SessionState.STOPPED:
+                self._machine.apply(SessionEvent.QUIT, detail="Stopped.")

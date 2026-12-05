@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from keyless.audio.pop_detector import PopTriggerStateMachine
+from keyless.voice.pop_detector import PopTriggerStateMachine
 
 
 def _quiet_chunk(n: int = 256, amp: float = 0.002) -> np.ndarray:
