@@ -21,16 +21,13 @@ The legacy calibration/regression engine was removed.
 ## Start / restart
 
 ```bash
-cd <repo>
-lsof -ti tcp:8766 | xargs kill 2>/dev/null || true   # stop any old server
-sleep 1
-nohup .venv/bin/keyless serve --port 8766 > /tmp/keyless-serve.log 2>&1 &
-sleep 2
-curl -s http://127.0.0.1:8766/v1/status
+scripts/dev-restart.sh   # from the checkout/worktree you edited
+curl -s -X POST http://127.0.0.1:8766/v1/start
 ```
 
-Always restart the server after editing route code (e.g. adding `/v1/config`) —
-a running server keeps the old route table and will return 404/empty data.
+The script serves that checkout's `src/` on :8766 and kills every stray
+`keyless.main run` engine. Run it yourself after any change the running app
+reads; never ask the user to restart. A running server keeps the old code.
 The web Settings page reads `/v1/config` and `/v1/doctor`; reload the page after restarting.
 
 ## Endpoints (route table under `src/keyless/ipc/`)

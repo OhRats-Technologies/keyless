@@ -42,7 +42,9 @@ History lives in git.
 7. **The app must start voice-only.** If no gaze publisher exists, the daemon prints a notice and runs voice. Do not restore a calibration-file startup gate.
 8. **Proofs, baselines, kill criteria.** Every model claim needs a baseline, a session-held-out metric, and a falsifier (the condition that kills the claim).
 9. **No universal architecture claims.** "Provably best" is conditional; state the assumptions.
-10. **UI changes are verified by sight, and aesthetics is a requirement.** Before reporting any UI change done, restart the daemon, load the page in a browser (Claude Browser pane at `http://127.0.0.1:8766`), trigger every state you touched (empty, error, with/without optional parts, dark and light), and look at a screenshot. Check for layout shift, `hidden` attributes overridden by `display`, shouty uppercase buttons, redundant controls, and empty boxes. Fix what looks bad before showing the user. Messages that ask the user to do something are structured UI (one row per item, status, and its own action button), never a text blob with unicode bullets. Read `.agents/skills/ohrats-ui/SKILL.md` (one primary action per surface, sentence case, no unicode separators, no decoration) and `.agents/skills/permissions-flow/SKILL.md` (Accessibility only, never Input Monitoring; one pane at a time; restart hint) before touching UI or permissions. Also consult the design guidance (`mcp__claude-artifacts__guide` topic `design`) when building new UI. 
+10. **UI changes are verified by sight, and aesthetics is a requirement.** Before reporting any UI change done, restart the daemon, load the page in a browser (Claude Browser pane at `http://127.0.0.1:8766`), trigger every state you touched (empty, error, with/without optional parts, dark and light), and look at a screenshot. Check for layout shift, `hidden` attributes overridden by `display`, shouty uppercase buttons, redundant controls, and empty boxes. Fix what looks bad before showing the user. Messages that ask the user to do something are structured UI (one row per item, status, and its own action button), never a text blob with unicode bullets. Read `.agents/skills/ohrats-ui/SKILL.md` (one primary action per surface, sentence case, no unicode separators, no decoration) and `.agents/skills/permissions-flow/SKILL.md` (Accessibility only, never Input Monitoring; one pane at a time; restart hint) before touching UI or permissions. Also consult the design guidance (`mcp__claude-artifacts__guide` topic `design`) when building new UI.
+11. **The agent restarts, never the user.** `127.0.0.1:8766` must always serve the code being worked on. After any change to Python, web assets or config the running app reads, run `scripts/dev-restart.sh` from the checkout or worktree you edited (it kills the old server and every stray `keyless.main run` engine, then serves that checkout), then `POST /v1/start` if voice was running. Do it yourself before reporting; never tell the user to restart, reload or relaunch anything. Hard-reload the browser pane so cached assets are refreshed.
+
 
 ## Current state (2026-12-05)
 
@@ -79,8 +81,7 @@ History lives in git.
 .venv/bin/python -m compileall -q src
 
 # Control plane
-lsof -ti tcp:8766 | xargs kill 2>/dev/null || true
-nohup .venv/bin/keyless serve --port 8766 > /tmp/keyless-serve.log 2>&1 &
+scripts/dev-restart.sh            # serve this checkout on :8766, kill stray engines
 curl -s http://127.0.0.1:8766/v1/status
 curl -s -X POST http://127.0.0.1:8766/v1/start
 
