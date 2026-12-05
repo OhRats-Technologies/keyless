@@ -104,7 +104,7 @@ class TargetingService:
         return (int(rect[0]), int(rect[1])) if rect is not None else None
 
     def is_browser_focused(self) -> bool:
-        """Firefox is focused (fail-open when the desktop is unknown)."""
+        """Return True when a supported browser (Chrome/Chromium/Firefox/Safari/Arc/Brave) is focused."""
         atspi = self.desktop_atspi
         if atspi is None or not getattr(atspi, "available", False):
             return True
@@ -114,7 +114,11 @@ class TargetingService:
             return True
         if not app_name and not win_title:
             return True
-        return "firefox" in app_name.lower() or "firefox" in win_title.lower()
+        combined = f"{app_name} {win_title}".lower()
+        return any(
+            token in combined
+            for token in ("firefox", "chrome", "chromium", "arc", "brave", "edge", "safari")
+        )
 
     # -- lifecycle ---------------------------------------------------------
 
