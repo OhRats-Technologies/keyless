@@ -59,8 +59,15 @@ _SNAPSHOT_JS = r"""
     const tag = el.tagName.toLowerCase();
     const role = (el.getAttribute("role") || (tag === "a" ? "link" : tag)).toLowerCase();
     const type = (el.getAttribute("type") || "").toLowerCase();
+    const associatedLabel = el.labels
+      ? Array.from(el.labels).map(label => label.innerText || "").join(" ")
+      : "";
+    const labelledBy = (el.getAttribute("aria-labelledby") || "")
+      .split(/\s+/).map(id => document.getElementById(id)?.innerText || "").join(" ");
     const aria = (
       el.getAttribute("aria-label") ||
+      labelledBy ||
+      associatedLabel ||
       el.getAttribute("placeholder") ||
       el.getAttribute("title") ||
       el.getAttribute("name") ||
@@ -77,7 +84,21 @@ _SNAPSHOT_JS = r"""
     const isInput = ["input", "textarea"].includes(tag) || role === "textbox" || role === "searchbox" || role === "combobox";
     const isVideoTitle = el.id === "video-title" || el.id === "video-title-link";
     const prio = (isInput ? 0 : isVideoTitle ? 1 : inView ? 2 : 3);
-    candidates.push({ el, prio, top: r.top, role: type ? `${role}:${type}` : role, label: label.slice(0, 95), in_view: inView });
+    let state = "";
+    let choices = "";
+    if (el.matches("input[type=checkbox], input[type=radio]")) {
+      state = el.checked ? "checked" : "not checked";
+    } else if (el.matches("select")) {
+      state = el.selectedOptions?.[0]?.label ? `selected: ${el.selectedOptions[0].label}` : "";
+      choices = Array.from(el.options).slice(0, 10)
+        .map(option => (option.label || option.textContent || "").trim())
+        .filter(Boolean).join(", ").slice(0, 180);
+    } else if (el.getAttribute("aria-checked") === "true") {
+      state = "checked";
+    } else if (el.getAttribute("aria-checked") === "false") {
+      state = "not checked";
+    }
+    candidates.push({ el, prio, top: r.top, role: type ? `${role}:${type}` : role, label: label.slice(0, 95), in_view: inView, state, choices });
   }
 
   candidates.sort((a, b) => (a.prio - b.prio) || (a.top - b.top));
@@ -91,7 +112,9 @@ _SNAPSHOT_JS = r"""
       ref,
       role: c.role,
       label: c.label,
-      in_view: c.in_view
+      in_view: c.in_view,
+      state: c.state,
+      choices: c.choices
     });
   }
 
@@ -688,7 +711,11 @@ class PlaywrightFirefoxSession:
         ]
         for it in data["items"]:
             marker = "" if it["in_view"] else " (offscreen)"
-            lines.append(f"  [{it['ref']}] {it['role']} \"{it['label']}\"{marker}")
+            state = f" ({it['state']})" if it.get("state") else ""
+            choices = f" options: {it['choices']}" if it.get("choices") else ""
+            lines.append(
+                f"  [{it['ref']}] {it['role']} \"{it['label']}\"{state}{choices}{marker}"
+            )
 
         return PageObservation(
             url=data["url"],
@@ -786,6 +813,72 @@ class PlaywrightFirefoxSession:
             await p.keyboard.press("Enter")
             await p.wait_for_timeout(500)
         return f"Typed into [{clean_ref}]" + (" and pressed Enter" if press_enter else "")
+
+    async def select_option(self, ref: str, option: str) -> str:
+        """Choose a native select option by its visible label or value."""
+        p = await self.get_active_page()
+        clean_ref = (ref or "").strip().strip("[]")
+        query = (option or "").strip()
+        if not clean_ref or not query:
+            raise ValueError("select_option requires an element ref and option text")
+        select = p.locator(f'[data-keyless-ref="{clean_ref}"]').first
+        if await select.count() == 0:
+            raise ValueError(f"Dropdown ref {ref!r} was not found in the current page snapshot")
+
+        options = await select.locator("option").evaluate_all(
+            """nodes => nodes.map(node => ({
+              label: (node.label || node.textContent || "").trim(),
+              value: node.value
+            }))"""
+        )
+        normalized = query.casefold()
+        exact = []
+        for item in options:
+            label = str(item.get("label") or "").casefold()
+            value = str(item.get("value") or "").casefold()
+            if normalized in (label, value):
+                exact.append(item)
+        matches = exact or [
+            item
+            for item in options
+            if normalized in str(item.get("label") or "").casefold()
+            or normalized in str(item.get("value") or "").casefold()
+        ]
+        values = {str(item.get("value") or "") for item in matches}
+        if len(values) != 1:
+            raise ValueError(
+                f"Dropdown option {option!r} matched {len(values)} choices; specify a more exact option."
+            )
+        value = next(iter(values))
+        await select.select_option(value=value, timeout=4000)
+        return f"Selected {query!r} in [{clean_ref}]"
+
+    async def set_checked(self, ref: str, checked: bool = True) -> str:
+        """Set a native checkbox or radio control to an explicit state."""
+        p = await self.get_active_page()
+        clean_ref = (ref or "").strip().strip("[]")
+        if not clean_ref:
+            raise ValueError("set_checked requires an element ref")
+        control = p.locator(f'[data-keyless-ref="{clean_ref}"]').first
+        if await control.count() == 0:
+            raise ValueError(f"Control ref {ref!r} was not found in the current page snapshot")
+        is_native = await control.evaluate(
+            "el => el.matches('input[type=checkbox], input[type=radio]')"
+        )
+        if is_native:
+            if checked:
+                await control.check(timeout=4000)
+            else:
+                await control.uncheck(timeout=4000)
+        else:
+            role = await control.get_attribute("role")
+            current_state = await control.get_attribute("aria-checked")
+            if role not in ("checkbox", "switch") or current_state not in ("true", "false"):
+                raise ValueError(f"Element [{clean_ref}] is not a checkbox or switch")
+            if (current_state == "true") != checked:
+                await control.click(timeout=4000)
+        state = "checked" if checked else "unchecked"
+        return f"Set [{clean_ref}] to {state}"
 
     async def press_key(self, key: str) -> str:
         p = await self.get_active_page()

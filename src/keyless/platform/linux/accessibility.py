@@ -246,6 +246,63 @@ class _AtspiDirectEngine:
         _, _, app_name, win_title = self._get_active_app_and_window()
         return {"app_name": app_name, "window_title": win_title}
 
+    def focus_window(self, target_query: str) -> bool:
+        """Activate a top-level window matching an application name or window title."""
+        query = " ".join(_normalize_query_tokens(target_query))
+        if not query:
+            return False
+
+        desktop = self._Atspi.get_desktop(0)
+        if desktop is None:
+            return False
+
+        best_window: Any | None = None
+        best_score = 0.0
+        for app_index in range(desktop.get_child_count()):
+            app = desktop.get_child_at_index(app_index)
+            if app is None:
+                continue
+            app_name = str(app.get_name() or "").lower()
+            for window_index in range(app.get_child_count()):
+                window = app.get_child_at_index(window_index)
+                if window is None:
+                    continue
+                try:
+                    states = window.get_state_set()
+                    if states is not None and not states.contains(self._Atspi.StateType.SHOWING):
+                        continue
+                except Exception:
+                    continue
+                title = str(window.get_name() or "").lower()
+                labels = [label for label in (app_name, title) if label]
+                score = max((_fuzzy_ratio(query, label) for label in labels), default=0.0)
+                if any(query in label for label in labels):
+                    score = max(score, 95.0)
+                if score > best_score:
+                    best_score = score
+                    best_window = window
+
+        if best_window is None or best_score < 70.0:
+            return False
+
+        try:
+            window_iface = best_window.get_window_iface()
+            if window_iface is not None and window_iface.activate():
+                return True
+        except Exception:
+            pass
+
+        try:
+            action_iface = best_window.get_action_iface()
+            if action_iface is not None:
+                for index in range(action_iface.get_n_actions()):
+                    name = str(action_iface.get_action_name(index) or "").lower()
+                    if name in ("activate", "raise", "focus") and action_iface.do_action(index):
+                        return True
+        except Exception:
+            pass
+        return False
+
     def scan_active_window(self, max_nodes: int = 160, max_depth: int = 14) -> list[dict[str, Any]]:
         Atspi = self._Atspi
         app, active_win, _, _ = self._get_active_app_and_window()
@@ -511,6 +568,16 @@ class LinuxDesktopAccessibilityBridge:
                 return str(data.get("app_name", "")), str(data.get("window_title", ""))
         return "", ""
 
+    def focus_window(self, target_query: str) -> bool:
+        """Focus a matching top-level application window through AT-SPI."""
+        if self._direct is not None:
+            return bool(self._direct.focus_window(target_query))
+        if self._worker is not None:
+            resp = self._worker.call("focus_window", target_query=target_query)
+            if resp and resp.get("ok"):
+                return bool((resp.get("data") or {}).get("focused", False))
+        return False
+
     def scan_active_window(self, max_nodes: int = 160) -> list[DesktopAccessibleNode]:
         """Return interactive widgets inside the active window and its popups."""
         raw_nodes: list[dict[str, Any]] = []
@@ -635,6 +702,11 @@ def _run_worker() -> None:  # pragma: no cover - executed under /usr/bin/python3
                 resp = {"ok": True}
             elif method == "get_active_window_info":
                 resp = {"ok": True, "data": engine.get_active_window_info()}
+            elif method == "focus_window":
+                resp = {
+                    "ok": True,
+                    "data": {"focused": engine.focus_window(**params)},
+                }
             elif method == "scan_active_window":
                 resp = {"ok": True, "data": engine.scan_active_window(**params)}
             elif method == "invoke":

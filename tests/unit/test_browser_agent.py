@@ -196,6 +196,125 @@ def test_voice_browser_agent_multi_step_and_confirm() -> None:
     assert spoken[-1] == "Playing Veritasium."
 
 
+def test_browser_agent_executes_explicit_form_controls() -> None:
+    from keyless.browser.agent import _is_single_action_goal
+
+    assert _is_single_action_goal("check remember me")
+    assert _is_single_action_goal("choose English")
+    assert not _is_single_action_goal("check remember me and submit")
+
+    class _FormSession(_FakeSession):
+        async def select_option(self, ref: str, option: str) -> str:
+            self.actions.append(("select_option", (ref, option)))
+            return f"Selected {option}"
+
+        async def set_checked(self, ref: str, checked: bool = True) -> str:
+            self.actions.append(("set_checked", (ref, checked)))
+            return f"Set {ref} to {checked}"
+
+    session = _FormSession()
+    agent = VoiceBrowserAgent(session, planner=lambda *_: None)  # type: ignore[arg-type]
+
+    async def _run() -> tuple[str, str]:
+        selected = await agent._execute_tool(
+            AgentAction(tool="select_option", ref="e4", text="English")
+        )
+        checked = await agent._execute_tool(
+            AgentAction(tool="set_checked", ref="e8", checked=False)
+        )
+        return selected, checked
+
+    assert asyncio.run(_run()) == ("Selected English", "Set e8 to False")
+    assert session.actions == [
+        ("select_option", ("e4", "English")),
+        ("set_checked", ("e8", False)),
+    ]
+
+
+def test_playwright_session_selects_dropdowns_and_sets_check_state() -> None:
+    from keyless.browser.session import PlaywrightFirefoxSession
+
+    class _Control:
+        def __init__(self, ref: str) -> None:
+            self.ref = ref
+            self.selected: list[str] = []
+            self.check_calls = 0
+            self.click_calls = 0
+
+        @property
+        def first(self) -> _Control:
+            return self
+
+        async def count(self) -> int:
+            return 1
+
+        def locator(self, _selector: str) -> _Control:
+            return self
+
+        async def evaluate_all(self, _script: str) -> list[dict[str, str]]:
+            return [
+                {"label": "English (US)", "value": "en-US"},
+                {"label": "English (UK)", "value": "en-GB"},
+            ]
+
+        async def evaluate(self, _script: str) -> bool:
+            return self.ref == "e2"
+
+        async def select_option(self, *, value: str, timeout: int) -> None:
+            assert timeout == 4000
+            self.selected.append(value)
+
+        async def get_attribute(self, name: str) -> str | None:
+            if name == "role":
+                return "switch" if self.ref == "e3" else None
+            if name == "aria-checked":
+                return "true" if self.ref == "e3" else None
+            return None
+
+        async def check(self, *, timeout: int) -> None:
+            assert timeout == 4000
+            self.check_calls += 1
+
+        async def uncheck(self, *, timeout: int) -> None:
+            assert timeout == 4000
+            self.check_calls -= 1
+
+        async def click(self, *, timeout: int) -> None:
+            assert timeout == 4000
+            self.click_calls += 1
+
+    class _Page:
+        def __init__(self) -> None:
+            self.controls: dict[str, _Control] = {}
+
+        def locator(self, selector: str) -> _Control:
+            ref = selector.split('"')[1]
+            return self.controls.setdefault(ref, _Control(ref))
+
+    page = _Page()
+
+    class _Session(PlaywrightFirefoxSession):
+        async def get_active_page(self) -> _Page:
+            return page
+
+    session = _Session(auto_seed_on_first_run=False)
+
+    async def _run() -> tuple[str, str, str]:
+        selected = await session.select_option("e1", "English (US)")
+        checked = await session.set_checked("e2", True)
+        switched_off = await session.set_checked("e3", False)
+        return selected, checked, switched_off
+
+    assert asyncio.run(_run()) == (
+        "Selected 'English (US)' in [e1]",
+        "Set [e2] to checked",
+        "Set [e3] to unchecked",
+    )
+    assert page.controls["e1"].selected == ["en-US"]
+    assert page.controls["e2"].check_calls == 1
+    assert page.controls["e3"].click_calls == 1
+
+
 def test_dispatcher_routes_browser_confirm_gaze_scroll_fast_and_goals() -> None:
     class _FakeAgent:
         is_running = False
@@ -259,6 +378,8 @@ def test_dispatcher_routes_browser_confirm_gaze_scroll_fast_and_goals() -> None:
     assert rt.goals[-1] == "open youtube and play veritasium"
     assert router.dispatch("click the quantum computing video").route == "browser_agent"
     assert rt.goals[-1] == "click the quantum computing video"
+    assert router.dispatch("check remember me").route == "browser_agent"
+    assert router.dispatch("choose quarterly in billing cycle").route == "browser_agent"
 
     # 4. Non-browser OS command still falls through cleanly
     res_os = router.dispatch("open app terminal")
@@ -473,6 +594,110 @@ def test_window_split_snap_super_arrow_keys() -> None:
         assert res.route == "deterministic"
         assert res.detail == expected_detail
         assert ptr.combos[-1] == expected_combo
+
+
+def test_window_focus_uses_wayland_accessibility_before_overview() -> None:
+    class _DesktopBridge:
+        available = True
+
+        def __init__(self) -> None:
+            self.targets: list[str] = []
+
+        def focus_window(self, target: str) -> bool:
+            self.targets.append(target)
+            return True
+
+    class _FakeClicker:
+        def __init__(self, bridge: _DesktopBridge) -> None:
+            self.desktop_atspi = bridge
+            self.firefox_bridge = None
+
+        def clear_pending_snapshot(self) -> None:
+            pass
+
+    bridge = _DesktopBridge()
+    pointer = DryRunPointerBackend(1920, 1080)
+    router = VoiceCommandRouter(
+        pointer=pointer,
+        gaze_vlm_clicker=_FakeClicker(bridge),  # type: ignore[arg-type]
+    )
+    result = router.dispatch("focus Firefox")
+
+    assert result.route == "os_window_switch"
+    assert bridge.targets == ["firefox"]
+    assert pointer.combos == []
+    assert pointer.typed_texts == []
+
+
+def test_atspi_focus_window_matches_app_or_title() -> None:
+    from keyless.platform.linux.accessibility import _AtspiDirectEngine
+
+    class _State:
+        def contains(self, _state: object) -> bool:
+            return True
+
+    class _WindowInterface:
+        def __init__(self) -> None:
+            self.activated = False
+
+        def activate(self) -> bool:
+            self.activated = True
+            return True
+
+    class _Window:
+        def __init__(self, title: str) -> None:
+            self.title = title
+            self.interface = _WindowInterface()
+
+        def get_state_set(self) -> _State:
+            return _State()
+
+        def get_name(self) -> str:
+            return self.title
+
+        def get_window_iface(self) -> _WindowInterface:
+            return self.interface
+
+    class _App:
+        def __init__(self, name: str, windows: list[_Window]) -> None:
+            self.name = name
+            self.windows = windows
+
+        def get_name(self) -> str:
+            return self.name
+
+        def get_child_count(self) -> int:
+            return len(self.windows)
+
+        def get_child_at_index(self, index: int) -> _Window:
+            return self.windows[index]
+
+    class _Desktop:
+        def __init__(self, apps: list[_App]) -> None:
+            self.apps = apps
+
+        def get_child_count(self) -> int:
+            return len(self.apps)
+
+        def get_child_at_index(self, index: int) -> _App:
+            return self.apps[index]
+
+    target_window = _Window("Keyless - Mozilla Firefox")
+    desktop = _Desktop([_App("Firefox", [target_window])])
+
+    class _Atspi:
+        StateType = type("StateType", (), {"SHOWING": object()})
+
+        @staticmethod
+        def get_desktop(_index: int) -> _Desktop:
+            return desktop
+
+    engine = object.__new__(_AtspiDirectEngine)
+    engine._Atspi = _Atspi
+
+    assert engine.focus_window("firefox")
+    assert target_window.interface.activated
+    assert not engine.focus_window("unrelated application")
 
 
 def test_split_view_active_page_picks_only_focused_tab() -> None:
