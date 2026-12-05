@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
 
 from keyless.config.paths import AppPaths, current_paths
 
@@ -20,7 +22,8 @@ CREATE TABLE IF NOT EXISTS actions (
     latency_ms REAL NOT NULL DEFAULT 0,
     tier TEXT NOT NULL DEFAULT '',
     app TEXT NOT NULL DEFAULT '',
-    success INTEGER NOT NULL DEFAULT 1
+    success INTEGER NOT NULL DEFAULT 1,
+    details TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS actions_created_at ON actions(created_at DESC);
 """
@@ -37,6 +40,17 @@ class ActionRecord:
     app: str = ""
     success: bool = True
     created_at: str = ""
+    details: dict[str, Any] | None = None
+
+
+def _parse_details(raw: object) -> dict[str, Any]:
+    if not raw or not isinstance(raw, str):
+        return {}
+    try:
+        parsed = json.loads(raw)
+        return parsed if isinstance(parsed, dict) else {}
+    except (ValueError, TypeError):
+        return {}
 
 
 class HistoryStore:
@@ -48,6 +62,9 @@ class HistoryStore:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
             conn.executescript(SCHEMA)
+            cols = {row["name"] for row in conn.execute("PRAGMA table_info(actions)").fetchall()}
+            if "details" not in cols:
+                conn.execute("ALTER TABLE actions ADD COLUMN details TEXT NOT NULL DEFAULT ''")
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path, timeout=5.0)
@@ -56,12 +73,13 @@ class HistoryStore:
 
     def add(self, record: ActionRecord) -> int:
         created = record.created_at or datetime.now(timezone.utc).isoformat()
+        details_json = json.dumps(record.details, default=str) if record.details else ""
         with self._connect() as conn:
             cursor = conn.execute(
                 """
                 INSERT INTO actions
-                    (created_at, transcript, route, target, result, latency_ms, tier, app, success)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (created_at, transcript, route, target, result, latency_ms, tier, app, success, details)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     created,
@@ -73,6 +91,7 @@ class HistoryStore:
                     record.tier,
                     record.app,
                     1 if record.success else 0,
+                    details_json,
                 ),
             )
             return int(cursor.lastrowid)
@@ -94,6 +113,7 @@ class HistoryStore:
                 "tier": row["tier"],
                 "app": row["app"],
                 "success": bool(row["success"]),
+                "details": _parse_details(row["details"]) if "details" in row.keys() else {},
             }
             for row in rows
         ]

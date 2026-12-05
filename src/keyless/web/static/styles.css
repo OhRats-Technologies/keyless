@@ -651,3 +651,10 @@ details.dev > summary { min-height: 44px; display: flex; align-items: center; co
 }
 /* Last word: the attribute wins over any component display. */
 [hidden] { display: none; }
+
+.log li.act-item { display: block; padding: 0; }
+.act-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 16px; width: 100%; min-height: 64px; padding: 12px 4px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.act-head:hover { background: rgba(255, 255, 255, 0.03); }
+.act-breakdown { display: grid; grid-template-columns: 110px 1fr; gap: 6px 14px; margin: 0 0 14px 36px; padding: 12px 14px; border-radius: 10px; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--oled-line); font-size: 0.88rem; }
+.act-breakdown dt { color: var(--oled-muted); margin: 0; }
+.act-breakdown dd { margin: 0; color: inherit; word-break: break-word; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.84rem; }

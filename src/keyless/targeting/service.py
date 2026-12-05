@@ -217,7 +217,8 @@ class TargetingService:
                 cached_full_bgr=cached_full,
                 max_som_boxes=_MAX_SOM_BOXES,
             )
-            cached_full = snapshot.full_desktop_bgr or cached_full
+            if snapshot.full_desktop_bgr is not None:
+                cached_full = snapshot.full_desktop_bgr
             snapshots.append(snapshot)
 
         screen_candidates: list[Candidate] = []

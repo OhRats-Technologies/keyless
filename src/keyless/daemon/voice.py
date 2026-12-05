@@ -135,6 +135,20 @@ class VoiceDispatcher:
                 elif result.route == "deterministic":
                     tier = "direct"
             target = str(payload.get("target") or payload.get("command") or "")
+            details: dict[str, object] = {}
+            for key in ("via", "intent", "action", "x", "y", "tier", "target", "command", "text"):
+                val = payload.get(key)
+                if val is not None and val != "":
+                    details[key] = val
+            if isinstance(payload.get("steps"), list):
+                details["steps"] = [
+                    {
+                        "route": s.get("route", ""),
+                        "detail": s.get("detail", ""),
+                    }
+                    for s in payload["steps"]
+                    if isinstance(s, dict)
+                ]
             self._log(
                 transcript,
                 result.route,
@@ -143,6 +157,7 @@ class VoiceDispatcher:
                 success=not failed,
                 tier=tier,
                 target=target,
+                details=details or None,
             )
         if record and self.recording is not None:
             self.recording.record_voice(transcript, accepted=accepted)  # type: ignore[attr-defined]
@@ -159,6 +174,7 @@ class VoiceDispatcher:
         success: bool,
         tier: str = "",
         target: str = "",
+        details: dict[str, object] | None = None,
     ) -> None:
         if self.history is None:
             return
@@ -170,6 +186,7 @@ class VoiceDispatcher:
             latency_ms=(time.monotonic() - started) * 1000.0,
             tier=tier,
             success=success,
+            details=details,
         )
         try:
             self.history.add(record)

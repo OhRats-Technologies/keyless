@@ -31,23 +31,16 @@ const state = {
   audioDevices: null,
   cameraDevices: null,
   rig: null,
-  settingsTab: 'gaze',
-  settingsQuery: '',
-  settingsMode: 'simple',
+  settingsTab: 'general',
   deleteState: 'idle',
   settingsNote: '',
+  expandedActivity: new Set(),
 };
 
 const SETTINGS_TABS = [
-  { id: 'gaze', label: 'Gaze & Overlay', group: 'Gaze & cursor', section: 'Hardware' },
-  { id: 'cameras', label: 'Cameras', group: 'Cameras', section: 'Hardware' },
-  { id: 'voice', label: 'Voice & Audio', group: 'Voice & audio', section: 'Intelligence' },
-  { id: 'llm', label: 'AI & ACP Agents', group: 'Language model', section: 'Intelligence' },
-  { id: 'commands', label: 'Voice commands', section: 'Intelligence' },
-  { id: 'system', label: 'Permissions & Models', section: 'System' },
-  { id: 'developer', label: 'Developer', group: 'Developer', section: 'System' },
-  { id: 'privacy', label: 'Privacy & Updates', group: 'Privacy & updates', section: 'System' },
-  { id: 'advanced', label: 'Advanced', group: 'Advanced', section: 'System' },
+  { id: 'general', label: 'General' },
+  { id: 'llm', label: 'AI' },
+  { id: 'commands', label: 'Commands' },
 ];
 
 async function api(path, opts = {}) {
@@ -198,8 +191,14 @@ async function refreshCore() {
 
 const VIEWS = ['home', 'gaze', 'sessions', 'activity', 'settings'];
 
+function normalizeSettingsTab(tab) {
+  return SETTINGS_TABS.some((t) => t.id === tab) ? tab : 'general';
+}
+
 function syncHash() {
-  const h = state.view === 'settings' && state.settingsMode === 'advanced' ? `settings/${state.settingsTab}` : state.view;
+  const h = state.view === 'settings' && state.settingsTab !== 'general'
+    ? `settings/${state.settingsTab}`
+    : state.view;
   if (location.hash !== '#' + h) history.replaceState(null, '', '#' + h);
 }
 
@@ -210,13 +209,14 @@ function viewFromHash() {
 
 async function setView(view, { settingsTab = null } = {}) {
   if (!VIEWS.includes(view)) view = 'home';
-  if (view === 'settings' && state.view !== 'settings') {
-    state.deleteState = 'idle';
-    state.settingsNote = '';
-    if (!settingsTab) state.settingsMode = 'simple';
+  if (view === 'settings') {
+    if (state.view !== 'settings') {
+      state.deleteState = 'idle';
+      state.settingsNote = '';
+    }
+    state.settingsTab = normalizeSettingsTab(settingsTab || state.settingsTab);
   }
   state.view = view;
-  if (settingsTab) { state.settingsTab = settingsTab; state.settingsMode = 'advanced'; }
   syncHash();
 
   document.querySelectorAll('.side-link').forEach((btn) => {
@@ -728,7 +728,42 @@ function activityTime(iso) {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
+function activityBreakdown(item) {
+  const d = (item.details && typeof item.details === 'object') ? item.details : {};
+  const rows = [];
+  const route = String(item.route || '').trim();
+  const tier = String(d.via || item.tier || '').trim();
+  const intent = String(d.intent || '').trim();
+  const target = String(d.target || item.target || '').trim();
+  const action = String(d.action || '').trim();
+  const command = String(d.command || '').trim();
+  const hasCoords = d.x !== undefined && d.y !== undefined && Number.isFinite(Number(d.x)) && Number.isFinite(Number(d.y));
+  const res = String(item.result || '').trim();
+  const ms = Number(item.latency_ms || 0);
+
+  rows.push(['Path', activityKind(item) || route || 'Action']);
+  if (route) rows.push(['Route', route]);
+  if (tier && tier !== route) rows.push(['Engine', tier]);
+  if (intent) rows.push(['LLM intent', intent]);
+  if (target) rows.push(['Target', target]);
+  if (action) rows.push(['Action', action]);
+  if (hasCoords) rows.push(['Coordinates', `(${Math.round(Number(d.x))}, ${Math.round(Number(d.y))})`]);
+  if (command) rows.push(['Command', command]);
+  if (res) rows.push([item.success === false ? 'Error' : 'Outcome', res]);
+  if (ms > 0) rows.push(['Latency', ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${Math.round(ms)}ms`]);
+  if (Array.isArray(d.steps) && d.steps.length) {
+    rows.push(['Steps', d.steps.map((s) => `${s.route}: ${s.detail}`).join(' -> ')]);
+  }
+  return `
+    <dl class="act-breakdown">
+      ${rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}
+    </dl>
+  `;
+}
+
 function activityRow(item) {
+  const id = String(item.id || item.created_at || '');
+  const open = state.expandedActivity.has(id);
   const outcome = activityOutcome(item);
   const heard = String(item.transcript || '').trim() || String(item.result || '').trim();
   const kind = activityKind(item);
@@ -740,9 +775,14 @@ function activityRow(item) {
   if (res && res !== heard) parts.push(res);
   if (timing) parts.push(timing);
   const detail = parts.length ? `<br><span class="n">${esc(parts.join(' - '))}</span>` : '';
-  return `<li><span role="img" aria-label="${outcome.label}" title="${outcome.label}" style="display:inline-flex;color:${outcome.color}">${icon(outcome.name)}</span>
-        <span class="m" style="flex:1 1 120px;min-width:0">${esc(heard)}${detail}</span>
-        <time class="t" datetime="${esc(item.created_at || '')}">${esc(activityTime(item.created_at))}</time></li>`;
+  return `<li class="act-item ${open ? 'open' : ''}">
+        <button class="act-head" type="button" data-act-id="${esc(id)}" aria-expanded="${open}">
+          <span role="img" aria-label="${outcome.label}" title="${outcome.label}" style="display:inline-flex;color:${outcome.color}">${icon(outcome.name)}</span>
+          <span class="m" style="flex:1 1 120px;min-width:0">${esc(heard)}${detail}</span>
+          <time class="t" datetime="${esc(item.created_at || '')}">${esc(activityTime(item.created_at))}</time>
+        </button>
+        ${open ? activityBreakdown(item) : ''}
+      </li>`;
 }
 
 function renderActivity(root) {
@@ -754,6 +794,14 @@ function renderActivity(root) {
         : '<div class="muted" style="padding:48px 0;text-align:center">No activity yet</div>'}
     </section>
   `;
+  root.querySelectorAll('[data-act-id]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.dataset.actId;
+      if (state.expandedActivity.has(id)) state.expandedActivity.delete(id);
+      else state.expandedActivity.add(id);
+      renderActivity(root);
+    });
+  });
   watchActivity();
 }
 
@@ -803,39 +851,31 @@ async function loadCameraDevices() {
 }
 
 function renderSettings(root) {
-  if (state.settingsMode !== 'advanced') { renderSimpleSettings(root); return; }
-  renderAdvancedSettings(root);
-}
+  const tab = normalizeSettingsTab(state.settingsTab);
+  state.settingsTab = tab;
 
-function setRow(label, help, control) {
-  return `<div class="field-row"${help ? ` title="${esc(help)}"` : ''}><div class="field-label"><strong>${esc(label)}</strong></div>${control}</div>`;
-}
-function setSwitch(key, label) {
-  const on = Boolean(state.config[key]);
-  return `<label class="sw" title="${esc(label)}"><input type="checkbox" role="switch" aria-label="${esc(label)}" data-setting-key="${esc(key)}" data-setting-type="bool" ${on ? 'checked' : ''}><span class="trk"></span></label>`;
-}
+  const tabsHtml = `
+    <div class="seg-group" role="tablist" aria-label="Settings sections" style="align-self:flex-start">
+      ${SETTINGS_TABS.map((t) => `
+        <button class="seg-btn ${tab === t.id ? 'active' : ''}" role="tab" aria-selected="${tab === t.id}" data-set-tab="${esc(t.id)}" type="button">${esc(t.label)}</button>
+      `).join('')}
+    </div>
+  `;
 
-const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-// Key names in the words the user's own keyboard prints (macOS: Control/Option/Command).
-function keyLabel(code) {
-  let t = String(code).replace(/^KEY_/, '').replace(/_/g, ' ').toLowerCase();
-  const side = t.startsWith('left') ? 'Left ' : t.startsWith('right') ? 'Right ' : '';
-  const base = t.replace(/^(left|right)/, '');
-  const names = IS_MAC
-    ? { ctrl: 'Control', alt: 'Option', meta: 'Command', shift: 'Shift' }
-    : { ctrl: 'Ctrl', alt: 'Alt', meta: 'Super', shift: 'Shift' };
-  return names[base] ? side + names[base] : t.replace(/^./, (c) => c.toUpperCase());
-}
-
-function renderSimpleSettings(root) {
-  const always = Boolean(state.config.always_on_voice);
-  const ptt = (state.schema || []).find((s) => s.key === 'ptt_hotkey');
-  const pttVal = state.config.ptt_hotkey !== undefined ? state.config.ptt_hotkey : (ptt && ptt.default);
-  const pttControl = ptt && ptt.options && ptt.options.length
-    ? `<select data-setting-key="ptt_hotkey" data-setting-type="str" aria-label="Key to hold">${ptt.options.map((o) => `<option value="${esc(o)}" ${o === pttVal ? 'selected' : ''}>${esc(keyLabel(o))}</option>`).join('')}</select>`
-    : '';
-  root.innerHTML = `
-    <div class="settings-pane" aria-label="Settings">
+  let bodyHtml = '';
+  if (tab === 'llm') {
+    bodyHtml = renderLlmSettingsPane();
+  } else if (tab === 'commands') {
+    bodyHtml = renderCommandsPane();
+  } else {
+    const always = Boolean(state.config.always_on_voice);
+    const ptt = (state.schema || []).find((s) => s.key === 'ptt_hotkey');
+    const pttVal = state.config.ptt_hotkey !== undefined ? state.config.ptt_hotkey : (ptt && ptt.default);
+    const pttControl = ptt && ptt.options && ptt.options.length
+      ? `<select data-setting-key="ptt_hotkey" data-setting-type="str" aria-label="Key to hold">${ptt.options.map((o) => `<option value="${esc(o)}" ${o === pttVal ? 'selected' : ''}>${esc(keyLabel(o))}</option>`).join('')}</select>`
+      : '';
+    const model = state.models || {};
+    bodyHtml = `
       <section class="settings-card">
         <h2 class="h-serif">Listening</h2>
         ${setRow('Mode', 'Always listens, or only while you hold a key.',
@@ -843,10 +883,14 @@ function renderSimpleSettings(root) {
             <label><input type="radio" name="listen" value="always" ${always ? 'checked' : ''}><span>Always</span></label>
             <label><input type="radio" name="listen" value="hold" ${always ? '' : 'checked'}><span>While held</span></label></fieldset>`)}
         ${always ? '' : setRow('Key', 'Hold this key while you speak.', pttControl)}
+        ${setRow('Click sounds', 'A click when listening starts and stops.', setSwitch('sound_effects', 'Click sounds'))}
       </section>
       <section class="settings-card">
-        <h2 class="h-serif">Sound</h2>
-        ${setRow('Click sounds', 'A click when listening starts and stops.', setSwitch('sound_effects', 'Click sounds'))}
+        <h2 class="h-serif">Speech</h2>
+        <div class="field-row" title="${esc(model.name || 'Parakeet TDT 0.6B v3')}">
+          <div class="field-label"><strong>Speech model</strong></div>
+          ${model.ready ? `<span class="setup-ok" title="Ready" aria-label="Ready">${icon('check')}</span>` : '<button id="set-dl-model" class="btn btn-sm" type="button">Download</button>'}
+        </div>
       </section>
       <section class="settings-card">
         <h2 class="h-serif">Privacy</h2>
@@ -856,168 +900,32 @@ function renderSimpleSettings(root) {
           : '<button id="set-del" class="key" type="button">Delete</button>')}
         ${state.settingsNote ? `<p class="telemetry" style="margin:4px 0 0">${esc(state.settingsNote)}</p>` : ''}
       </section>
-    </div>
-    <button id="set-more" class="key quiet" type="button">More settings</button>
-  `;
-  root.querySelectorAll('input[name="listen"]').forEach((el) => el.addEventListener('change', async () => {
-    try {
-      clearError();
-      const res = await api('/v1/ui/action', { method: 'POST', body: JSON.stringify({ action: 'set_config', arg: { always_on_voice: el.value === 'always' } }) });
-      if (res.result && res.result.config) state.config = res.result.config; else state.config.always_on_voice = el.value === 'always';
-      renderSettings(root);
-    } catch (err) { showError('Could not change listening', err.message); }
-  }));
-  const delBtn = document.getElementById('set-del');
-  if (delBtn) delBtn.addEventListener('click', () => { state.deleteState = 'confirm'; state.settingsNote = ''; renderSettings(root); });
-  const delNo = document.getElementById('set-del-no');
-  if (delNo) delNo.addEventListener('click', () => { state.deleteState = 'idle'; renderSettings(root); });
-  const delYes = document.getElementById('set-del-yes');
-  if (delYes) delYes.addEventListener('click', async () => {
-    try {
-      clearError();
-      await api('/v1/history/clear', { method: 'POST', body: '{}' });
-      state.history = [];
-      state.deleteState = 'deleted';
-      state.settingsNote = 'History deleted.';
-      renderSettings(root);
-    } catch (err) { showError('Could not delete history', err.message); }
-  });
-  document.getElementById('set-more').addEventListener('click', () => { state.settingsMode = 'advanced'; syncHash(); renderSettings(root); });
-  root.querySelectorAll('[data-setting-key]').forEach((el) => el.addEventListener('change', async () => {
-    const key = el.dataset.settingKey;
-    const val = el.dataset.settingType === 'bool' ? el.checked : el.value;
-    try {
-      clearError();
-      const res = await api('/v1/ui/action', { method: 'POST', body: JSON.stringify({ action: 'set_config', arg: { [key]: val } }) });
-      if (res.result && res.result.config) state.config = res.result.config;
-      if (key === 'gaze_cursor_overlay') state.gaze = await api('/v1/gaze/overlay', { method: 'POST', body: JSON.stringify({ enabled: Boolean(val) }) });
-    } catch (err) {
-      const label = (state.schema || []).find((s) => s.key === key)?.label || 'setting';
-      showError(`Could not save ${label}`, err.message);
-    }
-  }));
-}
-
-function renderAdvancedSettings(root) {
-  const specs = platformSpecs();
-  const q = state.settingsQuery.trim().toLowerCase();
-  const sections = ['Hardware', 'Intelligence', 'System'];
-
-  const navHtml = sections.map((sec) => `
-    <div class="nav-group">
-      <div class="telemetry" style="padding:10px 6px 2px">${esc(sec)}</div>
-      ${SETTINGS_TABS.filter((t) => t.section === sec).map((t) => `
-        <button class="nav-btn ${!q && state.settingsTab === t.id ? 'active' : ''}" data-set-tab="${esc(t.id)}" type="button">
-          <span class="nav-label">${esc(t.label)}</span>
-        </button>
-      `).join('')}
-    </div>
-  `).join('');
-
-  let paneHtml = '';
-  if (q) {
-    const matches = platformSpecs({ includeHidden: true }).filter((s) => `${s.label} ${s.help_text} ${s.key} ${s.group}`.toLowerCase().includes(q));
-    paneHtml = `
-      <section class="settings-card">
-        <h2 class="h-serif">Results</h2>
-        ${matches.map((s) => renderSpecControl(s, state.config[s.key])).join('') || '<p class="muted">No matches</p>'}
-      </section>
-    `;
-  } else if (state.settingsTab === 'commands') {
-    paneHtml = renderCommandsPane();
-  } else if (state.settingsTab === 'llm') {
-    paneHtml = renderLlmSettingsPane(specs);
-  } else if (state.settingsTab === 'advanced') {
-    paneHtml = renderAdvancedSettingsPane(specs);
-  } else if (state.settingsTab === 'system') {
-    const env = (state.gaze && state.gaze.environment) || {};
-    const model = state.models || {};
-    const granted = Boolean(env.input_group_active);
-    paneHtml = `
-      <section class="settings-card">
-        <h2 class="h-serif">Permissions</h2>
-        <div class="field-row" title="${state.host === 'macos' ? 'Lets Keyless click and type for you.' : 'Lets Keyless capture clicks for learning.'}">
-          <div class="field-label"><strong>${state.host === 'macos' ? 'Accessibility' : 'Input access'}</strong></div>
-          ${granted ? `<span class="setup-ok" title="Allowed" aria-label="Allowed">${icon('check')}</span>` : '<button id="set-grant-input" class="btn btn-sm" type="button">Allow</button>'}
-        </div>
-      </section>
-      <section class="settings-card">
-        <h2 class="h-serif">Speech</h2>
-        <div class="field-row" title="${esc(model.name || 'Parakeet TDT 0.6B v3')}">
-          <div class="field-label"><strong>Speech model</strong></div>
-          ${model.ready ? `<span class="setup-ok" title="Ready" aria-label="Ready">${icon('check')}</span>` : '<button id="set-dl-model" class="btn btn-sm" type="button">Download</button>'}
-        </div>
-      </section>
-    `;
-  } else {
-    const tabMeta = SETTINGS_TABS.find((t) => t.id === state.settingsTab);
-    const groupSpecs = specs.filter((s) => tabMeta && s.group === tabMeta.group);
-    paneHtml = `
-      <section class="settings-card">
-        <h2 class="h-serif">${esc(tabMeta ? tabMeta.label : 'Settings')}</h2>
-        ${groupSpecs.map((s) => renderSpecControl(s, state.config[s.key])).join('') || '<p class="muted">Nothing here</p>'}
-      </section>
     `;
   }
 
   root.innerHTML = `
-    <div class="settings-shell">
-      <nav class="settings-nav" aria-label="Settings categories">
-        <button id="settings-back-btn" class="key dk" type="button" aria-label="Back to settings" title="Back to settings" style="width:100%">${icon('undo')}</button>
-        <input id="settings-search" type="text" placeholder="Search" value="${esc(state.settingsQuery)}" aria-label="Search settings">
-        ${navHtml}
-      </nav>
-      <div class="settings-pane">
-        ${paneHtml}
-      </div>
+    <div class="settings-pane" aria-label="Settings">
+      ${tabsHtml}
+      ${bodyHtml}
     </div>
   `;
 
-  document.getElementById('settings-back-btn').addEventListener('click', () => { state.settingsMode = 'simple'; syncHash(); renderSettings(root); });
-  root.querySelectorAll('.adv-disclosure').forEach((el) => {
-    const mark = el.querySelector('.adv-mark');
-    const sync = () => { if (mark) mark.style.transform = el.open ? 'rotate(90deg)' : ''; };
-    el.addEventListener('toggle', sync);
-    sync();
-  });
-  document.getElementById('settings-search').addEventListener('input', (e) => {
-    state.settingsQuery = e.target.value;
-    renderSettings(root);
-    const inp = document.getElementById('settings-search');
-    if (inp) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
-  });
   root.querySelectorAll('[data-set-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      state.settingsQuery = '';
-      state.settingsTab = btn.dataset.setTab; syncHash();
+      state.settingsTab = normalizeSettingsTab(btn.dataset.setTab);
+      syncHash();
       renderSettings(root);
       if (state.settingsTab === 'llm' && state.llmProviders) {
         const aid = state.llmProviders.active_id;
         if (!state.llmOptions || state.llmOptions.id !== aid) loadLlmOptions(aid);
-      } else if (state.settingsTab === 'voice') {
-        loadAudioDevices().then(() => {
-          if (state.view === 'settings' && state.settingsTab === 'voice') renderSettings(root);
-        });
-      } else if (state.settingsTab === 'cameras') {
-        loadCameraDevices().then(() => {
-          if (state.view === 'settings' && state.settingsTab === 'cameras') renderSettings(root);
-        });
       }
     });
   });
 
-  if (!q && state.settingsTab === 'voice' && !state.audioDevices) {
-    loadAudioDevices().then(() => {
-      if (state.view === 'settings' && state.settingsTab === 'voice') renderSettings(root);
-    });
-  }
-  if (!q && state.settingsTab === 'cameras' && !state.cameraDevices) {
-    loadCameraDevices().then(() => {
-      if (state.view === 'settings' && state.settingsTab === 'cameras') renderSettings(root);
-    });
-  }
-
-  if (!q && state.settingsTab === 'llm') {
+  if (tab === 'llm') {
+    if (state.llmProviders && (!state.llmOptions || state.llmOptions.id !== state.llmProviders.active_id) && !state.llmOptionsLoading) {
+      loadLlmOptions(state.llmProviders.active_id);
+    }
     root.querySelectorAll('[data-llm-select]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         try {
@@ -1066,46 +974,69 @@ function renderAdvancedSettings(root) {
     if (refBtn && state.llmProviders) {
       refBtn.addEventListener('click', () => loadLlmOptions(state.llmProviders.active_id, { force: true }));
     }
-  }
-
-  const grantBtn = document.getElementById('set-grant-input');
-  if (grantBtn) grantBtn.addEventListener('click', requestInputPermission);
-  const dlBtn = document.getElementById('set-dl-model');
-  if (dlBtn) {
-    dlBtn.addEventListener('click', async () => {
-      await api('/v1/ui/action', { method: 'POST', body: JSON.stringify({ action: 'models_download' }) });
-      setView('settings');
+  } else if (tab === 'general') {
+    root.querySelectorAll('input[name="listen"]').forEach((el) => el.addEventListener('change', async () => {
+      try {
+        clearError();
+        const res = await api('/v1/ui/action', { method: 'POST', body: JSON.stringify({ action: 'set_config', arg: { always_on_voice: el.value === 'always' } }) });
+        if (res.result && res.result.config) state.config = res.result.config; else state.config.always_on_voice = el.value === 'always';
+        renderSettings(root);
+      } catch (err) { showError('Could not change listening', err.message); }
+    }));
+    const delBtn = document.getElementById('set-del');
+    if (delBtn) delBtn.addEventListener('click', () => { state.deleteState = 'confirm'; state.settingsNote = ''; renderSettings(root); });
+    const delNo = document.getElementById('set-del-no');
+    if (delNo) delNo.addEventListener('click', () => { state.deleteState = 'idle'; renderSettings(root); });
+    const delYes = document.getElementById('set-del-yes');
+    if (delYes) delYes.addEventListener('click', async () => {
+      try {
+        clearError();
+        await api('/v1/history/clear', { method: 'POST', body: '{}' });
+        state.history = [];
+        state.deleteState = 'deleted';
+        state.settingsNote = 'History deleted.';
+        renderSettings(root);
+      } catch (err) { showError('Could not delete history', err.message); }
     });
-  }
-
-  root.querySelectorAll('[data-setting-key]').forEach((el) => {
-    el.addEventListener('change', async () => {
+    const dlBtn = document.getElementById('set-dl-model');
+    if (dlBtn) {
+      dlBtn.addEventListener('click', async () => {
+        await api('/v1/ui/action', { method: 'POST', body: JSON.stringify({ action: 'models_download' }) });
+        setView('settings');
+      });
+    }
+    root.querySelectorAll('[data-setting-key]').forEach((el) => el.addEventListener('change', async () => {
       const key = el.dataset.settingKey;
-      const vtype = el.dataset.settingType;
-      let val;
-      if (vtype === 'bool') val = el.checked;
-      else if (vtype === 'int') val = parseInt(el.value, 10);
-      else if (vtype === 'float') val = parseFloat(el.value);
-      else if (vtype === 'auto') val = el.value === '' ? null : /^\d+$/.test(el.value) ? parseInt(el.value, 10) : el.value;
-      else val = el.value;
+      const val = el.dataset.settingType === 'bool' ? el.checked : el.value;
       try {
         clearError();
         const res = await api('/v1/ui/action', { method: 'POST', body: JSON.stringify({ action: 'set_config', arg: { [key]: val } }) });
         if (res.result && res.result.config) state.config = res.result.config;
-        if (key === 'display_mode' || key === 'display_connector') {
-          const mode = key === 'display_mode' ? String(val) : String(state.config.display_mode || 'all');
-          const connector = key === 'display_connector' ? String(val) : String(state.config.display_connector || '');
-          state.gaze = await api('/v1/gaze/display-mode', { method: 'POST', body: JSON.stringify({ mode, connector }) });
-        } else if (key === 'gaze_cursor_overlay') {
-          state.gaze = await api('/v1/gaze/overlay', { method: 'POST', body: JSON.stringify({ enabled: Boolean(val) }) });
-        } else if (key === 'dev_active_monitor_border') {
-          state.gaze = await api('/v1/gaze/dev-border', { method: 'POST', body: JSON.stringify({ enabled: Boolean(val) }) });
-        }
-        const parents = new Set((state.schema || []).map((s) => s.visible_when).filter(Boolean));
-        if (parents.has(key)) renderSettings(root);
-      } catch (err) { showError(`Invalid value for ${key}`, err.message); }
-    });
-  });
+      } catch (err) {
+        const label = (state.schema || []).find((s) => s.key === key)?.label || 'setting';
+        showError(`Could not save ${label}`, err.message);
+      }
+    }));
+  }
+}
+
+function setRow(label, help, control) {
+  return `<div class="field-row"${help ? ` title="${esc(help)}"` : ''}><div class="field-label"><strong>${esc(label)}</strong></div>${control}</div>`;
+}
+function setSwitch(key, label) {
+  const on = Boolean(state.config[key]);
+  return `<label class="sw" title="${esc(label)}"><input type="checkbox" role="switch" aria-label="${esc(label)}" data-setting-key="${esc(key)}" data-setting-type="bool" ${on ? 'checked' : ''}><span class="trk"></span></label>`;
+}
+
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+function keyLabel(code) {
+  let t = String(code).replace(/^KEY_/, '').replace(/_/g, ' ').toLowerCase();
+  const side = t.startsWith('left') ? 'Left ' : t.startsWith('right') ? 'Right ' : '';
+  const base = t.replace(/^(left|right)/, '');
+  const names = IS_MAC
+    ? { ctrl: 'Control', alt: 'Option', meta: 'Command', shift: 'Shift' }
+    : { ctrl: 'Ctrl', alt: 'Alt', meta: 'Super', shift: 'Shift' };
+  return names[base] ? side + names[base] : t.replace(/^./, (c) => c.toUpperCase());
 }
 
 async function loadLlmOptions(presetId, { force = false } = {}) {
