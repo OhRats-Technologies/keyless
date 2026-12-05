@@ -20,7 +20,8 @@ Do not merge to `main` unless the user explicitly asks.
 ## Read in this order
 
 1. **`.agents/skills/keyless-engine/SKILL.md`** — restart/probe the control plane.
-2. **`.agents/skills/ohrats-ui/SKILL.md`** and **`.agents/skills/permissions-flow/SKILL.md`** — before touching UI or permissions.
+2. **`.agents/skills/reliability/SKILL.md`** — the app always works; errors are designed out.
+3. **`.agents/skills/ohrats-ui/SKILL.md`** and **`.agents/skills/permissions-flow/SKILL.md`** — before touching UI or permissions.
 
 The source states behavior. Do not add status, file-map, or changelog-style
 docs: they drift. `openspec/` holds change proposals and verifiable
@@ -44,6 +45,8 @@ History lives in git.
 9. **No universal architecture claims.** "Provably best" is conditional; state the assumptions.
 10. **UI changes are verified by sight, and aesthetics is a requirement.** Before reporting any UI change done, restart the daemon, load the page in a browser (Claude Browser pane at `http://127.0.0.1:8766`), trigger every state you touched (empty, error, with/without optional parts, dark and light), and look at a screenshot. Check for layout shift, `hidden` attributes overridden by `display`, shouty uppercase buttons, redundant controls, and empty boxes. Fix what looks bad before showing the user. Messages that ask the user to do something are structured UI (one row per item, status, and its own action button), never a text blob with unicode bullets. Read `.agents/skills/ohrats-ui/SKILL.md` (one primary action per surface, sentence case, no unicode separators, no decoration) and `.agents/skills/permissions-flow/SKILL.md` (Accessibility only, never Input Monitoring; one pane at a time; restart hint) before touching UI or permissions. Also consult the design guidance (`mcp__claude-artifacts__guide` topic `design`) when building new UI.
 11. **The agent restarts, never the user.** `127.0.0.1:8766` must always serve the code being worked on. After any change to Python, web assets or config the running app reads, run `scripts/dev-restart.sh` from the checkout or worktree you edited (it kills the old server and every stray `keyless.main run` engine, then serves that checkout), then `POST /v1/start` if voice was running. Do it yourself before reporting; never tell the user to restart, reload or relaunch anything. Hard-reload the browser pane so cached assets are refreshed.
+12. **Errors are designed out, not shown.** A user must never reach an action that can only fail. Controls exist only when their preconditions (permission, device, engine, model) hold; otherwise the control is replaced by its fix (a row with its own action button). Preflight instead of catch, typed outcome states instead of 5xx, one server-owned source of truth, idempotent actions, reconnecting streams. Read `.agents/skills/reliability/SKILL.md` before adding or changing any control, route, device access or permission flow.
+13. **Web UI tooling is bun and TypeScript.** Never use node or npm. Check and build web code with bun.
 
 
 ## Current state (2026-12-05)

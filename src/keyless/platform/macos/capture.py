@@ -31,10 +31,12 @@ def open_opencv_capture(
     capture = cv2.VideoCapture(index, cv2.CAP_AVFOUNDATION)
     if not capture.isOpened():
         capture.release()
-        raise RuntimeError(
-            f"Camera {index} could not be opened. Allow Camera access for Keyless "
-            "in System Settings > Privacy & Security > Camera, then try again."
-        )
+        from keyless.platform.macos.permissions import check_permission
+        from keyless.platform.base import PermissionState
+
+        if check_permission("camera").state != PermissionState.GRANTED:
+            raise RuntimeError("Camera access is off for Keyless. Allow it under Privacy & Security, Camera.")
+        raise RuntimeError(f"Camera {index} is in use by another app or was disconnected.")
     capture.set(cv2.CAP_PROP_FRAME_WIDTH, width)
     capture.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
     capture.set(cv2.CAP_PROP_FPS, fps)

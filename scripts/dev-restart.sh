@@ -8,14 +8,18 @@ PY="${KEYLESS_PY:-/Users/fern/Projects/OhRats-Technologies/keyless/.venv/bin/pyt
 PORT="${1:-8766}"
 LOG="/tmp/keyless-serve-$PORT.log"
 
-lsof -ti "tcp:$PORT" -sTCP:LISTEN | xargs kill 2>/dev/null || true
-pkill -f 'keyless.main run' 2>/dev/null || true
-pkill -f 'Keyless.app/Contents/MacOS/keyless-launcher' 2>/dev/null || true
+# Engines belonging to this port's server, plus orphans (parent gone); other ports' daemons are left alone.
+OLD="$(lsof -ti "tcp:$PORT" -sTCP:LISTEN || true)"
+engines() { ps -ax -o pid=,ppid=,command= | awk -v old="$OLD" '/keyless.main run/ && !/awk/ && ($2 == 1 || (old != "" && $2 == old)) {print $1}'; }
+VICTIMS="$(engines)"
+[[ -n "$OLD" ]] && kill $OLD 2>/dev/null || true
+[[ "$PORT" == 8766 ]] && pkill -f 'Keyless.app/Contents/MacOS/keyless-launcher' 2>/dev/null || true
+[[ -n "$VICTIMS" ]] && kill $VICTIMS 2>/dev/null || true
 for _ in $(seq 1 30); do
-  lsof -ti "tcp:$PORT" -sTCP:LISTEN >/dev/null 2>&1 || pgrep -f 'keyless.main run' >/dev/null || break
+  lsof -ti "tcp:$PORT" -sTCP:LISTEN >/dev/null 2>&1 || break
   sleep 0.2
 done
-pkill -9 -f 'keyless.main run' 2>/dev/null || true
+[[ -n "$VICTIMS" ]] && kill -9 $VICTIMS 2>/dev/null || true
 
 cd "$ROOT"
 if [[ "$(uname)" == Darwin ]]; then
