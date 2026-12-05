@@ -430,8 +430,8 @@ def test_audio(
     """Test the mic stream, plosive-gated lip-pop detector, and optional STT."""
     import numpy as np
 
-    from keyless.audio.pop_detector import PopEvalResult, PopTriggerStateMachine
-    from keyless.audio.stt_engine import UnifiedAudioService
+    from keyless.voice.pop_detector import PopEvalResult, PopTriggerStateMachine
+    from keyless.voice.audio_io import UnifiedAudioService
     from keyless.voice.stt.factory import create_stt_engine
 
     cfg = AppConfig.load()
