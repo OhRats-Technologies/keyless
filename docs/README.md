@@ -2,7 +2,7 @@
 
 > **Start here for Gaze v2 (2026-11-23):** the gaze engine is being rebuilt as
 > target-level intent. Read [../AGENTS.md](../AGENTS.md), then
-> [GREENFIELD.md](GREENFIELD.md), then [HANDOFF.md](HANDOFF.md). The older
+> [GREENFIELD.md](GREENFIELD.md). The older
 > snapshot below is still useful for the platform/UI/STT/provider work, but its
 > calibration and gaze-model statements are superseded.
 
@@ -30,11 +30,10 @@
 
 1. [../AGENTS.md](../AGENTS.md) — repository operating contract, branch, guardrails.
 2. [GREENFIELD.md](GREENFIELD.md) — Gaze v2 plan, theory, proofs, architecture, metrics.
-3. [HANDOFF.md](HANDOFF.md) — current state, next steps, known issues.
-4. [architecture.md](architecture.md) — goals, layers, data/model strategy, UI surfaces, migration status.
-5. [file-map.md](file-map.md) — target tree and migration status.
-6. [platform-matrix.md](platform-matrix.md) — Linux/macOS/Windows capability status.
-7. [decisions.md](decisions.md) — decisions, defaults, implementation status.
+3. [architecture.md](architecture.md) — goals, layers, data/model strategy, UI surfaces, migration status.
+4. [file-map.md](file-map.md) — target tree and migration status.
+5. [platform-matrix.md](platform-matrix.md) — Linux/macOS/Windows capability status.
+6. [decisions.md](decisions.md) — decisions, defaults, implementation status.
 8. [features/stt.md](features/stt.md) — pinned model, downloader behavior, benchmark method and numbers.
 9. [features/providers.md](features/providers.md) — provider adapters, ACP safety, role/consent rules.
 10. [RELEASES.md](RELEASES.md) — tag-driven release, public mirror, and install smoke.

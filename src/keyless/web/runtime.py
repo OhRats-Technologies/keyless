@@ -582,6 +582,17 @@ class WebGazeManager:
             pub.start_click_capture()  # picks up a grant made in System Settings
         return {"host": host, "steps": steps}
 
+    def restart_process(self) -> None:
+        """Re-exec this daemon shortly, so a fresh process picks up new OS grants."""
+        import os
+        import sys
+        import threading
+
+        def _exec() -> None:
+            os.execv(sys.executable, [sys.executable, *sys.argv])
+
+        threading.Timer(0.4, _exec).start()
+
     def request_setup_permission(self, step: str) -> dict[str, Any]:
         from keyless.platform.router import current_host
 

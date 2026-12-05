@@ -1948,13 +1948,14 @@ function renderSetupCard(allSteps, host) {
   const steps = host === 'macos' ? allSteps.filter((s) => s.id !== 'input_monitoring') : allSteps;
   const card = document.getElementById('setup-card');
   const missing = steps.filter((s) => s.state !== 'granted');
-  if (!missing.length) { card.hidden = true; return; }
+  const restart = steps.some((s) => s.needs_restart);
+  if (!missing.length && !restart) { card.hidden = true; return; }
   const done = steps.length - missing.length;
-  const firstOpen = missing[0] && missing[0].id;
+  const firstOpen = restart ? null : missing[0] && missing[0].id;
   const rows = steps.map((s) => {
     const [name, why] = PERMISSION_INFO[s.id] || [s.id, ''];
     const ok = s.state === 'granted';
-    const action = ok ? '<span class="setup-ok">Allowed</span>'
+    const action = ok ? `<span class="setup-ok">${s.needs_restart ? 'Allowed, needs restart' : 'Allowed'}</span>`
       : `<button class="setup-allow${s.id === firstOpen ? ' is-primary' : ''}" type="button" data-step="${esc(s.id)}">${s.state === 'denied' ? 'Open Settings' : 'Allow'}</button>`;
     return `<li class="setup-row${ok ? ' is-done' : ''}">
       <span class="setup-mark" aria-hidden="true"></span>
@@ -1964,15 +1965,27 @@ function renderSetupCard(allSteps, host) {
     <button class="error-close" type="button" id="setup-dismiss" aria-label="Dismiss">&times;</button></header>
     <div class="setup-bar"><span style="width:${Math.round(100 * done / steps.length)}%"></span></div>
     <ul class="setup-list">${rows}</ul>
-    ${missing.some((m) => m.state === 'denied') ? '<p class="setup-hint">Already turned it on? Restart Keyless to apply.</p>' : ''}`;
+    ${restart ? '<button class="setup-restart is-primary" type="button" id="setup-restart">Restart Keyless to apply</button>' : ''}`;
   card.hidden = false;
   card.querySelector('#setup-dismiss').addEventListener('click', () => { card.hidden = true; clearInterval(state.setupPoll); });
+  const rb = card.querySelector('#setup-restart');
+  if (rb) rb.addEventListener('click', restartKeyless);
   card.querySelectorAll('.setup-allow').forEach((btn) => btn.addEventListener('click', async () => {
     btn.disabled = true;
     try { await api('/v1/permissions/setup/request', { method: 'POST', body: { id: btn.dataset.step } }); } catch (_err) { /* shown by refresh */ }
     btn.disabled = false;
     refreshSetupCard();
   }));
+}
+
+async function restartKeyless() {
+  const btn = document.getElementById('setup-restart');
+  if (btn) { btn.disabled = true; btn.textContent = 'Restarting...'; }
+  try { await api('/v1/app/restart', { method: 'POST', body: {} }); } catch (_err) { /* connection drops as it restarts */ }
+  for (let i = 0; i < 40; i++) {
+    await new Promise((res) => setTimeout(res, 500));
+    try { await api('/v1/status'); await api('/v1/start', { method: 'POST', body: {} }).catch(() => {}); location.reload(); return; } catch (_err) { /* still down */ }
+  }
 }
 
 async function refreshSetupCard() {

@@ -256,8 +256,6 @@ Hex separates user guides, feature maps, plans, and design rules. The equivalent
 docs/
   README.md
   GREENFIELD.md      # north-star contract: direction, phases, gates, kill criteria
-  HANDOFF.md         # end-of-session state
-  LIVE_STATE.md      # running scratch log during autonomous runs
   architecture.md
   file-map.md
   platform-matrix.md

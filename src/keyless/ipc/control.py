@@ -1029,6 +1029,9 @@ class ControlServer:
                         _json(self, server.gaze_manager.request_setup_permission(str(payload.get("id", ""))))
                     except ValueError as exc:
                         _json(self, {"error": str(exc)}, status=400)
+                elif self.command == "POST" and path == "/v1/app/restart":
+                    _json(self, {"restarting": True})
+                    server.gaze_manager.restart_process()
                 elif self.command == "POST" and path == "/v1/permissions/input":
                     server._read_json_body(self)
                     _json(self, server.gaze_manager.grant_input_permission())

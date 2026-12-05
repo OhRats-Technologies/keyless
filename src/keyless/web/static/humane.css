@@ -351,3 +351,6 @@ html { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; 
 .setup-allow:disabled { opacity: .6; cursor: default; }
 .setup-allow.is-primary { background: var(--or-accent); border-color: transparent; color: var(--or-accent-text); }
 .setup-hint { margin: 6px 0 0; padding-top: 10px; border-top: 1px solid var(--or-border-soft); color: var(--or-text-muted); font-size: .78rem; }
+
+.setup-restart { width: 100%; margin-top: 12px; padding: 10px 14px; border-radius: 10px; border: 0; font: inherit; font-weight: 600; cursor: pointer; background: var(--or-accent); color: var(--or-accent-text); }
+.setup-restart:disabled { opacity: .6; cursor: default; }

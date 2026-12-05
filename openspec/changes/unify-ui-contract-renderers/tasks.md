@@ -43,5 +43,5 @@
 - [x] 7.4 Confirm no legacy calibration/gaze vocabulary in either shell (GREENFIELD; ohrats-ui copy rules).
 
 ## 8. Docs
-- [ ] 8.1 Update `docs/plans/ui-unification-goal.md` status (Phases 1–3 closed) and `docs/HANDOFF.md`.
+- [ ] 8.1 Update `docs/plans/ui-unification-goal.md` status (Phases 1–3 closed).
 - [ ] 8.2 Update `docs/file-map.md` and `docs/architecture.md` §7 for the renderer layout; note the Lab stays outside the contract.

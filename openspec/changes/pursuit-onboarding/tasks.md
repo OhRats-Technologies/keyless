@@ -18,5 +18,5 @@
 
 ## 4. UI
 - [x] 4.1 Onboarding module + styles, Home/Gaze entry points
-- [ ] 4.2 Run the warm-up on real hardware and record the grade/latency in HANDOFF
+- [ ] 4.2 Run the warm-up on real hardware and record the grade/latency in AGENTS.md
 - [ ] 4.3 Held-out comparison: click-hit rate with vs without warm-up profile (GREENFIELD §9)

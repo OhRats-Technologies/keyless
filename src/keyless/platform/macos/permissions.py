@@ -28,7 +28,9 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.util
+import json
 import subprocess
+import sys
 from dataclasses import dataclass
 
 from keyless.platform.base import PermissionInfo, PermissionState
@@ -277,12 +279,35 @@ class macOSPermissionService:
 EYE_SETUP_STEPS = ("camera", "input_monitoring", "accessibility")
 
 
-def eye_setup_status() -> list[dict[str, str]]:
-    """Fresh state per setup step: granted | denied | unknown (not asked yet)."""
-    return [
-        {"id": step, "state": check_permission(step).state.value, "pane_url": PANE_URLS[step]}
-        for step in EYE_SETUP_STEPS
-    ]
+def _fresh_states() -> dict[str, str]:
+    """Grant state as a brand-new process sees it (this one caches TCC answers)."""
+    code = (
+        "import json;from keyless.platform.macos.permissions import check_permission as c,EYE_SETUP_STEPS as S;"
+        "print(json.dumps({s:c(s).state.value for s in S}))"
+    )
+    try:
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=8.0)
+        return json.loads(out.stdout.strip().splitlines()[-1])
+    except Exception:
+        return {}
+
+
+def eye_setup_status() -> list[dict[str, object]]:
+    """State per setup step: granted | denied | unknown (not asked yet).
+
+    ``needs_restart`` is set when a new process sees the grant but this one does not
+    (Hex's ScreenAccess::NeedsRestart): the user already allowed it, Keyless must relaunch.
+    """
+    fresh = _fresh_states()
+    steps: list[dict[str, object]] = []
+    for step in EYE_SETUP_STEPS:
+        mine = check_permission(step).state.value
+        state = "granted" if fresh.get(step) == "granted" else mine
+        steps.append({
+            "id": step, "state": state, "pane_url": PANE_URLS[step],
+            "needs_restart": state == "granted" and mine != "granted",
+        })
+    return steps
 
 
 def _open_pane(step: str) -> None:

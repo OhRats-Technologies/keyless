@@ -57,6 +57,28 @@ created a duplicate grant (`tccutil reset ListenEvent/… party.ohrats.Keyless`
 showed 10 stale entries). Clear with `tccutil reset <service> party.ohrats.Keyless`
 and re-grant from the real app.
 
+## Web setup card (Python daemon + browser UI)
+
+Not the SwiftUI host. `GET /v1/permissions/setup` returns
+`{host, steps:[{id, state, needs_restart}]}`; the web UI (`renderSetupCard` in
+`src/keyless/web/static/app.js`) shows a checklist with one row per missing
+grant. Rules:
+
+- Input Monitoring is filtered out on macOS (Accessibility covers it).
+- One accent button per card: the first missing row, or "Restart Keyless to
+  apply" when any row has `needs_restart`. Others are ghost buttons.
+- Never tell the user to restart in prose. `needs_restart` is computed by
+  probing grants in a fresh subprocess (`_fresh_states`): granted there but not
+  in the long-running daemon means a relaunch is required (Hex's
+  `ScreenAccess::NeedsRestart`). The button calls `POST /v1/app/restart`, which
+  re-execs the daemon; the page waits, restarts voice, and reloads.
+- The card polls every 3 s, so a grant flipped in System Settings appears
+  without user action, and the card hides when all are granted.
+- The drag tile (`platform/macos/drag_guide.py`) always represents
+  `Keyless.app`, never the Python interpreter.
+- Verify by screenshot in every state (AGENTS.md rule 10). To fake a state,
+  override `window.fetch` for `/v1/permissions/setup` in the browser pane.
+
 ## Strict sequential flow
 
 `OnboardingFlow.setUpAll()` walks exactly one permission at a time in this order:
@@ -70,7 +92,8 @@ Settings panes steal focus from each other — never open more than one.
 
 Each step calls `PermissionGuideController.allowInline(kind)`: native prompt for
 Camera/Microphone/Accessibility, or a deep-link to the exact Settings pane for
-Screen Recording. Nothing floats over System Settings. Grant detected by the
+Screen Recording. (The Python/web host is the exception: see "Web setup card"
+below, where a Hex-style drag tile floats beside System Settings.) Grant detected by the
 1 s poll → auto-advance after 0.7 s. `Next`/`Stop` are available during setup,
 plus `Restart Keyless` when a restart hint is shown.
 

@@ -14,7 +14,7 @@ The engine is a separate Python process from the SwiftUI app. The app talks to
 it over loopback HTTP on port **8766** (configurable with `--port`). The CLI
 entry point is `keyless = keyless.main:app` (Typer), run from the project venv.
 
-Read `docs/GREENFIELD.md` and `docs/HANDOFF.md` before changing gaze behavior.
+Read `docs/GREENFIELD.md` and `AGENTS.md` before changing gaze behavior.
 The legacy calibration/regression engine was removed on `greenfield/gaze-v2`.
 
 ## Start / restart

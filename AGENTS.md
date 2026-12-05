@@ -12,7 +12,7 @@ The greenfield work lives on `alt` (renamed from `greenfield/gaze-v2` on
 2026-11-23) and is **not** on `main`. GitHub holds exactly `main` and `alt`.
 
 - `main` / `origin/main` = `5bad72c` (Noah's last commit).
-- `alt` = branch tip (single-cursor overlay + old-model deletion + Gaze v2 plan + probe harness + synthetic lab + handoff docs).
+- `alt` = branch tip (single-cursor overlay + old-model deletion + Gaze v2 plan + probe harness + synthetic lab).
 - `legacy-gaze-v1` tag / `legacy/gaze-v1` branch = `641d055` (pre-deletion audit snapshot).
 
 Do not merge to `main` unless the user explicitly asks.
@@ -20,14 +20,13 @@ Do not merge to `main` unless the user explicitly asks.
 ## Read in this order
 
 1. **`docs/GREENFIELD.md`** — the approved direction, pillars, theory, proofs, architecture decision, data flywheel, phases, metrics, kill criteria, references.
-2. **`docs/HANDOFF.md`** — what is done, what works, what is next, known issues.
-3. **`docs/decisions.md` → D11** — the short architecture decision record.
-4. **`docs/architecture.md`** — platform/UI organization; the gaze sections are superseded by `GREENFIELD.md`.
-5. **`docs/file-map.md`** — where code lives and what changed.
-6. **`.agents/skills/keyless-engine/SKILL.md`** — restart/probe the control plane.
-7. **`.agents/skills/macos-app-rebuild/SKILL.md`** — build/install/sign the SwiftUI host.
-8. **`docs/platform-matrix.md`** — per-OS capability status.
-9. **`CONCERNS.md`** — historical concerns; not a plan.
+2. **`docs/decisions.md` → D11** — the short architecture decision record.
+3. **`docs/architecture.md`** — platform/UI organization; the gaze sections are superseded by `GREENFIELD.md`.
+4. **`docs/file-map.md`** — where code lives and what changed.
+5. **`.agents/skills/keyless-engine/SKILL.md`** — restart/probe the control plane.
+6. **`.agents/skills/macos-app-rebuild/SKILL.md`** — build/install/sign the SwiftUI host.
+7. **`docs/platform-matrix.md`** — per-OS capability status.
+8. **`CONCERNS.md`** — historical concerns; not a plan.
 
 OpenSpec is initialized in `openspec/`: change proposals, task lists, and
 verifiable requirement deltas live there. Hierarchy: `docs/GREENFIELD.md`
@@ -36,12 +35,10 @@ machine-checkable layer and must cite GREENFIELD sections, never compete
 with them. Start work with the `openspec-propose` skill; never restate
 GREENFIELD content in specs.
 
-## Live state tracking
+## State docs
 
-Context windows run short on this project. Keep `docs/LIVE_STATE.md` as the
-running scratch log during multi-block autonomous work: standing instructions,
-block checklist, findings. Update it after every completed block. `docs/HANDOFF.md`
-stays the polished end-of-session handoff; LIVE_STATE feeds it.
+There is no handoff or live-state file. This file's "Current state" and "Next
+tasks" are the handoff; keep them true. History lives in git.
 
 ## Non-negotiable rules
 
@@ -120,7 +117,6 @@ cd packaging/macos && swift build -c release
 | UI detector / candidates | `src/keyless/vision/ui_detector.py` |
 | SwiftUI host | `packaging/macos/` |
 | Plan / theory | `docs/GREENFIELD.md` |
-| Handoff | `docs/HANDOFF.md` |
 
 ## Handoff checklist
 
@@ -129,5 +125,5 @@ Before ending a session:
 - [ ] Working tree clean; commits on `alt`, not `main`.
 - [ ] Tests run; known failures documented.
 - [ ] New model work has a baseline, metric, and kill criterion.
-- [ ] `docs/HANDOFF.md` updated with current state and next action.
+- [ ] This file's "Current state" and "Next tasks" still match reality.
 - [ ] No old-model imports or calibration gates reintroduced.
