@@ -45,6 +45,7 @@ from keyless.routing.commands import (
 )
 from keyless.routing.gaze_actions import GazeActionExecutor
 from keyless.routing.gaze_tracker import GazeTracker
+from keyless.routing.screen_vocab import extract_screen_terms, repair_text_with_vocab
 
 if TYPE_CHECKING:
     import numpy as np
@@ -115,7 +116,7 @@ _WEB_SHORTCUTS = {
 }
 
 _DOMAIN_RE = re.compile(
-    r"^(?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:/[^\s]*)?$",
+    r"^(?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|io|ai|dev|app|co|gg|tv|me|edu|gov|ca|uk|de|fr|jp|xyz|sh|so|cloud|tech|news|info|page|site|online|store|live|fm|to|ly|ch|nl|eu)(?:/[^\s]*)?$",
     re.IGNORECASE,
 )
 
@@ -233,8 +234,14 @@ class SideEffectExecutor:
         if isinstance(command, ClickIntent):
             return self._gaze_actions.click_intent(command, raw)
         if isinstance(command, TypeText):
-            self.pointer.type_text(command.text)
-            return DispatchResult("type", raw, f"Typed {len(command.text)} chars")
+            repaired = self._repair_with_screen_vocab(command.text)
+            self.pointer.type_text(repaired)
+            return DispatchResult(
+                "type",
+                raw,
+                f"Typed {len(repaired)} chars",
+                payload={"text": repaired},
+            )
         if isinstance(command, Terminal):
             return self._terminal(command, raw)
         if isinstance(command, Ask):
@@ -242,11 +249,34 @@ class SideEffectExecutor:
         if isinstance(command, BrowserInstruction):
             return self._browser_instruction(command, raw)
         if isinstance(command, DictateText):
-            self.pointer.type_text(command.text)
+            repaired = self._repair_with_screen_vocab(command.text)
+            self.pointer.type_text(repaired)
             return DispatchResult(
-                "type_fallback", raw, f"Dictated {len(command.text.rstrip())} chars"
+                "type_fallback", raw, f"Dictated {len(repaired.rstrip())} chars"
             )
         return None
+
+    def _repair_with_screen_vocab(self, text: str) -> str:
+        """Apply Hex-style on-screen AX vocabulary repair to dictated text."""
+        if not text or self.desktop_atspi is None or not getattr(self.desktop_atspi, "available", False):
+            return text
+        try:
+            labels: list[str] = []
+            if hasattr(self.desktop_atspi, "get_active_window_info"):
+                app_name, win_title = self.desktop_atspi.get_active_window_info()  # type: ignore[attr-defined]
+                if app_name:
+                    labels.append(str(app_name))
+                if win_title:
+                    labels.append(str(win_title))
+            nodes = self.desktop_atspi.scan_active_window(max_nodes=80, max_depth=14, budget_ms=35.0)  # type: ignore[attr-defined]
+            for n in nodes:
+                name = getattr(n, "name", "")
+                if name:
+                    labels.append(str(name))
+            vocab = extract_screen_terms(labels)
+            return repair_text_with_vocab(text, vocab) if vocab else text
+        except Exception:
+            return text
 
     def _reset_window_cycle_if_needed(self, norm: str) -> None:
         if not norm.endswith("window") and norm not in ("switch tab", "switch app"):

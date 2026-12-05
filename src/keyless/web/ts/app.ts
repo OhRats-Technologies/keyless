@@ -1894,6 +1894,6 @@ void (async function boot(): Promise<void> {
     if (next.kind !== state.route.kind) void goTo(next);
   });
   connectStreams();
-  initVoiceHud();
+  if (state.host !== 'macos') initVoiceHud();
   if (!blocked && (await Onboarding.shouldAutoOpen())) await onboarding.open();
 })();

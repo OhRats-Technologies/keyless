@@ -331,7 +331,7 @@ def _parse_tab_or_window(norm: str, raw: str) -> Command | None:
 
 
 _DOMAIN_TARGET_RE = re.compile(
-    r"^(?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:/[^\s]*)?$",
+    r"^(?:https?://)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:com|org|net|io|ai|dev|app|co|gg|tv|me|edu|gov|ca|uk|de|fr|jp|xyz|sh|so|cloud|tech|news|info|page|site|online|store|live|fm|to|ly|ch|nl|eu)(?:/[^\s]*)?$",
     re.IGNORECASE,
 )
 _OPEN_CMD_RE = re.compile(

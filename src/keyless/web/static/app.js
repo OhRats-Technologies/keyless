@@ -2942,7 +2942,8 @@ var onboarding = new Onboarding({
       goTo(next);
   });
   connectStreams();
-  initVoiceHud();
+  if (state.host !== "macos")
+    initVoiceHud();
   if (!blocked && await Onboarding.shouldAutoOpen())
     await onboarding.open();
 })();
