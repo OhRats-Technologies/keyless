@@ -104,7 +104,9 @@ class TargetingService:
         return (int(rect[0]), int(rect[1])) if rect is not None else None
 
     def is_browser_focused(self) -> bool:
-        """Return True when a supported browser (Chrome/Chromium/Firefox/Safari/Arc/Brave) is focused."""
+        """Return True when a browser is focused or the browser extension bridge is connected."""
+        if self.dom_bridge is not None and bool(getattr(self.dom_bridge, "is_connected", False)):
+            return True
         atspi = self.desktop_atspi
         if atspi is None or not getattr(atspi, "available", False):
             return True
@@ -117,7 +119,10 @@ class TargetingService:
         combined = f"{app_name} {win_title}".lower()
         return any(
             token in combined
-            for token in ("firefox", "chrome", "chromium", "arc", "brave", "edge", "safari")
+            for token in (
+                "browser", "chrome", "chromium", "firefox", "safari", "arc",
+                "brave", "edge", "opera", "vivaldi", "zen", "orion",
+            )
         )
 
     # -- lifecycle ---------------------------------------------------------

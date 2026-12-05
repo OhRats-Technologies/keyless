@@ -82,7 +82,7 @@ COMMAND_CATEGORIES: tuple[CommandCategory, ...] = (
             ),
             CommandEntry(
                 "auto scroll / keep scrolling / stop scrolling",
-                "Start or stop continuous hands-free reading scroll in Firefox.",
+                "Start or stop continuous hands-free reading scroll in the browser.",
                 "“auto scroll”, “scroll faster”, “scroll slower”, “stop scrolling”",
             ),
         ),
@@ -206,7 +206,7 @@ COMMAND_CATEGORIES: tuple[CommandCategory, ...] = (
             ),
             CommandEntry(
                 "what's this / summarize this / browser <instruction>",
-                "Run a gaze-contextual browser action via the Firefox bridge.",
+                "Run a gaze-contextual browser action via the browser bridge.",
                 "“summarize this”, “browser fill search with keyless”",
             ),
         ),

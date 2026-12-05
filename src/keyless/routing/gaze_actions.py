@@ -266,5 +266,5 @@ class GazeActionExecutor:
             time.sleep(0.02)
             self.pointer.move_relative(1.0, 0.0)
         return DispatchResult(
-            "sync_window", raw, f"Anchored Firefox window origin at ({tx}, {ty})"
+            "sync_window", raw, f"Anchored browser window origin at ({tx}, {ty})"
         )

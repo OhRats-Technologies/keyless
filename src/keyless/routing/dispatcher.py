@@ -114,7 +114,7 @@ class VoiceCommandRouter:
         command = parse_command(
             raw,
             click_grounding=self.targeting is not None,
-            firefox_tab_control=bool(
+            browser_tab_control=bool(
                 self.firefox_bridge is not None and self.firefox_bridge.is_connected
             ),
         )

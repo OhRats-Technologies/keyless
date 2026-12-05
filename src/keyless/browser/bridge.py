@@ -71,7 +71,7 @@ class BrowserBridge:
         self._stop_future: asyncio.Future[None] | None = None
         self._thread = threading.Thread(
             target=self._run_loop,
-            name="firefox-dom-bridge",
+            name="browser-dom-bridge",
             daemon=True,
         )
 

@@ -98,7 +98,7 @@ def detect(
     ))
     report.set(ok(Capability.PERMISSIONS.value,
                   "TCC rows (Camera/Microphone/Screen/Accessibility) are probed."))
-    report.set(ok(Capability.BROWSER_BRIDGE.value, "Firefox WebExtension bridge on loopback."))
+    report.set(ok(Capability.BROWSER_BRIDGE.value, "Browser WebExtension bridge on loopback."))
 
     report.set(probe_module("keyring", Capability.KEYCHAIN, "OS keychain"))
     report.set(probe_module("httpx", Capability.LLM_PROVIDER, "LLM provider transport"))

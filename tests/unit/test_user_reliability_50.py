@@ -199,7 +199,7 @@ FILLER_CASES: list[str] = [
 
 @pytest.mark.parametrize("utterance", FILLER_CASES)
 def test_fillers_parse_deterministically(utterance: str) -> None:
-    parsed = parse_command(utterance, click_grounding=True, firefox_tab_control=False)
+    parsed = parse_command(utterance, click_grounding=True, browser_tab_control=False)
     assert not isinstance(parsed, (Empty, Unmatched)), f"Failed deterministic parse: {utterance!r}"
 
 

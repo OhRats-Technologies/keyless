@@ -65,7 +65,7 @@ def ladder_for_threshold(threshold: float) -> tuple[Rung, ...]:
 
 
 _LABELS: dict[Tier, str] = {
-    Tier.DOM: "Tier-0 Firefox DOM",
+    Tier.DOM: "Tier-0 Browser DOM",
     Tier.ACCESSIBILITY: "Tier-0.5 Desktop AT-SPI",
     Tier.SCREEN: "Tier-1 Keyword",
     Tier.VLM: "Tier-2 Gaze-SoM",

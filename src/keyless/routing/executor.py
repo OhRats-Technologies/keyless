@@ -257,7 +257,7 @@ class SideEffectExecutor:
         if self.firefox_bridge is not None and self.firefox_bridge.is_connected:
             if self.firefox_bridge.execute_media_action(command.dom_action):
                 return DispatchResult(
-                    "media_dom", raw, f"Firefox DOM media: {command.dom_action}"
+                    "media_dom", raw, f"Browser DOM media: {command.dom_action}"
                 )
         self.pointer.key_combo(command.fallback_key)
         return DispatchResult("deterministic", raw, f"media_key:{command.dom_action}")
@@ -423,7 +423,7 @@ class SideEffectExecutor:
         if self.firefox_bridge is not None and self.firefox_bridge.is_connected:
             title = self.firefox_bridge.switch_tab(command.target)
             if title is not None:
-                return DispatchResult("tab_switch", raw, f"Firefox tab: {title}")
+                return DispatchResult("tab_switch", raw, f"Browser tab: {title}")
         if command.target in ORDINAL_KEYS:
             self.pointer.key_combo("LEFTALT", ORDINAL_KEYS[command.target])
             return DispatchResult(
@@ -468,7 +468,7 @@ class SideEffectExecutor:
         ):
             if self.firefox_bridge.new_tab(command.query):
                 return DispatchResult(
-                    "tab_new", raw, f"Firefox new tab ({command.query})"
+                    "tab_new", raw, f"Browser new tab ({command.query})"
                 )
         if command.query is None:
             self.pointer.key_combo(*self._platform_keys(("LEFTCTRL", "T")))
@@ -501,7 +501,7 @@ class SideEffectExecutor:
                 return DispatchResult(
                     "scroll_dom",
                     raw,
-                    f"Firefox DOM scroll ({scroll_cmd.direction}, amount={scroll_cmd.amount}, continuous='{scroll_cmd.continuous}')",
+                    f"Browser DOM scroll ({scroll_cmd.direction}, amount={scroll_cmd.amount}, continuous='{scroll_cmd.continuous}')",
                 )
         if norm in KEY_BINDINGS and not self.gaze.has_live_gaze:
             return self._key_action(KEY_BINDINGS[norm], raw)
@@ -511,7 +511,6 @@ class SideEffectExecutor:
             if scroll_cmd.direction in ("left", "right"):
                 self.pointer.scroll(dx=scroll_cmd.wheel_ticks, dy=0)
             elif scroll_cmd.direction in ("top", "bottom"):
-                # Single large wheel event (never a 10x RPC loop that steals the cursor).
                 step_dy = 400 if scroll_cmd.direction == "top" else -400
                 self.pointer.scroll(dx=0, dy=step_dy)
             else:

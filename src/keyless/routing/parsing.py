@@ -78,7 +78,7 @@ _ASK_RE = re.compile(
     r"^(?:ask|assistant|hey assistant|hey keyless|answer|explain)\b[\s,.:;-]*(.+)$",
     re.IGNORECASE,
 )
-_BROWSER_RE = re.compile(r"^(?:browser|firefox|web)\b[\s,.:;-]*(.+)$", re.IGNORECASE)
+_BROWSER_RE = re.compile(r"^(?:browser|web)\b[\s,.:;-]*(.+)$", re.IGNORECASE)
 _GAZE_PROMPT_RE = re.compile(
     r"^(?:what(?:'?s| is) this|summarize this|fill this|click this)\b"
 )
@@ -389,7 +389,7 @@ def parse_command(
     transcript: str,
     *,
     click_grounding: bool = True,
-    firefox_tab_control: bool = False,
+    browser_tab_control: bool = False,
 ) -> Command:
     """Turn a transcript into exactly one typed command."""
     raw = transcript.strip()
@@ -464,7 +464,7 @@ def parse_command(
     if (
         isinstance(window_command, NewTab)
         and window_command.query is not None
-        and not firefox_tab_control
+        and not browser_tab_control
     ):
         window_command = None
     if window_command is not None:

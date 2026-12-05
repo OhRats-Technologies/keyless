@@ -173,7 +173,7 @@ class DaemonSession:
             self._register(self._bridge.stop)
             self._bridge.start()
             self.console.print(
-                "[green]Firefox DOM bridge listening on "
+                "[green]Browser bridge listening on "
                 f"ws://127.0.0.1:{self._bridge.bound_port}[/green]"
             )
         if self._pointer_mode is not None:

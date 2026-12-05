@@ -238,7 +238,7 @@ def detect_linux(
     report.set(screen)
     report.set(probe_accessibility())
     report.set(ok(Capability.PERMISSIONS.value, "udev, input groups, microphone, and screen capture are probed."))
-    report.set(ok(Capability.BROWSER_BRIDGE.value, "Optional Firefox WebExtension bridge on loopback."))
+    report.set(ok(Capability.BROWSER_BRIDGE.value, "Optional browser WebExtension bridge on loopback."))
     report.set(probe_module("keyring", Capability.KEYCHAIN, "OS keychain"))
     report.set(probe_module("httpx", Capability.LLM_PROVIDER, "LLM provider transport"))
     report.set(probe_cua_driver(cua_status))
