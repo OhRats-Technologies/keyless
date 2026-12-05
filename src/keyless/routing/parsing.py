@@ -69,7 +69,7 @@ _ORDINAL_TAB_RE = re.compile(
 _AMBIGUOUS_SWITCH_RE = re.compile(
     r"^(?:switch\s+(?:tab\s+)?to\s+|switch\s+tab\s+|go\s+to\s+)(?:the\s+)?(.+)$"
 )
-_TYPE_RE = re.compile(r"^(?:type|dictate)\b[\s,.:;-]*(.+)$", re.IGNORECASE)
+_TYPE_RE = re.compile(r"^(?:type(?!\s+of\b)|dictate)\b[\s,.:;-]*(.+)$", re.IGNORECASE)
 _TERMINAL_RE = re.compile(r"^(?:terminal|shell|bash)\b[\s,.:;-]*(.+)$", re.IGNORECASE)
 _ASK_RE = re.compile(
     r"^(?:ask|assistant|hey assistant|hey keyless|answer|explain)\b[\s,.:;-]*(.+)$",

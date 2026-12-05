@@ -61,8 +61,9 @@ History lives in git.
 - Single cursor: `src/keyless/platform/macos/pointer_mode.py` is an explicit `CursorState` transition table (hardware, eye overlay, degraded) with rollback when an OS hide/show call fails; overlay in `src/keyless/platform/cua/agent_cursor/`.
 - Layering is enforced by `tests/unit/test_architecture.py`: config < platform, input < gaze, voice, models, vision, targeting < routing, browser < ipc, web < daemon < cli. No cycles, no file over 800 lines, empty allowlists. Keep them empty.
 - State machines with transition tables: cursor, daemon lifecycle and session phase, onboarding, voice listener, model download, updater. Lean models of cursor, lifecycle, listener and the shared-memory seqlock in `proofs/lean` (`lake build`).
-- UI: one web UI (`src/keyless/web/static/`) served by the daemon on `127.0.0.1:8766`; macOS menu-bar item via `keyless ui`.
-- Tests: a small suite (~170 tests, a few seconds) that guards only invariants and contracts: architecture, cursor safety, state-machine tables, voice-only startup, wire formats, metrics, config round-trip, CLI command tree. Prefer making an illegal state unrepresentable over adding a test; do not add example tests that pin implementation details.
+- UI: strict TypeScript web UI (`src/keyless/web/ts/`, built with `bun` to `src/keyless/web/static/app.js`) served on `127.0.0.1:8766`, with a full-screen Cluely-style permission gate (`Quit and reopen`), 3-tab Settings (`General`, `AI`, `Commands`), expandable Activity breakdown, and a native macOS floating `NSPanel` HUD (`platform/macos/assistant_hud.py`).
+- macOS Accessibility & System-1/System-2 AI (`openspec/changes/system1-macos-ax-and-d1/`): native `AXUIElement` bridge (`platform/macos/accessibility.py`, fast-path Tier-0.5 clicks in ~20 ms, 100% live labeled hit rate), fast in-memory `Quartz` screen capture (~22 ms warm), `LiquidAI/d1-2B-MLX-8bit` System-1 stdio worker (`models/d1_system1.py`, 0% FAR chatter gate @ ~88-130 ms, semantic AX disambiguation `select_ax`, calibrated native-crop `box` grounding), and native `MlxVlmProvider` (`models/providers/mlx_vlm.py`) for local `LFM3-VL-2B` screenshot-aware Q&A. Legacy Firefox/Playwright browser bridges are opt-in (default `False`).
+- Tests: a small suite (~203 tests, ~3.5s) that guards only invariants and contracts: architecture, cursor safety, state-machine tables, voice-only startup, wire formats, metrics, config round-trip, CLI command tree. Prefer making an illegal state unrepresentable over adding a test; do not add example tests that pin implementation details.
 
 ## Next tasks (in order)
 
@@ -112,7 +113,9 @@ tail -f ~/Library/Logs/Keyless/daemon.log
 | Voice input | `src/keyless/voice/` |
 | Spoken-target resolution | `src/keyless/targeting/` (tier ladder: DOM, accessibility, screen, VLM) |
 | UI detector / candidates | `src/keyless/vision/ui_detector.py` |
-| Web UI | `src/keyless/web/` |
+| macOS AX & Native HUD | `src/keyless/platform/macos/accessibility.py`, `src/keyless/platform/macos/assistant_hud.py` |
+| System-1 (`d1-2B`) & MLX-VLM | `src/keyless/models/d1_system1.py`, `src/keyless/models/providers/mlx_vlm.py` |
+| Web UI (TypeScript + bun) | `src/keyless/web/ts/`, built bundle `src/keyless/web/static/app.js` |
 
 ## Handoff checklist
 
