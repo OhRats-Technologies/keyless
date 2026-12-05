@@ -6,7 +6,8 @@ import json
 from typing import TYPE_CHECKING, Any, Callable
 
 from keyless.ipc.handlers.setup import setup_state
-from keyless.ipc.http import Request, RequestRejected
+from keyless.ipc.http import Request
+from keyless.ipc.outcomes import Outcome, response
 
 if TYPE_CHECKING:
     from keyless.ipc.control import ControlServer
@@ -39,12 +40,13 @@ def _open_sse(request: Request) -> None:
 
 
 def _with_slot(
-    request: Request, busy_message: str, loop: Callable[[], None]
-) -> None:
+    request: Request, busy_detail: str, loop: Callable[[], None]
+) -> dict[str, object] | None:
+    """Take one stream slot; when the server is full, answer a typed state."""
     server = request.server
     with server._event_lock:
         if len(server._event_streams) >= server._MAX_EVENT_STREAMS:
-            raise RequestRejected(503, {"error": busy_message})
+            return response(Outcome.BUSY, detail=busy_detail)
         server._event_streams.add(request.raw)
     try:
         loop()
@@ -53,10 +55,13 @@ def _with_slot(
     finally:
         with server._event_lock:
             server._event_streams.discard(request.raw)
+    return None
 
 
-def serve_events(request: Request) -> None:
-    _with_slot(request, "too many concurrent event streams", lambda: _events_loop(request))
+def serve_events(request: Request) -> dict[str, object] | None:
+    return _with_slot(
+        request, "Too many concurrent event streams.", lambda: _events_loop(request)
+    )
 
 
 def _events_loop(request: Request) -> None:
@@ -83,8 +88,10 @@ def _events_loop(request: Request) -> None:
         server._events_stop.wait(server._EVENT_POLL_S)
 
 
-def serve_voice(request: Request) -> None:
-    _with_slot(request, "too many concurrent streams", lambda: _voice_loop(request))
+def serve_voice(request: Request) -> dict[str, object] | None:
+    return _with_slot(
+        request, "Too many concurrent streams.", lambda: _voice_loop(request)
+    )
 
 
 def _voice_loop(request: Request) -> None:
@@ -121,12 +128,16 @@ def _voice_loop(request: Request) -> None:
             break
 
 
-def serve_gaze(request: Request) -> None:
+def serve_gaze(request: Request) -> dict[str, object] | None:
     manager = request.server.gaze_manager
     if manager is None:
-        raise RequestRejected(503, {"error": "gaze manager not available"})
-    _with_slot(
-        request, "too many concurrent streams", lambda: _gaze_loop(request, manager)
+        return response(
+            Outcome.ENGINE_NOT_RUNNING,
+            detail="The gaze engine is not running.",
+            running=False,
+        )
+    return _with_slot(
+        request, "Too many concurrent streams.", lambda: _gaze_loop(request, manager)
     )
 
 

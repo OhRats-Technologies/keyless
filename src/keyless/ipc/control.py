@@ -16,6 +16,7 @@ service.
 
 from __future__ import annotations
 
+import logging
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -33,6 +34,8 @@ from keyless.ipc.http import (
 )
 from keyless.ipc.model_jobs import ModelService, NullModelService
 from keyless.ipc.routes import find_route
+
+logger = logging.getLogger(__name__)
 
 
 class ControlServer:
@@ -105,6 +108,12 @@ class ControlServer:
                     result = route.handler(request)
                 except RequestRejected as exc:
                     send_json(self, exc.payload, status=exc.status)
+                    return
+                except Exception:
+                    # Expected conditions are typed states returned above; an
+                    # exception that escapes a handler is a programming error.
+                    logger.exception("unhandled error in %s %s", self.command, path)
+                    send_json(self, {"error": "internal error"}, status=500)
                     return
                 if isinstance(result, Response):
                     send_response(self, result)

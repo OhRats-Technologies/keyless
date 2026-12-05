@@ -10,20 +10,21 @@ from keyless.config.specs import SETTING_SPECS
 from keyless.ipc.handlers.config import apply_config_patch
 from keyless.ipc.handlers.permissions import request_permission
 from keyless.ipc.handlers.setup import apply_setup_action, setup_snapshot
-from keyless.ipc.http import ActionRejected, PatchRejected, Request, RequestRejected
+from keyless.ipc.http import ActionRejected, PatchRejected, Request
+from keyless.ipc.outcomes import Outcome, response
 
 if TYPE_CHECKING:
     from keyless.ipc.control import ControlServer
 
 
 def ui_state(server: "ControlServer") -> dict[str, object] | None:
-    """Build the schema-v1 UI document, or ``None`` when no builder is registered."""
+    """Build the schema-v1 UI document, or ``None`` when the engine is not wired."""
     builder = server.ui_contract_builder
     if builder is None:
         return None
     collect_doctor = server.doctor
     if collect_doctor is None:
-        raise RequestRejected(503, {"error": "doctor collector not registered"})
+        return None
     from keyless.platform.capabilities import detect_capabilities
 
     status = server.controller.status
@@ -42,7 +43,11 @@ def ui_state(server: "ControlServer") -> dict[str, object] | None:
 def get_ui_state(request: Request) -> dict[str, object]:
     document = ui_state(request.server)
     if document is None:
-        raise RequestRejected(503, {"error": "ui contract builder not registered"})
+        return response(
+            Outcome.ENGINE_NOT_RUNNING,
+            detail="The engine is not running in this process.",
+            document=None,
+        )
     return document
 
 
@@ -103,7 +108,11 @@ def run_ui_action(server: "ControlServer", payload: dict[str, object]) -> object
     if action == "diagnostics":
         collect_doctor = server.doctor
         if collect_doctor is None:
-            raise ActionRejected("doctor collector not registered", status=503)
+            return response(
+                Outcome.ENGINE_NOT_RUNNING,
+                detail="Diagnostics are not available in this process.",
+                sections=[],
+            )
         return collect_doctor()
     raise ActionRejected(f"unknown action {action!r}")
 

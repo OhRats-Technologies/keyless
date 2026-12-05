@@ -18,6 +18,18 @@ class NotSupportedError(RuntimeError):
     """Raised when the current host has no implementation for a capability."""
 
 
+class CameraBusyError(RuntimeError):
+    """The camera is present but another process holds it open."""
+
+
+class CameraUnavailableError(RuntimeError):
+    """No camera is present, or the requested device disappeared."""
+
+
+class CameraPermissionDeniedError(RuntimeError):
+    """The OS withheld camera access, so the device must not be opened."""
+
+
 class Permission(str, Enum):
     """The OS privacy grants Keyless can ask for.
 

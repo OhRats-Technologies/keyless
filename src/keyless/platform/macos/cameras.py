@@ -73,6 +73,13 @@ def _profiler_cameras() -> list[CameraInfo]:
 
 
 def _opencv_cameras(max_probe: int = 4) -> list[CameraInfo]:
+    # Enumeration must never open a camera the OS has not granted: OpenCV's
+    # AVFoundation backend triggers the TCC prompt/denial from a probe.
+    from keyless.platform.base import PermissionState
+    from keyless.platform.macos.permissions import check_permission
+
+    if check_permission("camera").state != PermissionState.GRANTED:
+        return []
     try:
         import cv2  # type: ignore[import-not-found]
     except Exception:
