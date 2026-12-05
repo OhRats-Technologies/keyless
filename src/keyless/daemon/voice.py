@@ -28,8 +28,8 @@ from keyless.models.providers.selection import resolve_gaze_vlm_role, resolve_te
 from keyless.platform.base import DisplayLayout
 from keyless.platform.router import current_host
 from keyless.routing.dispatcher import VoiceCommandRouter
-from keyless.routing.gaze_clicker import GazeVLMClicker
 from keyless.routing.llm import LLMAgent
+from keyless.targeting import LlmGrounding, TargetingService
 from keyless.vision.ui_detector import GazeUIDetector
 from keyless.voice.stt.factory import SttModelMissing, create_stt_engine
 
@@ -167,7 +167,7 @@ class VoiceChain:
         self._ptt = None
         self._earcons = Earcons(enabled=lambda: AppConfig.load().sound_effects)
         self._vlm_provider = None
-        self._vlm_clicker: GazeVLMClicker | None = None
+        self._targeting: TargetingService | None = None
         self._browser_runtime = None
         self._dispatcher = self._build_router(recording)
 
@@ -188,23 +188,27 @@ class VoiceChain:
             else:
                 vlm_enabled = True
                 browser_vision = role.provider
-                # Local Ollama keeps the strict JSON-schema path in GazeVLMClicker.
+                # Local Ollama keeps the strict JSON-schema path in LlmGrounding.
                 from keyless.models.providers.ollama import OllamaProvider
 
                 if not isinstance(role.provider, OllamaProvider):
                     self._vlm_provider = role.provider
 
-        self._vlm_clicker = GazeVLMClicker(
+        self._targeting = TargetingService(
             detector=GazeUIDetector(),
-            model_name=self.config.gaze_vlm_model,
-            layout=self.layout,
-            crop_w=self.config.gaze_crop_w,
-            crop_h=self.config.gaze_crop_h,
-            keyword_threshold=self.config.gaze_keyword_threshold,
-            firefox_bridge=self.bridge,
+            dom_bridge=self.bridge,
             desktop_atspi=desktop_bridge(),
-            vlm_provider=self._vlm_provider,
-            enable_vlm=vlm_enabled,
+            layout=self.layout,
+            crop=(self.config.gaze_crop_w, self.config.gaze_crop_h),
+            keyword_threshold=self.config.gaze_keyword_threshold,
+            llm=(
+                LlmGrounding(
+                    model_name=self.config.gaze_vlm_model,
+                    provider=self._vlm_provider,
+                )
+                if vlm_enabled
+                else None
+            ),
         )
         if vlm_enabled:
             self._warm_vlm_async()
@@ -229,7 +233,7 @@ class VoiceChain:
             llm_agent=llm,
             gaze_provider=gaze_provider,
             dictate_unprefixed=self._dictate_unprefixed,
-            gaze_vlm_clicker=self._vlm_clicker,
+            targeting=self._targeting,
             gaze_state_provider=self.hub.vlm_state if self.enable_vision else None,
             on_before_click=None,
             firefox_bridge=self.bridge,
@@ -244,11 +248,11 @@ class VoiceChain:
         )
 
     def _warm_vlm_async(self) -> None:
-        clicker = self._vlm_clicker
+        targeting = self._targeting
 
         def warm() -> None:
-            assert clicker is not None
-            if not clicker.warm_model_in_vram():
+            assert targeting is not None
+            if not targeting.warm_model():
                 self.console.print(
                     f"[yellow]Warning: VLM '{self.config.gaze_vlm_model}' warmup failed. "
                     "Tier-0 DOM & Tier-1 OCR still active.[/yellow]"
@@ -300,14 +304,13 @@ class VoiceChain:
             self.console.print(f"[yellow]TTS unavailable: {exc}[/yellow]")
 
     def _prewarm(self) -> None:
-        if self._vlm_clicker is None:
+        if self._targeting is None:
             return
         state = self.hub.vlm_state()
         if state is not None:
-            self._vlm_clicker.on_speech_start_prewarm(state[0], state[1], state[2])
+            self._targeting.prewarm((state[0], state[1]))
         else:
-            x, y = self.hub.current_xy()
-            self._vlm_clicker.on_speech_start_prewarm(x, y, None)
+            self._targeting.prewarm(self.hub.current_xy())
 
     def _start_always_on(self) -> None:
         transcript_path = current_paths().transcript_path
@@ -450,8 +453,8 @@ class VoiceChain:
             self._audio_svc.stop()
         if self._vlm_provider is not None:
             self._vlm_provider.close()
-        if self._vlm_clicker is not None:
-            self._vlm_clicker.shutdown()
+        if self._targeting is not None:
+            self._targeting.close()
         if self._browser_runtime is not None:
             self._browser_runtime.shutdown()
 
