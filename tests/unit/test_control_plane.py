@@ -109,26 +109,42 @@ def test_control_plane_setup_is_engine_owned(tmp_path: Path) -> None:
         server.stop()
 
 
-def test_control_plane_model_download_is_engine_owned(tmp_path: Path, monkeypatch) -> None:
+def test_control_plane_model_download_is_engine_owned(tmp_path: Path) -> None:
     import threading
     import urllib.error
     import urllib.request
+    from collections.abc import Callable
 
     from keyless.config.paths import default_paths
     from keyless.ipc.control import ControlServer
-    from keyless.models import downloader
+    from keyless.ipc.model_jobs import (
+        DownloadView,
+        ModelAssetView,
+        ModelJobService,
+    )
 
     started = threading.Event()
     release = threading.Event()
 
-    def fake_download(asset, **kwargs):  # type: ignore[no-untyped-def]
+    def asset() -> ModelAssetView:
+        return ModelAssetView(
+            id="parakeet-tdt-0.6b-v3",
+            name="Parakeet",
+            size=4096,
+            state="absent",
+            ready=False,
+            selected="parakeet-tdt-0.6b-v3",
+        )
+
+    def fake_download(
+        progress: Callable[[DownloadView], None], cancel: threading.Event
+    ) -> None:
         started.set()
         release.wait(5)
-        return object()
 
-    monkeypatch.setattr(downloader, "download_asset", fake_download)
+    service = ModelJobService(asset=asset, download=fake_download)
     paths = default_paths(env={}, platform_name="linux", home=tmp_path)
-    server = ControlServer(paths=paths)
+    server = ControlServer(paths=paths, model_service=service)
     port = server.start(port=0)
 
     def post(route: str) -> tuple[int, dict]:

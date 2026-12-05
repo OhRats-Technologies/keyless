@@ -6,20 +6,88 @@ import json
 import os
 import struct
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from multiprocessing import shared_memory
 from pathlib import Path
+from typing import Any
 
 SHM_NAME = "keyless_gaze_v1"
-# Layout: uint64 seq, double x, double y, uint32 flags, uint32 reserved, uint64 timestamp_ns
-_STRUCT = struct.Struct("=QddIIQ")
-SHM_SIZE = _STRUCT.size  # 32 bytes
+LAYOUT_VERSION = 1
 
 FLAG_FACE_DETECTED = 1 << 0
 FLAG_BLINKING = 1 << 1
 FLAG_SACCADE_JUMP = 1 << 2
 FLAG_PTT_ACTIVE = 1 << 3
 FLAG_DEV_MONITOR_BORDER = 1 << 4
+
+
+@dataclass(frozen=True)
+class Field:
+    """One field of the shared segment; ``code`` is a ``struct`` format char."""
+
+    name: str
+    code: str
+
+    @property
+    def size(self) -> int:
+        return struct.calcsize("=" + self.code)
+
+
+@dataclass(frozen=True)
+class SharedMemoryLayout:
+    """The frozen binary layout of the gaze segment, offsets included.
+
+    Bump ``version`` (and the segment name) for any field, order or width
+    change: readers alias the segment without a handshake, so the format is
+    part of the IPC wire contract.
+    """
+
+    name: str
+    version: int
+    fields: tuple[Field, ...]
+    struct: struct.Struct = field(init=False, repr=False, compare=False)
+    offsets: dict[str, int] = field(init=False, repr=False, compare=False)
+    size: int = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        offsets: dict[str, int] = {}
+        offset = 0
+        for item in self.fields:
+            offsets[item.name] = offset
+            offset += item.size
+        object.__setattr__(self, "offsets", offsets)
+        object.__setattr__(
+            self, "struct", struct.Struct("=" + "".join(f.code for f in self.fields))
+        )
+        object.__setattr__(self, "size", offset)
+
+    def offset(self, name: str) -> int:
+        return self.offsets[name]
+
+    def pack(self, values: dict[str, Any]) -> bytes:
+        return self.struct.pack(*(values[item.name] for item in self.fields))
+
+    def unpack(self, buffer: Any) -> dict[str, Any]:
+        unpacked = self.struct.unpack_from(buffer, 0)
+        return {item.name: value for item, value in zip(self.fields, unpacked)}
+
+    def pack_into(self, buffer: Any, values: dict[str, Any]) -> None:
+        self.struct.pack_into(buffer, 0, *(values[item.name] for item in self.fields))
+
+
+GAZE_STATE_LAYOUT = SharedMemoryLayout(
+    name=SHM_NAME,
+    version=LAYOUT_VERSION,
+    fields=(
+        Field("seq", "Q"),
+        Field("x", "d"),
+        Field("y", "d"),
+        Field("flags", "I"),
+        Field("reserved", "I"),
+        Field("timestamp_ns", "Q"),
+    ),
+)
+SHM_SIZE = GAZE_STATE_LAYOUT.size
 
 
 @dataclass(frozen=True)
@@ -59,9 +127,20 @@ class SharedGazeWriter:
         # Odd sequence number marks write-in-progress; even marks committed state.
         odd_seq = self._seq + 1
         even_seq = self._seq + 2
-        struct.pack_into("=Q", self._buf, 0, odd_seq)
-        _STRUCT.pack_into(self._buf, 0, odd_seq, float(x), float(y), int(flags), 0, ts)
-        struct.pack_into("=Q", self._buf, 0, even_seq)
+        seq_offset = GAZE_STATE_LAYOUT.offset("seq")
+        struct.pack_into("=Q", self._buf, seq_offset, odd_seq)
+        GAZE_STATE_LAYOUT.pack_into(
+            self._buf,
+            {
+                "seq": odd_seq,
+                "x": float(x),
+                "y": float(y),
+                "flags": int(flags),
+                "reserved": 0,
+                "timestamp_ns": ts,
+            },
+        )
+        struct.pack_into("=Q", self._buf, seq_offset, even_seq)
         self._seq = even_seq
 
         if self.json_snapshot_path is not None and (ts - self._last_json_ns) >= 33_000_000:
@@ -105,14 +184,21 @@ class SharedGazeReader:
 
     def read(self, max_retries: int = 8) -> GazeState | None:
         """Read a consistent snapshot; returns None if writer is mid-update beyond retries."""
+        seq_offset = GAZE_STATE_LAYOUT.offset("seq")
         for _ in range(max_retries):
-            seq1 = struct.unpack_from("=Q", self._buf, 0)[0]
+            seq1 = struct.unpack_from("=Q", self._buf, seq_offset)[0]
             if seq1 & 1:
                 continue
-            seq_a, x, y, flags, _, ts = _STRUCT.unpack_from(self._buf, 0)
-            seq2 = struct.unpack_from("=Q", self._buf, 0)[0]
-            if seq_a == seq1 == seq2:
-                return GazeState(x=x, y=y, flags=flags, timestamp_ns=ts, seq=seq2)
+            values = GAZE_STATE_LAYOUT.unpack(self._buf)
+            seq2 = struct.unpack_from("=Q", self._buf, seq_offset)[0]
+            if values["seq"] == seq1 == seq2:
+                return GazeState(
+                    x=values["x"],
+                    y=values["y"],
+                    flags=values["flags"],
+                    timestamp_ns=values["timestamp_ns"],
+                    seq=seq2,
+                )
         return None
 
     def close(self) -> None:

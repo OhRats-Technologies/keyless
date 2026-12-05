@@ -24,10 +24,34 @@ def _paths(tmp_path: Path):
     return paths
 
 
+class _ModelService:
+    def snapshot(self) -> dict[str, object]:
+        return {
+            "id": "parakeet-tdt-0.6b-v3",
+            "name": "Parakeet",
+            "display_name": "Parakeet",
+            "size": 1,
+            "state": "absent",
+            "ready": False,
+            "selected": "parakeet-tdt-0.6b-v3",
+            "job": None,
+        }
+
+    def start_download(self) -> dict[str, object]:
+        return {"started": False, "busy": False}
+
+    def cancel_download(self) -> dict[str, object]:
+        return {"cancelled": False}
+
+
+def _doctor() -> dict[str, object]:
+    return {"capabilities": {"capabilities": {}}, "cameras": [], "audio": {"inputs": []}}
+
+
 @pytest.fixture()
 def control(tmp_path: Path):
     paths = _paths(tmp_path)
-    srv = ControlServer(paths=paths)
+    srv = ControlServer(paths=paths, model_service=_ModelService(), doctor=_doctor)
     controller = NullController()
     srv.controller = controller
     port = srv.start(host="127.0.0.1", port=0)
