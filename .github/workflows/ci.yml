@@ -33,6 +33,17 @@ jobs:
       - name: Compile all modules
         run: uv run --python 3.13 python -m compileall -q src
 
+  web-and-extension:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - name: Typecheck and build Web UI
+        run: ./scripts/build-web.sh
+      - name: Typecheck and build Browser Extension
+        run: ./scripts/build-extension.sh
+
   package-structure:
     runs-on: ubuntu-latest
     timeout-minutes: 15

@@ -1,7 +1,7 @@
 [project]
 name = "keyless"
 version = "0.1.2"
-description = "Experimental local-first desktop control (Linux): voice/AI control today, stereo-gaze target intent under research"
+description = "Local-first desktop control for Linux and macOS: voice/AI control, cross-browser DOM automation, and target-level gaze intent"
 readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
