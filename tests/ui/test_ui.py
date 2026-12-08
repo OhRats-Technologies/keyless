@@ -460,3 +460,50 @@ def test_commands_help_dialog_and_search(qapp, tmp_path: Path) -> None:
     finally:
         window.shutdown()
         window.close()
+
+
+def test_silent_mode_quick_toggle_syncs_home_settings_and_tray(qapp, tmp_path: Path) -> None:
+    from keyless.ui.app import MainWindow
+    from keyless.ui.tray import Tray
+
+    paths = _paths(tmp_path)
+    window = MainWindow(
+        paths=paths,
+        config=AppConfig(),
+        controller=NullController(),
+        theme=ThemeName.LIGHT,
+        enable_previews=False,
+    )
+    tray = Tray(
+        window=window,
+        on_open=window.present_window,
+        on_pause=window.home.toggle,
+        on_silent_toggle=window.set_silent_mode,
+        on_quit=lambda: None,
+        on_calibrate=window.launch_calibration,
+        silent_mode=window.config.silent_blink_mode,
+    )
+    window.tray = tray
+    try:
+        assert not window.home.silent_button.isChecked()
+        assert not tray.silent_action.isChecked()
+        assert window.settings.head_gestures.isHidden()
+
+        # Quick toggle from Home button
+        window.home.silent_button.click()
+        assert window.config.silent_blink_mode is True
+        assert window.home.silent_button.isChecked()
+        assert tray.silent_action.isChecked()
+        assert window.settings.silent_mode.isChecked()
+        assert not window.settings.head_gestures.isHidden()
+        assert AppConfig.load(paths.settings_path).silent_blink_mode is True
+
+        # Quick toggle off from Tray menu
+        tray.silent_action.setChecked(False)
+        assert window.config.silent_blink_mode is False
+        assert not window.home.silent_button.isChecked()
+        assert not window.settings.silent_mode.isChecked()
+        assert AppConfig.load(paths.settings_path).silent_blink_mode is False
+    finally:
+        window.shutdown()
+        window.close()

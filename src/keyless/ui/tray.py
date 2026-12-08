@@ -49,24 +49,31 @@ class Tray:
         window: object | None = None,
         on_open: Callable[[], None] | None = None,
         on_pause: Callable[[], None] | None = None,
+        on_silent_toggle: Callable[[bool], None] | None = None,
         on_quit: Callable[[], None] | None = None,
         on_calibrate: Callable[[], None] | None = None,
+        silent_mode: bool = False,
     ) -> None:
         self.icon = QSystemTrayIcon(make_icon())
         self.icon.setToolTip("Keyless: stopped")
         self.menu = QMenu()
         self.open_action = QAction("Open Keyless", self.menu)
         self.pause_action = QAction("Pause", self.menu)
+        self.silent_action = QAction("Silent mode (blink & head)", self.menu)
+        self.silent_action.setCheckable(True)
+        self.silent_action.setChecked(bool(silent_mode))
         self.calibrate_action = QAction("Calibrate", self.menu)
         self.update_action = QAction("Update available…", self.menu)
         self.update_action.setVisible(False)
         self.quit_action = QAction("Quit", self.menu)
         self.open_action.triggered.connect(on_open or (lambda: None))
         self.pause_action.triggered.connect(on_pause or (lambda: None))
+        self.silent_action.toggled.connect(on_silent_toggle or (lambda _checked: None))
         self.calibrate_action.triggered.connect(on_calibrate or (lambda: None))
         self.quit_action.triggered.connect(on_quit or (lambda: None))
         self.menu.addAction(self.open_action)
         self.menu.addAction(self.pause_action)
+        self.menu.addAction(self.silent_action)
         self.menu.addSeparator()
         self.menu.addAction(self.calibrate_action)
         self.menu.addAction(self.update_action)
@@ -74,6 +81,7 @@ class Tray:
         self.menu.addAction(self.quit_action)
         self.icon.setContextMenu(self.menu)
         self._window = window
+        self._silent_mode = bool(silent_mode)
 
     def available(self) -> bool:
         return QSystemTrayIcon.isSystemTrayAvailable()
@@ -94,10 +102,18 @@ class Tray:
             if callable(show):
                 show()
 
-    def set_state(self, state: SessionState, detail: str = "") -> None:
+    def set_silent_mode(self, enabled: bool) -> None:
+        self._silent_mode = bool(enabled)
+        self.silent_action.blockSignals(True)
+        self.silent_action.setChecked(self._silent_mode)
+        self.silent_action.blockSignals(False)
+
+    def set_state(self, state: SessionState, detail: str = "", *, silent_mode: bool | None = None) -> None:
+        if silent_mode is not None:
+            self.set_silent_mode(silent_mode)
         labels = {
             SessionState.STOPPED: "stopped",
-            SessionState.LISTENING: "listening",
+            SessionState.LISTENING: "silent mode" if self._silent_mode else "listening",
             SessionState.PAUSED: "paused",
             SessionState.ERROR: "error",
         }

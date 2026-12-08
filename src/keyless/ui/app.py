@@ -180,10 +180,18 @@ class HomePanel(QWidget):
         self.transcript_button.setCheckable(True)
         self.transcript_button.clicked.connect(self._toggle_transcript)
 
+        self.silent_button = QPushButton("Silent mode")
+        self.silent_button.setCheckable(True)
+        self.silent_button.setToolTip(
+            "Use long blink + head angles with screen-aware AI (mic and TTS off)"
+        )
+        self.silent_button.clicked.connect(self._toggle_silent_mode)
+
         overlay_row = QHBoxLayout()
         overlay_row.setSpacing(10)
         overlay_row.addWidget(self.cursor_button)
         overlay_row.addWidget(self.transcript_button)
+        overlay_row.addWidget(self.silent_button)
         overlay_row.addStretch(1)
         controls.layout.addLayout(overlay_row)
 
@@ -269,10 +277,18 @@ class HomePanel(QWidget):
         status = self.window.controller.status
         self.status_dot.setStyleSheet(f"background: {self._dot_color(status.state)}; border-radius: 5px;")
 
+        silent_on = bool(getattr(self.window.config, "silent_blink_mode", False))
         if status.state is SessionState.LISTENING:
-            self.state_label.setText("Listening")
-            self.headline.setText("Listening.")
-            self.detail.setText("Gaze and voice are active. Everything stays on this device.")
+            if silent_on:
+                self.state_label.setText("Silent mode")
+                self.headline.setText("Silent mode.")
+                self.detail.setText(
+                    "Mic and TTS are off. Long blink: Yes · Head L: Reconsider · Head R: Navigate · Head U/D: Scroll."
+                )
+            else:
+                self.state_label.setText("Listening")
+                self.headline.setText("Listening.")
+                self.detail.setText("Gaze and voice are active. Everything stays on this device.")
             self.primary.setText("Pause")
         elif status.state is SessionState.PAUSED:
             self.state_label.setText("Paused")
@@ -293,11 +309,15 @@ class HomePanel(QWidget):
             self.state_label.setText("Ready" if calibrated else "Needs calibration")
             self.headline.setText("Ready." if calibrated else "Calibrate to start.")
             self.detail.setText(
-                "Start listening when you're ready."
+                (
+                    "Silent mode is armed (mic & TTS off). Start when you're ready."
+                    if silent_on
+                    else "Start listening when you're ready."
+                )
                 if calibrated
                 else "Run a quick calibration so eye tracking knows your screen."
             )
-            self.primary.setText("Start listening")
+            self.primary.setText("Start silent mode" if silent_on else "Start listening")
 
         if status.state is not SessionState.ERROR:
             self.error_actions.setVisible(False)
@@ -339,11 +359,22 @@ class HomePanel(QWidget):
         self.window.primary_action = self.primary
         self._sync_cursor_controls()
         self._sync_transcript_controls()
+        self._sync_silent_controls()
 
     def _toggle_eye_mouse(self, checked: bool) -> None:
         self.window.config.gaze_cursor_control = checked
         self.window.config.save(self.window.paths.settings_path)
         self.window.apply_live_config_change()
+
+    def _toggle_silent_mode(self, checked: bool) -> None:
+        self.window.set_silent_mode(checked)
+
+    def _sync_silent_controls(self) -> None:
+        enabled = bool(getattr(self.window.config, "silent_blink_mode", False))
+        self.silent_button.blockSignals(True)
+        self.silent_button.setChecked(enabled)
+        self.silent_button.blockSignals(False)
+        self.silent_button.setText("Silent mode: On" if enabled else "Silent mode")
 
     def _toggle_cursor(self, checked: bool) -> None:
         if checked:
@@ -602,9 +633,24 @@ class MainWindow(QMainWindow):
             self._display_layout = get_display_layout()
         return self._display_layout
 
+    def set_silent_mode(self, enabled: bool) -> None:
+        """Quick-toggle public silent mode (long blink + head angles, mic & TTS off)."""
+        enabled = bool(enabled)
+        self.config.silent_blink_mode = enabled
+        if enabled:
+            self.config.transcript_overlay = True
+            if not self.transcript_overlay.running:
+                self.transcript_overlay.start()
+        self.config.save(self.paths.settings_path)
+        self.settings.refresh()
+        self.apply_live_config_change()
+
     def apply_live_config_change(self) -> None:
         self.config = AppConfig.load(self.paths.settings_path)
+        if self.config.silent_blink_mode and not self.transcript_overlay.running:
+            self.transcript_overlay.start()
         self.home.refresh()
+        self.refresh_tray()
         if self.controller.status.state is SessionState.LISTENING:
             self._restart_timer.start()
 
@@ -819,7 +865,11 @@ class MainWindow(QMainWindow):
     def refresh_tray(self) -> None:
         if self.tray is not None:
             status = self.controller.status
-            self.tray.set_state(status.state, status.detail)
+            self.tray.set_state(
+                status.state,
+                status.detail,
+                silent_mode=bool(getattr(self.config, "silent_blink_mode", False)),
+            )
 
     def present_window(self) -> None:
         """Bring the existing window forward (used by tray & single-instance activation)."""
@@ -930,8 +980,10 @@ def run_ui(
         window=window,
         on_open=window.present_window,
         on_pause=window.home.toggle,
+        on_silent_toggle=window.set_silent_mode,
         on_quit=app.quit,
         on_calibrate=window.launch_calibration,
+        silent_mode=bool(getattr(window.config, "silent_blink_mode", False)),
     )
     if tray.start():
         window.tray = tray

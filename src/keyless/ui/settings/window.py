@@ -348,6 +348,31 @@ class SettingsPanel(QWidget):
         self.share_camera.toggled.connect(self._auto_save)
         gform.addRow("", self.share_camera)
 
+        self.silent_mode = QCheckBox("Silent mode (long blink + head angles, mic & TTS off)")
+        self.silent_mode.setChecked(bool(getattr(self.config, "silent_blink_mode", False)))
+        self.silent_mode.toggled.connect(self._on_silent_mode_toggled)
+        gform.addRow("", self.silent_mode)
+
+        self.head_gestures = QCheckBox("Head angles (L: Reconsider, R: Navigate, U/D: Scroll)")
+        self.head_gestures.setChecked(bool(getattr(self.config, "head_gestures_enabled", True)))
+        self.head_gestures.toggled.connect(self._auto_save)
+        gform.addRow("", self.head_gestures)
+
+        self.silent_dwell = QCheckBox("Auto-propose actions when gaze settles on a new area")
+        self.silent_dwell.setChecked(float(getattr(self.config, "blink_dwell_propose_ms", 1100.0)) > 0.0)
+        self.silent_dwell.toggled.connect(self._auto_save)
+        gform.addRow("", self.silent_dwell)
+
+        self.head_invert_yaw = QCheckBox("Invert head left/right")
+        self.head_invert_yaw.setChecked(bool(getattr(self.config, "head_invert_yaw", False)))
+        self.head_invert_yaw.toggled.connect(self._auto_save)
+        gform.addRow("", self.head_invert_yaw)
+
+        self.head_invert_pitch = QCheckBox("Invert head up/down")
+        self.head_invert_pitch.setChecked(bool(getattr(self.config, "head_invert_pitch", False)))
+        self.head_invert_pitch.toggled.connect(self._auto_save)
+        gform.addRow("", self.head_invert_pitch)
+
         gaze_card.layout.addLayout(gform)
 
         calib_row = QHBoxLayout()
@@ -610,8 +635,17 @@ class SettingsPanel(QWidget):
 
     def refresh(self) -> None:
         self._loading = True
+        if self.paths.settings_path.exists():
+            self.config = AppConfig.load(self.paths.settings_path)
+        self.eye_mouse.setChecked(self.config.gaze_cursor_control)
+        self.silent_mode.setChecked(bool(getattr(self.config, "silent_blink_mode", False)))
+        self.head_gestures.setChecked(bool(getattr(self.config, "head_gestures_enabled", True)))
+        self.silent_dwell.setChecked(float(getattr(self.config, "blink_dwell_propose_ms", 1100.0)) > 0.0)
+        self.head_invert_yaw.setChecked(bool(getattr(self.config, "head_invert_yaw", False)))
+        self.head_invert_pitch.setChecked(bool(getattr(self.config, "head_invert_pitch", False)))
         self._refresh_cameras()
         self._sync_hotkey_visibility()
+        self._sync_silent_visibility()
         self._sync_ai_visibility()
 
         report = stt_report(self.config, paths=self.paths)
@@ -647,6 +681,17 @@ class SettingsPanel(QWidget):
         show_ptt = not self.always_on.isChecked()
         self.hotkey_label.setVisible(show_ptt)
         self.hotkey.setVisible(show_ptt)
+
+    def _sync_silent_visibility(self) -> None:
+        show_silent = self.silent_mode.isChecked()
+        self.head_gestures.setVisible(show_silent)
+        self.silent_dwell.setVisible(show_silent)
+        self.head_invert_yaw.setVisible(show_silent)
+        self.head_invert_pitch.setVisible(show_silent)
+
+    def _on_silent_mode_toggled(self) -> None:
+        self._sync_silent_visibility()
+        self._auto_save()
 
     def _sync_ai_visibility(self) -> None:
         kind = str(self.provider_kind.currentData() or "auto")
@@ -973,6 +1018,17 @@ class SettingsPanel(QWidget):
         cfg.gaze_online_ekf = self.online_adapt.isChecked()
         cfg.gaze_online_chase = self.online_adapt.isChecked()
         cfg.camera_backend = "pipewire" if self.share_camera.isChecked() else "v4l2"
+        cfg.silent_blink_mode = self.silent_mode.isChecked()
+        if cfg.silent_blink_mode:
+            cfg.transcript_overlay = True
+        cfg.head_gestures_enabled = self.head_gestures.isChecked()
+        if self.silent_dwell.isChecked():
+            if cfg.blink_dwell_propose_ms <= 0.0:
+                cfg.blink_dwell_propose_ms = 1100.0
+        else:
+            cfg.blink_dwell_propose_ms = 0.0
+        cfg.head_invert_yaw = self.head_invert_yaw.isChecked()
+        cfg.head_invert_pitch = self.head_invert_pitch.isChecked()
         if self.cam_mode.isVisible():
             cfg.camera_mode = str(self.cam_mode.currentData() or "auto")
         if self.cam1.currentData():

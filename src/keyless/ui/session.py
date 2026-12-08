@@ -221,9 +221,11 @@ class DaemonController:
         try:
             from keyless.config.schema import AppConfig
 
-            backend = AppConfig.load(self.paths.settings_path).camera_backend
-            if backend == "pipewire" and "--camera-backend" not in args:
+            cfg = AppConfig.load(self.paths.settings_path)
+            if cfg.camera_backend == "pipewire" and "--camera-backend" not in args:
                 args.extend(["--camera-backend", "pipewire"])
+            if cfg.silent_blink_mode and "--silent" not in args and "--no-silent" not in args:
+                args.append("--silent")
         except Exception:
             pass
         try:
