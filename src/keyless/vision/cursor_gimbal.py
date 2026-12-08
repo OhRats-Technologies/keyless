@@ -44,6 +44,8 @@ class GimbalStepResult:
     rel_dy: float
     stereo_feat: np.ndarray | None = None
     yaw_deg: float = 0.0
+    blink_left: float = 0.0
+    blink_right: float = 0.0
 
 
 class GazeGimbalController:
@@ -340,6 +342,8 @@ def run_vision_loop(
     last_seq2 = -1
     last_face_detected = False
     last_blinking = False
+    last_blink_left = 0.0
+    last_blink_right = 0.0
     last_stereo_feat: np.ndarray | None = None
     last_yaw_deg = 0.0
     tick_period = 1.0 / 60.0
@@ -379,6 +383,10 @@ def run_vision_loop(
                     yaws = [math.degrees(o.yaw) for o in (o1, o2) if o is not None]
                     if yaws:
                         last_yaw_deg = sum(yaws) / len(yaws)
+                    blink_lefts = [float(o.blink_left) for o in (o1, o2) if o is not None]
+                    blink_rights = [float(o.blink_right) for o in (o1, o2) if o is not None]
+                    last_blink_left = sum(blink_lefts) / len(blink_lefts) if blink_lefts else 0.0
+                    last_blink_right = sum(blink_rights) / len(blink_rights) if blink_rights else 0.0
                     last_blinking = (
                         (o1 is not None and o1.max_blink >= config.blink_threshold)
                         or (o2 is not None and o2.max_blink >= config.blink_threshold)
@@ -419,6 +427,8 @@ def run_vision_loop(
                 )
                 step.stereo_feat = last_stereo_feat
                 step.yaw_deg = last_yaw_deg
+                step.blink_left = last_blink_left
+                step.blink_right = last_blink_right
                 shm_writer.write(step.cursor_x, step.cursor_y, step.flags)
                 if on_step is not None:
                     on_step(step)

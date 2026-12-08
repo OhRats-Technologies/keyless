@@ -19,6 +19,7 @@ from keyless.ipc.transcript import TranscriptState, read_transcript
 from keyless.ui.theme.tokens import ThemeName, tokens_for
 
 TRANSCRIPT_TTL_S = 6.0
+SILENT_PROPOSAL_TTL_S = 15.0
 OVERLAY_WIDTH = 760
 OVERLAY_MARGIN = 46
 
@@ -45,6 +46,7 @@ class TranscriptOverlay(QWidget):
         initial = read_transcript(self.path)
         self._last_seq = initial.seq if initial is not None else 0
         self._shown_at = 0.0
+        self._current_ttl_s = TRANSCRIPT_TTL_S
         self._tokens = tokens_for(ThemeName.DARK)
 
         flags = (
@@ -104,10 +106,16 @@ class TranscriptOverlay(QWidget):
             if state.age_s <= 8.0:
                 self._show_text(state, now)
             self._last_seq = state.seq
-        if self.isVisible() and now - self._shown_at > TRANSCRIPT_TTL_S:
+        if self.isVisible() and now - self._shown_at > self._current_ttl_s:
             self.hide()
 
     def _show_text(self, state: TranscriptState, now: float) -> None:
+        if state.source == "silent_blink":
+            self.eyebrow.setText("Silent mode · Blink control")
+            self._current_ttl_s = SILENT_PROPOSAL_TTL_S
+        else:
+            self.eyebrow.setText("Live captions")
+            self._current_ttl_s = TRANSCRIPT_TTL_S
         self.text.setText(state.text)
         self.text.adjustSize()
         metrics = self.text.fontMetrics()

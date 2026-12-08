@@ -29,6 +29,13 @@ from keyless.router.dispatcher import VoiceCommandRouter
 from keyless.router.gaze_vlm_clicker import GazeVLMClicker
 from keyless.models.providers.roles import resolve_gaze_vlm_role, resolve_text_role
 from keyless.routing.llm import LLMAgent
+from keyless.routing.silent_assistant import SilentBlinkAssistant, collect_screen_state
+from keyless.vision.blink_gestures import (
+    BlinkEvent,
+    BlinkGestureConfig,
+    BlinkGestureDetector,
+    GazeDwellTracker,
+)
 from keyless.voice.stt.factory import SttModelMissing, create_stt_engine
 from keyless.vision.calibrator import (
     StereoGazeModel,
@@ -92,9 +99,13 @@ def run_combined_daemon(
     dry_run: bool = False,
     duration_sec: float | None = None,
     console: Console | None = None,
+    silent_blink: bool | None = None,
 ) -> None:
-    """Run vision gaze tracking, acoustic pop-click, and voice STT in one process."""
+    """Run vision gaze tracking, acoustic pop-click, voice STT, and/or silent blink mode."""
     out = console or Console()
+    silent_mode = bool(config.silent_blink_mode if silent_blink is None else silent_blink)
+    if silent_mode and not enable_vision:
+        raise ValueError("Silent blink mode requires vision to be enabled.")
     if not enable_vision and not enable_audio:
         raise ValueError("At least one of vision or audio must be enabled.")
 
@@ -120,12 +131,23 @@ def run_combined_daemon(
     active_tracker: GeoGazeTracker | None = None
     firefox_bridge: FirefoxDOMBridge | None = None
 
+    blink_detector: BlinkGestureDetector | None = None
+    dwell_tracker: GazeDwellTracker | None = None
+    silent_queue: queue.Queue[tuple[str, object]] = queue.Queue(maxsize=16)
+
+    def _enqueue_silent(kind: str, payload: object) -> None:
+        try:
+            silent_queue.put_nowait((kind, payload))
+        except queue.Full:
+            pass
+
     def _on_vision_step(step: GimbalStepResult) -> None:
         nonlocal latest_gaze, latest_vlm_state, latest_attention
+        face_visible = bool(step.flags & FLAG_FACE_DETECTED)
         with latest_gaze_lock:
             latest_gaze = (step.cursor_x, step.cursor_y)
             latest_vlm_state = (step.gaze_x, step.gaze_y, step.stereo_feat)
-            latest_attention = (bool(step.flags & FLAG_FACE_DETECTED), float(step.yaw_deg))
+            latest_attention = (face_visible, float(step.yaw_deg))
         if firefox_bridge is not None and firefox_bridge.is_connected:
             mon = monitor_at_point(layout, step.gaze_x, step.gaze_y)
             firefox_bridge.broadcast_gaze(
@@ -136,6 +158,30 @@ def run_combined_daemon(
                 mon_w=mon.width,
                 mon_h=mon.height,
             )
+        if blink_detector is not None:
+            now_s = time.monotonic()
+            gaze_xy = (float(step.gaze_x), float(step.gaze_y))
+            ev = blink_detector.update(
+                step.blink_left,
+                step.blink_right,
+                now_s,
+                face_detected=face_visible,
+                gaze_xy=gaze_xy,
+            )
+            if ev is not None:
+                _enqueue_silent("blink", ev)
+                if dwell_tracker is not None:
+                    dwell_tracker.note_emitted(gaze_xy, now_s)
+            elif dwell_tracker is not None:
+                is_blinking = max(step.blink_left, step.blink_right) >= config.blink_threshold
+                dwelled = dwell_tracker.update(
+                    gaze_xy,
+                    now_s,
+                    face_detected=face_visible,
+                    is_blinking=is_blinking,
+                )
+                if dwelled is not None:
+                    _enqueue_silent("dwell", dwelled)
 
     def _inproc_gaze() -> tuple[float, float] | None:
         with latest_gaze_lock:
@@ -172,6 +218,7 @@ def run_combined_daemon(
     stt = None
     event_stop = threading.Event()
     event_thread: threading.Thread | None = None
+    silent_thread: threading.Thread | None = None
     vlm_clicker: GazeVLMClicker | None = None
     vlm_provider = None
     browser_runtime: BrowserRuntime | None = None
@@ -197,7 +244,12 @@ def run_combined_daemon(
                 f"[green]Firefox DOM bridge listening on ws://127.0.0.1:{firefox_bridge.bound_port}[/green]"
             )
 
-        if enable_audio:
+        desktop_atspi: LinuxDesktopAccessibilityBridge | None = None
+        router: VoiceCommandRouter | None = None
+        llm: LLMAgent | None = None
+        browser_vision_provider = None
+
+        if enable_audio or silent_mode:
             gaze_provider: Callable[[], tuple[float, float] | None] | None = (
                 _inproc_gaze if enable_vision else None
             )
@@ -209,7 +261,6 @@ def run_combined_daemon(
                     out.print("[dim]Vision loop not active; gaze coordinates unavailable.[/dim]")
 
             vlm_provider = None
-            browser_vision_provider = None
             detector = GazeUIDetector()
             desktop_atspi = LinuxDesktopAccessibilityBridge()
             vlm_enabled = False
@@ -322,6 +373,84 @@ def run_combined_daemon(
                         mon.x + mon.width * 0.5, mon.y + mon.height * 0.5, None
                     )
 
+        if silent_mode:
+            assert router is not None
+            transcript_path = current_paths().transcript_path
+            blink_detector = BlinkGestureDetector(
+                BlinkGestureConfig(
+                    close_threshold=config.blink_threshold,
+                    open_threshold=config.blink_open_threshold,
+                    require_both_eyes=config.blink_require_both_eyes,
+                    yes_min_ms=config.blink_yes_min_ms,
+                    yes_max_ms=config.blink_yes_max_ms,
+                    navigate_min_ms=config.blink_navigate_min_ms,
+                    navigate_max_ms=config.blink_navigate_max_ms,
+                    double_blink_gap_ms=config.blink_double_gap_ms,
+                )
+            )
+            if config.blink_dwell_propose_ms > 0:
+                dwell_tracker = GazeDwellTracker(dwell_ms=config.blink_dwell_propose_ms)
+
+            def _read_silent_screen() -> object:
+                return collect_screen_state(
+                    gaze_xy=_current_gaze_xy_fallback(),
+                    desktop_atspi=desktop_atspi,
+                    firefox_bridge=firefox_bridge,
+                    vlm_clicker=vlm_clicker,
+                    include_screenshot=bool(
+                        browser_vision_provider is not None
+                        and getattr(
+                            getattr(browser_vision_provider, "capabilities", None),
+                            "image_input",
+                            False,
+                        )
+                    ),
+                )
+
+            def _display_silent(text: str, source: str) -> None:
+                write_transcript(transcript_path, text, source=source)
+                out.print(f"[magenta][Silent][/magenta] {text}")
+
+            silent_assistant = SilentBlinkAssistant(
+                router=router,
+                state_reader=_read_silent_screen,
+                llm_agent=llm,
+                vlm_provider=browser_vision_provider,
+                on_display=_display_silent,
+            )
+            out.print(
+                "[green]Silent Blink Mode active[/green] "
+                "(Deliberate blink = Yes | Double blink = Reconsider | Hold blink = Navigate; mic/TTS muted)"
+            )
+
+            def _drain_silent_events() -> None:
+                while not event_stop.is_set():
+                    try:
+                        kind, payload = silent_queue.get(timeout=0.05)
+                    except queue.Empty:
+                        continue
+                    try:
+                        if kind == "blink" and isinstance(payload, BlinkEvent):
+                            outcome = silent_assistant.handle_blink(payload)
+                            out.print(
+                                f"[cyan]Blink ({payload.gesture.value}, {payload.duration_s * 1000:.0f}ms):[/cyan] "
+                                f"{outcome.detail}"
+                            )
+                        elif kind == "dwell" and isinstance(payload, tuple):
+                            silent_assistant.handle_dwell(payload)
+                    except Exception as exc:
+                        out.print(f"  -> [red]Silent mode error: {exc}[/red]")
+
+            silent_thread = threading.Thread(
+                target=_drain_silent_events,
+                name="silent-blink-assistant",
+                daemon=True,
+            )
+            silent_thread.start()
+
+        if enable_audio:
+            assert router is not None
+            assert llm is not None
             try:
                 stt = create_stt_engine(config).engine
             except SttModelMissing as exc:
@@ -331,7 +460,7 @@ def run_combined_daemon(
                 f"STT: {stt.status().name} ({stt.status().device}/{stt.status().compute_type})"
             )
 
-            if config.tts_enabled:
+            if config.tts_enabled and not silent_mode:
                 try:
                     from keyless.voice.tts import WoofSpeaker, tts_report
 
@@ -500,6 +629,8 @@ def run_combined_daemon(
             mouse_harvester.stop()
         if event_thread is not None and event_thread.is_alive():
             event_thread.join(timeout=1.0)
+        if silent_thread is not None and silent_thread.is_alive():
+            silent_thread.join(timeout=1.0)
         if active_listener is not None:
             active_listener.stop()
         if speaker is not None:

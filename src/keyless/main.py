@@ -326,6 +326,7 @@ def _apply_runtime_overrides(
     no_playwright_browser: bool = False,
     pop_peak: float | None = None,
     pop_rms: float | None = None,
+    silent: bool | None = None,
 ) -> AppConfig:
     if saccade_px is not None:
         cfg.saccade_threshold_px = saccade_px
@@ -381,6 +382,10 @@ def _apply_runtime_overrides(
         cfg.pop_min_peak = pop_peak
     if pop_rms is not None:
         cfg.pop_min_rms = pop_rms
+    if silent is not None:
+        cfg.silent_blink_mode = silent
+        if silent:
+            cfg.transcript_overlay = True
     return cfg
 
 
@@ -428,6 +433,11 @@ def run_all(
     pop_peak: float | None = typer.Option(None, help="Pop detector peak threshold"),
     pop_rms: float | None = typer.Option(None, help="Pop detector RMS threshold"),
     dictate_unprefixed: bool = typer.Option(False, help="Type unprefixed speech directly"),
+    silent: bool | None = typer.Option(
+        None,
+        "--silent/--no-silent",
+        help="Public silent blink mode (Yes/Reconsider/Navigate blinks + screen-aware LLM, no mic or TTS)",
+    ),
     no_vision: bool = typer.Option(False, help="Disable dual-camera gaze tracking"),
     no_audio: bool = typer.Option(False, help="Disable pop-click & voice STT"),
     dry_run: bool = typer.Option(False, help="Run without emitting /dev/uinput events"),
@@ -468,16 +478,19 @@ def run_all(
         no_playwright_browser=no_playwright_browser,
         pop_peak=pop_peak,
         pop_rms=pop_rms,
+        silent=silent,
     )
+    effective_audio = (not no_audio) and (not cfg.silent_blink_mode)
     run_combined_daemon(
         config=cfg,
         calib_path=calib_path,
         enable_vision=not no_vision,
-        enable_audio=not no_audio,
+        enable_audio=effective_audio,
         dictate_unprefixed=dictate_unprefixed,
         dry_run=dry_run,
         duration_sec=seconds,
         console=console,
+        silent_blink=cfg.silent_blink_mode,
     )
 
 

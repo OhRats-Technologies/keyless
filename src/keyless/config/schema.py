@@ -96,6 +96,16 @@ class AppConfig:
     firefox_bridge_port: int = 8765
     playwright_browser_enabled: bool = True
     playwright_auto_seed_firefox: bool = True
+    # Phase 4: Silent public blink mode (gaze + blinks + screen-aware LLM, no speech)
+    silent_blink_mode: bool = False
+    blink_require_both_eyes: bool = True
+    blink_open_threshold: float = 0.35
+    blink_yes_min_ms: float = 320.0
+    blink_yes_max_ms: float = 750.0
+    blink_navigate_min_ms: float = 800.0
+    blink_navigate_max_ms: float = 2200.0
+    blink_double_gap_ms: float = 480.0
+    blink_dwell_propose_ms: float = 1100.0
     # Phase 4: Local Underdog-Woof TTS & t3code-style update checks
     tts_enabled: bool = False
     tts_voice: str = "juno"
