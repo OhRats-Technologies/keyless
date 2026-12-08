@@ -35,6 +35,8 @@ from keyless.vision.blink_gestures import (
     BlinkGestureConfig,
     BlinkGestureDetector,
     GazeDwellTracker,
+    HeadGestureConfig,
+    HeadGestureDetector,
 )
 from keyless.voice.stt.factory import SttModelMissing, create_stt_engine
 from keyless.vision.calibrator import (
@@ -132,6 +134,7 @@ def run_combined_daemon(
     firefox_bridge: FirefoxDOMBridge | None = None
 
     blink_detector: BlinkGestureDetector | None = None
+    head_detector: HeadGestureDetector | None = None
     dwell_tracker: GazeDwellTracker | None = None
     silent_queue: queue.Queue[tuple[str, object]] = queue.Queue(maxsize=16)
 
@@ -158,27 +161,39 @@ def run_combined_daemon(
                 mon_w=mon.width,
                 mon_h=mon.height,
             )
-        if blink_detector is not None:
+        if blink_detector is not None or head_detector is not None:
             now_s = time.monotonic()
             gaze_xy = (float(step.gaze_x), float(step.gaze_y))
-            ev = blink_detector.update(
-                step.blink_left,
-                step.blink_right,
-                now_s,
-                face_detected=face_visible,
-                gaze_xy=gaze_xy,
-            )
+            is_blinking = max(step.blink_left, step.blink_right) >= config.blink_threshold
+            ev: BlinkEvent | None = None
+            if blink_detector is not None:
+                ev = blink_detector.update(
+                    step.blink_left,
+                    step.blink_right,
+                    now_s,
+                    face_detected=face_visible,
+                    gaze_xy=gaze_xy,
+                )
+            if ev is None and head_detector is not None:
+                ev = head_detector.update(
+                    step.yaw_deg,
+                    step.pitch_deg,
+                    now_s,
+                    face_detected=face_visible,
+                    is_blinking=is_blinking,
+                    gaze_xy=gaze_xy,
+                )
             if ev is not None:
                 _enqueue_silent("blink", ev)
                 if dwell_tracker is not None:
-                    dwell_tracker.note_emitted(gaze_xy, now_s)
+                    dwell_tracker.note_emitted(ev.gaze_xy or gaze_xy, now_s)
             elif dwell_tracker is not None:
-                is_blinking = max(step.blink_left, step.blink_right) >= config.blink_threshold
+                head_busy = head_detector is not None and head_detector.is_active
                 dwelled = dwell_tracker.update(
                     gaze_xy,
                     now_s,
                     face_detected=face_visible,
-                    is_blinking=is_blinking,
+                    is_blinking=(is_blinking or head_busy),
                 )
                 if dwelled is not None:
                     _enqueue_silent("dwell", dwelled)
@@ -381,6 +396,7 @@ def run_combined_daemon(
                     close_threshold=config.blink_threshold,
                     open_threshold=config.blink_open_threshold,
                     require_both_eyes=config.blink_require_both_eyes,
+                    enable_double_blink=config.blink_enable_double_blink,
                     yes_min_ms=config.blink_yes_min_ms,
                     yes_max_ms=config.blink_yes_max_ms,
                     navigate_min_ms=config.blink_navigate_min_ms,
@@ -388,6 +404,17 @@ def run_combined_daemon(
                     double_blink_gap_ms=config.blink_double_gap_ms,
                 )
             )
+            if config.head_gestures_enabled:
+                head_detector = HeadGestureDetector(
+                    HeadGestureConfig(
+                        yaw_threshold_deg=config.head_yaw_threshold_deg,
+                        pitch_threshold_deg=config.head_pitch_threshold_deg,
+                        min_hold_ms=config.head_gesture_min_ms,
+                        max_hold_ms=config.head_gesture_max_ms,
+                        invert_yaw=config.head_invert_yaw,
+                        invert_pitch=config.head_invert_pitch,
+                    )
+                )
             if config.blink_dwell_propose_ms > 0:
                 dwell_tracker = GazeDwellTracker(dwell_ms=config.blink_dwell_propose_ms)
 
@@ -419,8 +446,8 @@ def run_combined_daemon(
                 on_display=_display_silent,
             )
             out.print(
-                "[green]Silent Blink Mode active[/green] "
-                "(Deliberate blink = Yes | Double blink = Reconsider | Hold blink = Navigate; mic/TTS muted)"
+                "[green]Silent Mode active[/green] "
+                "(Long blink = Yes | Head Left = Reconsider | Head Right = Navigate | Head Up/Down = Scroll; mic/TTS muted)"
             )
 
             def _drain_silent_events() -> None:
@@ -432,8 +459,13 @@ def run_combined_daemon(
                     try:
                         if kind == "blink" and isinstance(payload, BlinkEvent):
                             outcome = silent_assistant.handle_blink(payload)
+                            src_label = (
+                                f"Head {payload.direction} ({payload.peak_deg:.1f}deg)"
+                                if payload.source == "head"
+                                else f"Long blink ({payload.duration_s * 1000:.0f}ms)"
+                            )
                             out.print(
-                                f"[cyan]Blink ({payload.gesture.value}, {payload.duration_s * 1000:.0f}ms):[/cyan] "
+                                f"[cyan]{src_label} -> {payload.gesture.value}:[/cyan] "
                                 f"{outcome.detail}"
                             )
                         elif kind == "dwell" and isinstance(payload, tuple):

@@ -436,7 +436,7 @@ def run_all(
     silent: bool | None = typer.Option(
         None,
         "--silent/--no-silent",
-        help="Public silent blink mode (Yes/Reconsider/Navigate blinks + screen-aware LLM, no mic or TTS)",
+        help="Public silent mode (Long blink=Yes, Head L=Reconsider, Head R=Navigate, Head U/D=Scroll + screen-aware LLM)",
     ),
     no_vision: bool = typer.Option(False, help="Disable dual-camera gaze tracking"),
     no_audio: bool = typer.Option(False, help="Disable pop-click & voice STT"),

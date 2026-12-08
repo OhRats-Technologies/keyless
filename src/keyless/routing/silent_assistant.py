@@ -25,7 +25,7 @@ _NAV_FALLBACK_SEQUENCE: tuple[tuple[str, str], ...] = (
     ("Go back", "back"),
 )
 
-_BLINK_HINT = "Deliberate blink: Yes | Double blink: Reconsider | Hold blink: Navigate"
+_BLINK_HINT = "Long blink: Yes | Head L: Reconsider | Head R: Navigate | Head U/D: Scroll"
 
 
 @dataclass(frozen=True)
@@ -301,7 +301,7 @@ class SilentBlinkAssistant:
         )
         system = (
             "You are Keyless Silent Mode, an accessibility assistant for a user in public "
-            "who cannot speak and controls their computer with eye gaze and blinks.\n"
+            "who cannot speak and controls their computer with eye gaze, long blinks, and subtle head angles.\n"
             "Inspect the screen state, active window, open tabs, nearby UI elements, and recent actions.\n"
             f"{mode_guidance}\n"
             "Return ONLY valid JSON with keys:\n"
@@ -534,7 +534,30 @@ class SilentBlinkAssistant:
                 proposal=proposal,
             )
 
-        return SilentActionOutcome(kind="noop", detail="Ignored blink event.")
+        if event.gesture in (BlinkGesture.SCROLL_UP, BlinkGesture.SCROLL_DOWN):
+            cmd = "scroll up" if event.gesture is BlinkGesture.SCROLL_UP else "scroll down"
+            label = "Scroll up" if event.gesture is BlinkGesture.SCROLL_UP else "Scroll down"
+            self.current_proposal = None
+            try:
+                res = self.router.dispatch(cmd)
+            except Exception as exc:
+                self._publish(f"Error running '{label}': {exc}")
+                return SilentActionOutcome(
+                    kind="error",
+                    detail=f"Dispatch failed for {cmd!r}: {exc}",
+                )
+            route = str(getattr(res, "route", "scroll"))
+            detail = str(getattr(res, "detail", label))
+            self.recent_actions.append(f"{cmd} -> {route}")
+            self.rejected_commands.clear()
+            self._publish(f"{label} | {_BLINK_HINT}")
+            return SilentActionOutcome(
+                kind="executed",
+                detail=detail,
+                dispatch_route=route,
+            )
+
+        return SilentActionOutcome(kind="noop", detail="Ignored gesture event.")
 
 
 __all__ = [

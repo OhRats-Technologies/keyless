@@ -44,6 +44,8 @@ class GimbalStepResult:
     rel_dy: float
     stereo_feat: np.ndarray | None = None
     yaw_deg: float = 0.0
+    pitch_deg: float = 0.0
+    roll_deg: float = 0.0
     blink_left: float = 0.0
     blink_right: float = 0.0
 
@@ -346,6 +348,8 @@ def run_vision_loop(
     last_blink_right = 0.0
     last_stereo_feat: np.ndarray | None = None
     last_yaw_deg = 0.0
+    last_pitch_deg = 0.0
+    last_roll_deg = 0.0
     tick_period = 1.0 / 60.0
     start_t = time.monotonic()
 
@@ -381,8 +385,14 @@ def run_vision_loop(
                     o2 = pair.cam2.observation
                     last_face_detected = o1 is not None or o2 is not None
                     yaws = [math.degrees(o.yaw) for o in (o1, o2) if o is not None]
+                    pitches = [math.degrees(o.pitch) for o in (o1, o2) if o is not None]
+                    rolls = [math.degrees(o.roll) for o in (o1, o2) if o is not None]
                     if yaws:
                         last_yaw_deg = sum(yaws) / len(yaws)
+                    if pitches:
+                        last_pitch_deg = sum(pitches) / len(pitches)
+                    if rolls:
+                        last_roll_deg = sum(rolls) / len(rolls)
                     blink_lefts = [float(o.blink_left) for o in (o1, o2) if o is not None]
                     blink_rights = [float(o.blink_right) for o in (o1, o2) if o is not None]
                     last_blink_left = sum(blink_lefts) / len(blink_lefts) if blink_lefts else 0.0
@@ -427,6 +437,8 @@ def run_vision_loop(
                 )
                 step.stereo_feat = last_stereo_feat
                 step.yaw_deg = last_yaw_deg
+                step.pitch_deg = last_pitch_deg
+                step.roll_deg = last_roll_deg
                 step.blink_left = last_blink_left
                 step.blink_right = last_blink_right
                 shm_writer.write(step.cursor_x, step.cursor_y, step.flags)

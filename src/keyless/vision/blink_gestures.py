@@ -1,4 +1,4 @@
-"""Deliberate blink gesture classifier and gaze dwell tracker for silent public mode."""
+"""Deliberate long-blink, head-angle (L/R/U/D), and gaze-dwell detectors for silent public mode."""
 
 from __future__ import annotations
 
@@ -8,36 +8,49 @@ from enum import Enum
 
 
 class BlinkGesture(str, Enum):
-    """High-level silent intent gestures mapped from deliberate eye blinks."""
+    """High-level silent intent gestures from long blinks and subtle head angles."""
 
     YES = "yes"
     RECONSIDER = "reconsider"
     NAVIGATE = "navigate"
+    SCROLL_UP = "scroll_up"
+    SCROLL_DOWN = "scroll_down"
+
+
+SilentGesture = BlinkGesture
 
 
 @dataclass(frozen=True)
 class BlinkEvent:
-    """A classified intentional blink gesture."""
+    """A classified intentional silent gesture (from a long blink or head angle flick)."""
 
     gesture: BlinkGesture
     timestamp_s: float
     duration_s: float
     blink_count: int = 1
     gaze_xy: tuple[float, float] | None = None
+    source: str = "blink"  # "blink" | "head"
+    direction: str = ""  # "", "left", "right", "up", "down"
+    peak_deg: float = 0.0
 
 
 @dataclass(frozen=True)
 class BlinkGestureConfig:
-    """Timing and hysteresis thresholds for distinguishing intentional blinks from natural ones."""
+    """Timing and hysteresis thresholds for deliberate long blinks.
+
+    Double-blink is disabled by default so tired/frequent natural blinking never causes
+    false triggers; head-left/head-right handle Reconsider and Navigate instead.
+    """
 
     close_threshold: float = 0.55
     open_threshold: float = 0.35
     require_both_eyes: bool = True
+    enable_double_blink: bool = False
     double_blink_min_ms: float = 110.0
-    yes_min_ms: float = 320.0
-    yes_max_ms: float = 750.0
-    navigate_min_ms: float = 800.0
-    navigate_max_ms: float = 2200.0
+    yes_min_ms: float = 340.0
+    yes_max_ms: float = 1300.0
+    navigate_min_ms: float = 1400.0
+    navigate_max_ms: float = 2400.0
     double_blink_gap_ms: float = 480.0
     cooldown_ms: float = 550.0
     face_lost_reset_ms: float = 250.0
@@ -52,14 +65,12 @@ class _PendingBlink:
 
 
 class BlinkGestureDetector:
-    """Hysteresis state machine turning 30Hz/60Hz blink scores into YES/RECONSIDER/NAVIGATE.
+    """Hysteresis state machine turning 30Hz/60Hz blink scores into YES (and optional fallbacks).
 
-    Mapping (bilateral by default so gestures look natural in public):
-    - Spontaneous blink (< yes_min_ms, single): ignored.
-    - Deliberate blink (yes_min_ms .. yes_max_ms, single): YES (confirm / execute).
-    - Double blink (two closures within double_blink_gap_ms): RECONSIDER (reject & retry).
-    - Extended blink (navigate_min_ms .. navigate_max_ms): NAVIGATE (scroll/tabs/links/windows).
-    - Prolonged closure (> navigate_max_ms): ignored (resting eyes / looking away).
+    Default (tired-eye safe) mapping with `enable_double_blink=False`:
+    - Normal / rapid / tired blinks (< yes_min_ms): always ignored.
+    - Long bilateral blink (yes_min_ms .. yes_max_ms): fires YES immediately on eye open.
+    - Resting eyes / prolonged closure (> yes_max_ms when double-blink disabled, or > navigate_max_ms): ignored.
     """
 
     def __init__(self, config: BlinkGestureConfig | None = None) -> None:
@@ -70,6 +81,10 @@ class BlinkGestureDetector:
         self._pending: _PendingBlink | None = None
         self._cooldown_until = 0.0
         self._face_lost_since: float | None = None
+
+    @property
+    def is_closed(self) -> bool:
+        return self._is_closed
 
     def reset(self) -> None:
         self._is_closed = False
@@ -84,8 +99,8 @@ class BlinkGestureDetector:
         return max(float(blink_left), float(blink_right))
 
     def poll(self, t_sec: float) -> BlinkEvent | None:
-        """Flush a pending single deliberate blink once the double-blink window expires."""
-        if self._pending is None or self._is_closed:
+        """Flush a pending single deliberate blink when double-blink disambiguation is enabled."""
+        if not self.config.enable_double_blink or self._pending is None or self._is_closed:
             return None
         gap_s = self.config.double_blink_gap_ms / 1000.0
         if (t_sec - self._pending.end_t) <= gap_s:
@@ -100,6 +115,7 @@ class BlinkGestureDetector:
                 duration_s=pending.duration_s,
                 blink_count=1,
                 gaze_xy=pending.gaze_xy,
+                source="blink",
             )
         return None
 
@@ -145,7 +161,22 @@ class BlinkGestureDetector:
             self._pending = None
             return None
 
-        # Extended blink -> NAVIGATE
+        # Default tired-eye-safe mode: only a deliberate long blink triggers YES (immediately on open)
+        if not self.config.enable_double_blink:
+            self._pending = None
+            if self.config.yes_min_ms <= dur_ms <= self.config.yes_max_ms:
+                self._cooldown_until = t_sec + (self.config.cooldown_ms / 1000.0)
+                return BlinkEvent(
+                    gesture=BlinkGesture.YES,
+                    timestamp_s=t_sec,
+                    duration_s=dur_s,
+                    blink_count=1,
+                    gaze_xy=gaze,
+                    source="blink",
+                )
+            return None
+
+        # Optional legacy double-blink + extended-blink mode
         if self.config.navigate_min_ms <= dur_ms <= self.config.navigate_max_ms:
             self._pending = None
             self._cooldown_until = t_sec + (self.config.cooldown_ms / 1000.0)
@@ -155,14 +186,13 @@ class BlinkGestureDetector:
                 duration_s=dur_s,
                 blink_count=1,
                 gaze_xy=gaze,
+                source="blink",
             )
 
-        # Resting eyes / prolonged occlusion -> ignore
         if dur_ms > self.config.navigate_max_ms:
             self._pending = None
             return None
 
-        # Second blink inside the double-blink window -> RECONSIDER
         if self._pending is not None:
             gap_ms = (self._closed_since - self._pending.end_t) * 1000.0
             if (
@@ -178,10 +208,10 @@ class BlinkGestureDetector:
                     duration_s=dur_s,
                     blink_count=2,
                     gaze_xy=prior_gaze,
+                    source="blink",
                 )
             self._pending = None
 
-        # First blink candidate
         if self.config.yes_min_ms <= dur_ms <= self.config.yes_max_ms:
             self._pending = _PendingBlink(
                 end_t=t_sec,
@@ -192,7 +222,6 @@ class BlinkGestureDetector:
             return None
 
         if self.config.double_blink_min_ms <= dur_ms < self.config.yes_min_ms:
-            # Quick blink: never triggers YES alone, only pairs into a double-blink RECONSIDER
             self._pending = _PendingBlink(
                 end_t=t_sec,
                 duration_s=dur_s,
@@ -200,6 +229,224 @@ class BlinkGestureDetector:
                 is_yes_candidate=False,
             )
             return None
+
+        return None
+
+
+@dataclass(frozen=True)
+class HeadGestureConfig:
+    """Thresholds for subtle baseline-relative head flick gestures (Left/Right/Up/Down).
+
+    A gesture is a quick deflection past the threshold held for `min_hold_ms .. max_hold_ms`
+    followed by returning toward the neutral baseline. Holding a turned head longer than
+    `max_hold_ms` (e.g. looking at a side monitor) suppresses the gesture and smoothly adapts
+    the neutral posture baseline instead.
+    """
+
+    yaw_threshold_deg: float = 10.0
+    pitch_threshold_deg: float = 8.5
+    return_ratio: float = 0.45
+    axis_dominance: float = 1.25
+    min_hold_ms: float = 80.0
+    max_hold_ms: float = 850.0
+    cooldown_ms: float = 550.0
+    baseline_alpha: float = 0.04
+    recenter_alpha: float = 0.14
+    face_lost_reset_ms: float = 250.0
+    invert_yaw: bool = False
+    invert_pitch: bool = False
+
+
+_HEAD_DIR_TO_GESTURE: dict[str, BlinkGesture] = {
+    "left": BlinkGesture.RECONSIDER,
+    "right": BlinkGesture.NAVIGATE,
+    "up": BlinkGesture.SCROLL_UP,
+    "down": BlinkGesture.SCROLL_DOWN,
+}
+
+
+class HeadGestureDetector:
+    """Baseline-relative flick-and-return detector for Head Left / Right / Up / Down.
+
+    Default mapping:
+    - Head Left  -> RECONSIDER (reject proposal & ask LLM for another option)
+    - Head Right -> NAVIGATE (enter / cycle navigation mode)
+    - Head Up    -> SCROLL_UP
+    - Head Down  -> SCROLL_DOWN
+    """
+
+    def __init__(self, config: HeadGestureConfig | None = None) -> None:
+        self.config = config or HeadGestureConfig()
+        self._base_yaw: float | None = None
+        self._base_pitch: float | None = None
+        self._active_dir: str | None = None
+        self._excursion_start_t: float = 0.0
+        self._excursion_peak_deg: float = 0.0
+        self._excursion_gaze: tuple[float, float] | None = None
+        self._last_neutral_gaze: tuple[float, float] | None = None
+        self._suppressed: bool = False
+        self._cooldown_until: float = 0.0
+        self._face_lost_since: float | None = None
+
+    @property
+    def is_active(self) -> bool:
+        """True while the user's head is deflected in an ongoing flick."""
+        return self._active_dir is not None
+
+    @property
+    def baseline_deg(self) -> tuple[float, float] | None:
+        if self._base_yaw is None or self._base_pitch is None:
+            return None
+        return (self._base_yaw, self._base_pitch)
+
+    def reset(self) -> None:
+        self._active_dir = None
+        self._excursion_start_t = 0.0
+        self._excursion_peak_deg = 0.0
+        self._excursion_gaze = None
+        self._suppressed = False
+        self._face_lost_since = None
+
+    def recenter(self, yaw_deg: float, pitch_deg: float) -> None:
+        self._base_yaw = float(yaw_deg)
+        self._base_pitch = float(pitch_deg)
+        self.reset()
+
+    def _signed_deltas(self, yaw_deg: float, pitch_deg: float) -> tuple[float, float]:
+        assert self._base_yaw is not None and self._base_pitch is not None
+        dyaw = float(yaw_deg) - self._base_yaw
+        dpitch = float(pitch_deg) - self._base_pitch
+        if self.config.invert_yaw:
+            dyaw = -dyaw
+        if self.config.invert_pitch:
+            dpitch = -dpitch
+        return dyaw, dpitch
+
+    def _classify_direction(self, dyaw: float, dpitch: float) -> tuple[str | None, float]:
+        yaw_ratio = abs(dyaw) / max(1e-3, self.config.yaw_threshold_deg)
+        pitch_ratio = abs(dpitch) / max(1e-3, self.config.pitch_threshold_deg)
+
+        if yaw_ratio >= 1.0 and yaw_ratio >= pitch_ratio * self.config.axis_dominance:
+            # MediaPipe camera space (+X = subject's left): positive dyaw is head-left
+            return ("left" if dyaw > 0.0 else "right"), abs(dyaw)
+        if pitch_ratio >= 1.0 and pitch_ratio >= yaw_ratio * self.config.axis_dominance:
+            return ("up" if dpitch > 0.0 else "down"), abs(dpitch)
+        return None, 0.0
+
+    def _axis_displacement(self, direction: str, dyaw: float, dpitch: float) -> tuple[float, float]:
+        if direction == "left":
+            return dyaw, self.config.yaw_threshold_deg
+        if direction == "right":
+            return -dyaw, self.config.yaw_threshold_deg
+        if direction == "up":
+            return dpitch, self.config.pitch_threshold_deg
+        return -dpitch, self.config.pitch_threshold_deg
+
+    def update(
+        self,
+        yaw_deg: float,
+        pitch_deg: float,
+        t_sec: float,
+        *,
+        face_detected: bool = True,
+        is_blinking: bool = False,
+        gaze_xy: tuple[float, float] | None = None,
+    ) -> BlinkEvent | None:
+        """Feed one pose sample `(yaw_deg, pitch_deg)` and return a gesture event on flick return."""
+        if not face_detected:
+            if self._face_lost_since is None:
+                self._face_lost_since = t_sec
+            elif (t_sec - self._face_lost_since) * 1000.0 >= self.config.face_lost_reset_ms:
+                self.reset()
+            return None
+        self._face_lost_since = None
+
+        yaw = float(yaw_deg)
+        pitch = float(pitch_deg)
+        if self._base_yaw is None or self._base_pitch is None:
+            self._base_yaw = yaw
+            self._base_pitch = pitch
+            if gaze_xy is not None:
+                self._last_neutral_gaze = gaze_xy
+            return None
+
+        # Freeze pose transitions during blinks so eyelid/landmark jitter doesn't trigger head flicks
+        if is_blinking:
+            return None
+
+        dyaw, dpitch = self._signed_deltas(yaw, pitch)
+
+        # Sustained posture (> max_hold_ms): smoothly re-center baseline to the new posture
+        if self._suppressed:
+            a = self.config.recenter_alpha
+            self._base_yaw = (1.0 - a) * self._base_yaw + a * yaw
+            self._base_pitch = (1.0 - a) * self._base_pitch + a * pitch
+            dyaw, dpitch = self._signed_deltas(yaw, pitch)
+            if (
+                abs(dyaw) <= self.config.yaw_threshold_deg * self.config.return_ratio
+                and abs(dpitch) <= self.config.pitch_threshold_deg * self.config.return_ratio
+            ):
+                self._suppressed = False
+                self._active_dir = None
+            return None
+
+        if self._active_dir is None:
+            if t_sec < self._cooldown_until:
+                return None
+
+            direction, mag = self._classify_direction(dyaw, dpitch)
+            if direction is not None:
+                self._active_dir = direction
+                self._excursion_start_t = t_sec
+                self._excursion_peak_deg = mag
+                self._excursion_gaze = self._last_neutral_gaze or gaze_xy
+                return None
+
+            # Gently track slow posture drift while near neutral
+            if (
+                abs(dyaw) < self.config.yaw_threshold_deg * 0.7
+                and abs(dpitch) < self.config.pitch_threshold_deg * 0.7
+            ):
+                a = self.config.baseline_alpha
+                self._base_yaw = (1.0 - a) * self._base_yaw + a * yaw
+                self._base_pitch = (1.0 - a) * self._base_pitch + a * pitch
+                if gaze_xy is not None:
+                    self._last_neutral_gaze = gaze_xy
+            return None
+
+        # Active head excursion in progress
+        disp, thresh = self._axis_displacement(self._active_dir, dyaw, dpitch)
+        if disp > self._excursion_peak_deg:
+            self._excursion_peak_deg = disp
+
+        dur_s = max(0.0, t_sec - self._excursion_start_t)
+        dur_ms = dur_s * 1000.0
+
+        # Held too long -> treat as intentional posture change (e.g. second monitor), never fire
+        if dur_ms > self.config.max_hold_ms:
+            self._suppressed = True
+            self._active_dir = None
+            return None
+
+        # Returned toward neutral -> complete the flick
+        if disp <= thresh * self.config.return_ratio:
+            direction = self._active_dir
+            peak = self._excursion_peak_deg
+            gaze = self._excursion_gaze or gaze_xy
+            self._active_dir = None
+            self._excursion_gaze = None
+            if dur_ms >= self.config.min_hold_ms:
+                self._cooldown_until = t_sec + (self.config.cooldown_ms / 1000.0)
+                return BlinkEvent(
+                    gesture=_HEAD_DIR_TO_GESTURE[direction],
+                    timestamp_s=t_sec,
+                    duration_s=dur_s,
+                    blink_count=0,
+                    gaze_xy=gaze,
+                    source="head",
+                    direction=direction,
+                    peak_deg=peak,
+                )
 
         return None
 

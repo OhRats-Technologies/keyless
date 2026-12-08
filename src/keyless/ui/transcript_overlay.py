@@ -111,7 +111,7 @@ class TranscriptOverlay(QWidget):
 
     def _show_text(self, state: TranscriptState, now: float) -> None:
         if state.source == "silent_blink":
-            self.eyebrow.setText("Silent mode · Blink control")
+            self.eyebrow.setText("Silent mode · Blink & head control")
             self._current_ttl_s = SILENT_PROPOSAL_TTL_S
         else:
             self.eyebrow.setText("Live captions")
