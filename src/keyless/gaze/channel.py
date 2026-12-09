@@ -212,3 +212,132 @@ class SharedGazeReader:
     def close(self) -> None:
         self._buf.release()
         self._shm.close()
+
+
+FACE_SHM_NAME = "keyless_face_v1"
+FACE_LAYOUT_VERSION = 1
+
+FACE_STATE_LAYOUT = SharedMemoryLayout(
+    name=FACE_SHM_NAME,
+    version=FACE_LAYOUT_VERSION,
+    fields=(
+        Field("seq", "Q"),
+        Field("yaw_deg", "d"),
+        Field("pitch_deg", "d"),
+        Field("roll_deg", "d"),
+        Field("blink_left", "f"),
+        Field("blink_right", "f"),
+        Field("flags", "I"),
+        Field("reserved", "I"),
+        Field("timestamp_ns", "Q"),
+    ),
+)
+FACE_SHM_SIZE = FACE_STATE_LAYOUT.size
+
+
+@dataclass(frozen=True)
+class FaceState:
+    """Lock-free head-pose (degrees) and per-eye blink scores sidecar."""
+
+    yaw_deg: float
+    pitch_deg: float
+    roll_deg: float
+    blink_left: float
+    blink_right: float
+    flags: int
+    timestamp_ns: int
+    seq: int = 0
+
+
+class SharedFaceWriter:
+    """Writes head-pose and per-eye blink scores to POSIX shared memory with an even/odd seqlock."""
+
+    def __init__(self, shm_name: str = FACE_SHM_NAME) -> None:
+        self.shm_name = shm_name
+        self._seq = 0
+        try:
+            self._shm = shared_memory.SharedMemory(name=shm_name, create=True, size=FACE_SHM_SIZE)
+            self._buf = self._shm.buf
+            self._buf[:FACE_SHM_SIZE] = b"\x00" * FACE_SHM_SIZE
+        except FileExistsError:
+            self._shm = shared_memory.SharedMemory(name=shm_name, create=False, track=False)
+            self._buf = self._shm.buf
+            existing = struct.unpack_from("=Q", self._buf, FACE_STATE_LAYOUT.offset("seq"))[0]
+            self._seq = existing - (existing & 1)
+
+    def write(
+        self,
+        yaw_deg: float,
+        pitch_deg: float,
+        roll_deg: float,
+        blink_left: float,
+        blink_right: float,
+        flags: int,
+        timestamp_ns: int | None = None,
+    ) -> None:
+        ts = time.monotonic_ns() if timestamp_ns is None else int(timestamp_ns)
+        odd_seq = self._seq + 1
+        even_seq = self._seq + 2
+        seq_offset = FACE_STATE_LAYOUT.offset("seq")
+        struct.pack_into("=Q", self._buf, seq_offset, odd_seq)
+        FACE_STATE_LAYOUT.pack_into(
+            self._buf,
+            {
+                "seq": odd_seq,
+                "yaw_deg": float(yaw_deg),
+                "pitch_deg": float(pitch_deg),
+                "roll_deg": float(roll_deg),
+                "blink_left": float(blink_left),
+                "blink_right": float(blink_right),
+                "flags": int(flags),
+                "reserved": 0,
+                "timestamp_ns": ts,
+            },
+        )
+        struct.pack_into("=Q", self._buf, seq_offset, even_seq)
+        self._seq = even_seq
+
+    def close(self, unlink: bool = True) -> None:
+        self._buf.release()
+        self._shm.close()
+        if unlink:
+            try:
+                self._shm.unlink()
+            except FileNotFoundError:
+                pass
+
+
+class SharedFaceReader:
+    """Lock-free reader for POSIX shared memory head-pose & blink sidecar."""
+
+    def __init__(self, shm_name: str = FACE_SHM_NAME) -> None:
+        self.shm_name = shm_name
+        self._shm = shared_memory.SharedMemory(name=shm_name, create=False, track=False)
+        self._buf = self._shm.buf
+
+    def read(self, max_retries: int = 8) -> FaceState | None:
+        seq_offset = FACE_STATE_LAYOUT.offset("seq")
+        for _ in range(max_retries):
+            seq1 = struct.unpack_from("=Q", self._buf, seq_offset)[0]
+            if seq1 == 0:
+                return None
+            if seq1 & 1:
+                continue
+            values = FACE_STATE_LAYOUT.unpack(self._buf)
+            seq2 = struct.unpack_from("=Q", self._buf, seq_offset)[0]
+            if values["seq"] == seq1 == seq2:
+                return FaceState(
+                    yaw_deg=values["yaw_deg"],
+                    pitch_deg=values["pitch_deg"],
+                    roll_deg=values["roll_deg"],
+                    blink_left=values["blink_left"],
+                    blink_right=values["blink_right"],
+                    flags=values["flags"],
+                    timestamp_ns=values["timestamp_ns"],
+                    seq=seq2,
+                )
+        return None
+
+    def close(self) -> None:
+        self._buf.release()
+        self._shm.close()

@@ -128,10 +128,26 @@ class AppConfig:
     gaze_keyword_threshold: float = 82.0
     always_on_voice: bool = False
     enable_pop_click: bool = False
-    require_command_prefix: bool = True
+    require_command_prefix: bool = False
     wake_word_enabled: bool = True
     firefox_bridge_enabled: bool = True
     firefox_bridge_port: int = 8765
+    # Phase 4: Silent public mode (long blink + subtle head angles + screen-aware LLM, no speech)
+    silent_blink_mode: bool = False
+    blink_require_both_eyes: bool = True
+    blink_enable_double_blink: bool = False
+    blink_close_threshold: float = 0.45
+    blink_open_threshold: float = 0.25
+    blink_yes_min_ms: float = 260.0
+    blink_yes_max_ms: float = 1400.0
+    blink_dwell_propose_ms: float = 900.0
+    head_gestures_enabled: bool = True
+    head_yaw_threshold_deg: float = 7.5
+    head_pitch_threshold_deg: float = 6.0
+    head_gesture_min_ms: float = 60.0
+    head_gesture_max_ms: float = 1100.0
+    head_invert_yaw: bool = False
+    head_invert_pitch: bool = False
     # Phase 4: Local Underdog-Woof TTS & t3code-style update checks
     tts_enabled: bool = False
     sound_effects: bool = True

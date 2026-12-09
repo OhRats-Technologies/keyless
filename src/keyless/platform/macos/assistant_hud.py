@@ -28,6 +28,9 @@ _PHASE_LABELS = {
     "thinking": "Thinking",
     "acting": "Action",
     "responding": "Assistant",
+    "confirm": "Confirm",
+    "navigate": "Navigate",
+    "silent": "Silent",
     "error": "Error",
 }
 

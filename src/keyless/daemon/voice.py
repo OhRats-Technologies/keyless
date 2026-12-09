@@ -182,6 +182,14 @@ class VoiceChain:
                 self._d1 = d1
                 d1.warm_async()
 
+        text_role = resolve_text_role(self.config)
+        if text_role.reasons:
+            self.console.print(
+                "[yellow]Text LLM unavailable: "
+                + " ".join(text_role.reasons)
+                + " Natural-language voice routing requires a configured LLM provider.[/yellow]"
+            )
+
         self._targeting = TargetingService(
             detector=GazeUIDetector(),
             dom_bridge=self.bridge,
@@ -189,26 +197,15 @@ class VoiceChain:
             layout=self.layout,
             crop=(self.config.gaze_crop_w, self.config.gaze_crop_h),
             keyword_threshold=self.config.gaze_keyword_threshold,
-            llm=(
-                LlmGrounding(
-                    model_name=self.config.gaze_vlm_model,
-                    provider=self._vlm_provider,
-                    system1=self._d1,
-                )
-                if (vlm_enabled or self._d1 is not None)
-                else None
+            llm=LlmGrounding(
+                model_name=self.config.gaze_vlm_model,
+                provider=self._vlm_provider if vlm_enabled else None,
+                text_provider=text_role.provider,
+                system1=self._d1,
             ),
         )
         if vlm_enabled:
             self._warm_vlm_async()
-
-        text_role = resolve_text_role(self.config)
-        if text_role.reasons:
-            self.console.print(
-                "[yellow]Text LLM unavailable: "
-                + " ".join(text_role.reasons)
-                + " Deterministic commands still run.[/yellow]"
-            )
         llm = LLMAgent(text_role.provider)
         if getattr(getattr(text_role.provider, "capabilities", None), "local", False) and getattr(text_role.provider, "id", "") == "mlx_vlm":
             threading.Thread(

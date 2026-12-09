@@ -31,6 +31,7 @@ def apply_runtime_overrides(
     no_firefox_bridge: bool = False,
     pop_peak: float | None = None,
     pop_rms: float | None = None,
+    silent: bool | None = None,
 ) -> AppConfig:
     """Copy explicitly provided options onto ``cfg`` and return it."""
     for field, value in (
@@ -66,4 +67,6 @@ def apply_runtime_overrides(
         cfg.always_on_voice = False
     if no_firefox_bridge:
         cfg.firefox_bridge_enabled = False
+    if silent is not None:
+        cfg.silent_blink_mode = silent
     return cfg

@@ -51,6 +51,11 @@ def run_all(
     pop_peak: float | None = typer.Option(None, help="Pop detector peak threshold"),
     pop_rms: float | None = typer.Option(None, help="Pop detector RMS threshold"),
     dictate_unprefixed: bool = typer.Option(False, help="Type unprefixed speech directly"),
+    silent: bool | None = typer.Option(
+        None,
+        "--silent/--no-silent",
+        help="Public silent mode (Long blink=Yes, Head L=Next, Head R=Navigate, Head U/D=Scroll; mic & TTS off)",
+    ),
     no_vision: bool = typer.Option(False, help="Disable dual-camera gaze tracking"),
     no_audio: bool = typer.Option(False, help="Disable pop-click & voice STT"),
     dry_run: bool = typer.Option(False, help="Run without emitting /dev/uinput events"),
@@ -85,15 +90,17 @@ def run_all(
         no_firefox_bridge=no_firefox_bridge,
         pop_peak=pop_peak,
         pop_rms=pop_rms,
+        silent=silent,
     )
     run_combined_daemon(
         config=cfg,
         enable_vision=not no_vision,
-        enable_audio=not no_audio,
+        enable_audio=(not no_audio) and (not cfg.silent_blink_mode),
         dictate_unprefixed=dictate_unprefixed,
         dry_run=dry_run,
         duration_sec=seconds,
         console=console,
+        silent_mode=cfg.silent_blink_mode,
     )
 
 

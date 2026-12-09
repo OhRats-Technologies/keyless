@@ -280,7 +280,7 @@ def test_deterministic_simulation_keeps_invariants(events: list[ListenEvent]) ->
         ("stop listening", True, True, TranscriptAction.SLEEP),
         ("wake up", True, True, TranscriptAction.WAKE),
         ("hello there", True, True, TranscriptAction.IGNORE),
-        ("hello there", False, True, TranscriptAction.IGNORE),
+        ("hello there", False, True, TranscriptAction.DISPATCH),
         ("click send", False, True, TranscriptAction.DISPATCH),
         ("please click send", False, True, TranscriptAction.DISPATCH),
         ("click-send", False, True, TranscriptAction.DISPATCH),
@@ -288,7 +288,7 @@ def test_deterministic_simulation_keeps_invariants(events: list[ListenEvent]) ->
         ("what's the weather", False, True, TranscriptAction.DISPATCH),
         ("save icon", False, True, TranscriptAction.DISPATCH),
         ("frobnicate", False, False, TranscriptAction.DISPATCH),
-        ("frobnicate", False, True, TranscriptAction.IGNORE),
+        ("frobnicate", False, True, TranscriptAction.DISPATCH),
     ],
 )
 def test_classify_transcript(
@@ -306,9 +306,9 @@ def test_transcript_helpers() -> None:
     assert clean_transcript("  Re-Center.  ") == "recenter"
     assert strip_fillers("uh please click send") == "click send"
     assert is_command("click send")
-    assert is_command("open my calendar app")
-    assert not is_command("the sky is blue")
-    assert "click" in _VALID_COMMAND_PREFIXES
+    assert is_command("the sky is blue")
+    assert not is_command("   ")
+    assert _VALID_COMMAND_PREFIXES == ()
 
 
 # --------------------------------------------------------------------------

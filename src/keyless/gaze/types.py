@@ -32,6 +32,11 @@ class GazeFrame:
     flags: int = 0
     confidence: float = 1.0
     feat: np.ndarray | None = None
+    yaw_deg: float = 0.0
+    pitch_deg: float = 0.0
+    roll_deg: float = 0.0
+    blink_left: float = 0.0
+    blink_right: float = 0.0
 
     def __post_init__(self) -> None:
         if not self.ts:

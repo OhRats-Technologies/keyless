@@ -195,47 +195,9 @@ class TargetingService:
             screen=self.screen_size,
             app=window.app_id,
         )
-        hits = resolve_targets(request, gaze, ev, ladder=fast_rungs, llm=None)
-        if hits:
-            return hits
-        s1 = getattr(self.llm, "_system1", None) if self.llm is not None else None
-        if s1 is not None and getattr(s1, "available", False) and hasattr(s1, "select_ax"):
-            ax_cands = [c for c in ev.candidates if c.source == "ax" and c.text.strip()]
-            if ax_cands:
-                import math
-                from keyless.targeting.scoring import clean_query, similarity, spatial_relevance
-
-                q_clean = clean_query(request.query)
-
-                def _dist(c: Candidate) -> float:
-                    x, y, w, h = c.bbox
-                    return math.hypot(x + w / 2 - gaze[0], y + h / 2 - gaze[1])
-
-                ranked_ax = sorted(
-                    ax_cands,
-                    key=lambda c: (
-                        similarity(q_clean, c.text)
-                        + spatial_relevance(_dist(c))
-                        + (6.0 if c.role in ("page tab", "radio button") and c.bbox[1] < 100 else 0.0)
-                    ),
-                    reverse=True,
-                )
-                pairs = []
-                for c in ranked_ax[:16]:
-                    d_px = int(round(_dist(c)))
-                    prox = f"{d_px}px, near cursor" if d_px <= 240 else f"{d_px}px away"
-                    role_part = f"{c.role}, {prox}" if c.role else prox
-                    pairs.append((c.id, f"{c.text.strip()} ({role_part})"))
-                try:
-                    picked = s1.select_ax(request.query, pairs, active_app=window.app_id)
-                except Exception:
-                    picked = None
-                if picked is not None:
-                    cid, conf = picked
-                    matched = next((c for c in ax_cands if c.id == cid), None)
-                    if matched is not None:
-                        return [RankedTarget(matched, round(conf * 100.0, 1), Tier.ACCESSIBILITY)]
-        return []
+        if self.llm is None:
+            return []
+        return resolve_targets(request, gaze, ev, ladder=fast_rungs, llm=self.llm)
 
     def resolve(
         self,

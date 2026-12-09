@@ -1,9 +1,8 @@
-"""Pure spoken-target resolution: ``(utterance, gaze, candidates) -> ranked targets``.
+"""Pure LLM-only target resolution: ``(request, gaze, evidence, llm) -> ranked targets``.
 
-Nothing here clicks, moves a pointer, or invokes an accessibility action.  The
-caller supplies already-gathered candidates and an optional language-model
-scorer; the result is an ordered distribution whose head is the intended
-target and whose tail explains the runner-ups.
+All keyword/fuzzy heuristic matching is removed. Every rung delegates selection to
+the injected LLM/VLM scorer (``select_candidate`` over DOM/AX/OCR elements or
+``select_som`` / ``locate_box`` over screenshot crops).
 """
 
 from __future__ import annotations
@@ -13,13 +12,12 @@ from typing import Protocol, Sequence
 
 from keyless.gaze.candidates import NULL_CANDIDATE_ID, Candidate
 from keyless.targeting.ladder import LADDER, Rung, Scorer, Tier
-from keyless.targeting.scoring import keyword_scores
 from keyless.vision.ui_detector import GazeROISnapshot
 
 
 @dataclass(frozen=True)
 class TargetRequest:
-    """One spoken target request, independent of the routing command union."""
+    """One natural-language target request, independent of the routing command union."""
 
     action: str
     query: str
@@ -37,7 +35,7 @@ class Evidence:
 
 @dataclass(frozen=True)
 class RankedTarget:
-    """One scored target. ``point`` overrides the candidate centre when set."""
+    """One LLM-selected target. ``point`` overrides the candidate centre when set."""
 
     candidate: Candidate
     score: float
@@ -53,7 +51,16 @@ class RankedTarget:
 
 
 class LlmScorer(Protocol):
-    """The model half of the ladder; absent means keyword rungs only."""
+    """LLM/VLM target selector over candidate lists and screenshot crops."""
+
+    def select_candidate(
+        self,
+        request: TargetRequest,
+        candidates: Sequence[Candidate],
+        gaze: tuple[float, float],
+        *,
+        app: str = "",
+    ) -> Candidate | None: ...
 
     def select_som(
         self, request: TargetRequest, snapshot: GazeROISnapshot
@@ -78,7 +85,9 @@ def resolve_targets(
     ladder: Sequence[Rung] = LADDER,
     llm: LlmScorer | None = None,
 ) -> list[RankedTarget]:
-    """Walk the ladder; return the ranked targets of the first rung that hits."""
+    """Walk the LLM-only ladder; return the ranked targets of the first rung that hits."""
+    if llm is None:
+        return []
     for rung in ladder:
         targets = _run_rung(rung, request, gaze, evidence, llm)
         if targets:
@@ -91,20 +100,16 @@ def _run_rung(
     request: TargetRequest,
     gaze: tuple[float, float],
     evidence: Evidence,
-    llm: LlmScorer | None,
+    llm: LlmScorer,
 ) -> list[RankedTarget]:
-    if rung.scorer is Scorer.KEYWORD:
+    if rung.scorer is Scorer.LLM_SELECT:
         pool = _pool(evidence.candidates, rung)
-        return [
-            RankedTarget(candidate, score, rung.tier)
-            for score, candidate in keyword_scores(
-                request.query, pool, gaze, action=request.action
-            )
-            if score >= rung.threshold
-        ]
-
-    if llm is None:
-        return []
+        if not pool or not hasattr(llm, "select_candidate"):
+            return []
+        picked = llm.select_candidate(request, pool, gaze, app=evidence.app)
+        if picked is None:
+            return []
+        return [RankedTarget(picked, 100.0, rung.tier)]
 
     if rung.scorer is Scorer.VLM_SOM:
         if getattr(llm, "has_box_grounder", False) and hasattr(llm, "locate_box"):

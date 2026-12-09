@@ -1,10 +1,8 @@
-"""Target-resolution ladder, as data.
+"""Target-resolution ladder: LLM-only semantic selection across DOM, AX, OCR, and VLM crops.
 
-A rung is one ``(tier, source filter, scorer)`` triple.  Resolution walks the
-ladder in order and stops at the first rung that finds a target, so the order
-below *is* the trust order: the browser DOM carries the most semantics, the
-desktop accessibility tree next, the raw screen (OCR/visual boxes) last, and
-the vision model only when every keyword rung missed.
+All keyword/fuzzy heuristic scorers are removed. Each rung passes candidates from its
+source tier to the LLM (or VLM for Set-of-Marks screenshot crops) so target grounding
+relies exclusively on natural-language understanding by the model.
 """
 
 from __future__ import annotations
@@ -27,48 +25,43 @@ class Tier(Enum):
 
 @unique
 class Scorer(Enum):
-    KEYWORD = "keyword"
+    LLM_SELECT = "llm_select"
     VLM_SOM = "vlm_som"
 
 
 @dataclass(frozen=True)
 class Rung:
-    """One escalation step: which candidates to score and with what."""
+    """One escalation step: which candidates to offer to the LLM/VLM."""
 
     tier: Tier
     sources: frozenset[str]
     scorer: Scorer
-    threshold: float
+    threshold: float = 0.0
 
 
-#: Default similarity a keyword rung must clear (config ``gaze_keyword_threshold``).
+#: Kept for config-schema compatibility; LLM selection does not apply fuzzy thresholds.
 KEYWORD_THRESHOLD = 82.0
 
 LADDER: tuple[Rung, ...] = (
-    Rung(Tier.DOM, frozenset({"dom"}), Scorer.KEYWORD, KEYWORD_THRESHOLD),
-    Rung(Tier.ACCESSIBILITY, frozenset({"ax"}), Scorer.KEYWORD, KEYWORD_THRESHOLD),
-    Rung(Tier.SCREEN, frozenset({"ocr", "visual"}), Scorer.KEYWORD, KEYWORD_THRESHOLD),
+    Rung(Tier.DOM, frozenset({"dom"}), Scorer.LLM_SELECT, 0.0),
+    Rung(Tier.ACCESSIBILITY, frozenset({"ax"}), Scorer.LLM_SELECT, 0.0),
+    Rung(Tier.SCREEN, frozenset({"ocr", "visual"}), Scorer.LLM_SELECT, 0.0),
     Rung(Tier.VLM, frozenset({"ocr", "visual"}), Scorer.VLM_SOM, 0.0),
 )
 
 
 def ladder_for_threshold(threshold: float) -> tuple[Rung, ...]:
-    """The ladder with every keyword rung's cutoff set to ``threshold``."""
+    """Validate threshold range for config compatibility and return the LLM-only ladder."""
     if not 0.0 <= float(threshold) <= 100.0:
         raise ValueError(f"keyword threshold must be in [0, 100], got {threshold!r}")
-    return tuple(
-        replace(rung, threshold=float(threshold))
-        if rung.scorer is Scorer.KEYWORD
-        else rung
-        for rung in LADDER
-    )
+    return tuple(replace(rung) for rung in LADDER)
 
 
 _LABELS: dict[Tier, str] = {
-    Tier.DOM: "Tier-0 Browser DOM",
-    Tier.ACCESSIBILITY: "Tier-0.5 Desktop AT-SPI",
-    Tier.SCREEN: "Tier-1 Keyword",
-    Tier.VLM: "Tier-2 Gaze-SoM",
+    Tier.DOM: "Tier-0 Browser DOM (LLM)",
+    Tier.ACCESSIBILITY: "Tier-0.5 Desktop AX (LLM)",
+    Tier.SCREEN: "Tier-1 Screen OCR (LLM)",
+    Tier.VLM: "Tier-2 Gaze-SoM (VLM)",
 }
 
 __all__ = [

@@ -1,7 +1,7 @@
-"""Prompt logic for voice routing over an injected provider.
+"""LLM natural-language routing prompts over an injected provider.
 
-Provider choice lives in ``keyless.models.providers.selection``; this module
-only knows how to turn a provider completion into a structured route.
+All spoken utterances and silent-mode proposals are interpreted strictly by the
+configured LLM/VLM — no keyword, regex, or fuzzy heuristic matching lives here.
 """
 
 from __future__ import annotations
@@ -19,11 +19,37 @@ def _strip_code_fences(text: str) -> str:
     m = re.match(r"^```[a-zA-Z0-9_-]*\n(.*?)\n```$", cleaned, flags=re.DOTALL)
     if m:
         return m.group(1).strip()
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        return cleaned[start : end + 1]
     return cleaned.strip("`").strip()
 
 
+_INTENT_SCHEMA_DOC = """Allowed structured intents:
+- `click_target`: {"intent": "click_target", "element_id": <int 1..N from ui_elements or null>, "target": "<short UI label>", "button": "left|right|double"}
+- `click_here`: {"intent": "click_here", "button": "left|right|double"}
+- `type_into`: {"intent": "type_into", "element_id": <int 1..N or null>, "target": "<field label>", "text": "<literal text>"}
+- `type_text`: {"intent": "type_text", "text": "<literal text to type>"}
+- `scroll`: {"intent": "scroll", "direction": "down|up|left|right|top|bottom", "amount": "small|normal|large", "continuous": "|start|stop|faster|slower"}
+- `switch_tab`: {"intent": "switch_tab", "target": "<tab title or 1-based number>"}
+- `new_tab`: {"intent": "new_tab", "query": "<optional URL or search query>"}
+- `close_tab` | `next_tab` | `prev_tab` | `go_back` | `go_forward` | `reload`
+- `open_web`: {"intent": "open_web", "target": "<website name or URL>"}
+- `focus_app`: {"intent": "focus_app", "target": "<desktop application name>"}
+- `next_window` | `prev_window` | `close_window` | `minimize_window` | `maximize_window`
+- `window_snap`: {"intent": "window_snap", "direction": "left|right|up|down"}
+- `key_press`: {"intent": "key_press", "key": "enter|escape|tab|space|backspace|copy|paste|cut|undo|redo|select_all|delete_line|page_up|page_down|overview|next_workspace|prev_workspace"}
+- `media`: {"intent": "media", "action": "play|pause|mute|unmute|fullscreen|exit_fullscreen"}
+- `browse`: {"intent": "browse", "goal": "<multi-step browser automation goal>"}
+- `stop_browsing`: {"intent": "stop_browsing"}
+- `terminal`: {"intent": "terminal", "instruction": "<shell command request>"}
+- `ask`: {"intent": "ask", "question": "<user question to answer>"}
+- `ignore`: {"intent": "ignore"} ONLY if casual conversation not directed at the computer."""
+
+
 class LLMAgent:
-    """Voice-assistant prompts executed against one injected provider."""
+    """Natural-language prompts executed against one injected provider."""
 
     def __init__(self, provider: Provider) -> None:
         self.provider = provider
@@ -90,39 +116,46 @@ class LLMAgent:
         transcript: str,
         *,
         active_app: str = "",
+        window_title: str = "",
+        ui_elements: list[dict[str, Any]] | None = None,
+        open_tabs: list[str] | None = None,
+        recent_actions: list[str] | None = None,
+        browser_running: bool = False,
         screenshot_png: bytes | None = None,
     ) -> dict[str, Any]:
-        """Classify a natural-language voice utterance into a structured desktop intent JSON."""
+        """Interpret any natural-language utterance into structured desktop action JSON."""
         vision_note = (
             "A current screenshot of the user's screen is attached; use visible labels, "
-            "buttons, tabs, and fields from the screenshot to pick the exact `target`. "
+            "buttons, tabs, and fields from the screenshot to pick the exact `element_id` or `target`. "
             if screenshot_png
             else ""
         )
         system = (
-            "You are the intent router for Keyless, a hands-free desktop voice controller. "
+            "You are Keyless, a pure natural-language desktop & browser controller. "
             + vision_note
-            + "Given a spoken utterance (which may contain ASR typos like 'geeless' for 'keyless'), "
-            "return ONLY valid JSON with key `intent` and any relevant fields.\n"
-            "Allowed intents:\n"
-            "- `click_target`: {\"intent\": \"click_target\", \"target\": \"<short UI element label>\", \"button\": \"left|right|double\"}\n"
-            "- `click_here`: {\"intent\": \"click_here\", \"button\": \"left|right|double\"}\n"
-            "- `switch_tab`: {\"intent\": \"switch_tab\", \"target\": \"<tab name or number>\"}\n"
-            "- `open_web`: {\"intent\": \"open_web\", \"target\": \"<website name or URL>\"}\n"
-            "- `focus_app`: {\"intent\": \"focus_app\", \"target\": \"<app name>\"}\n"
-            "- `next_window` / `prev_window` / `close_window` / `minimize_window` / `maximize_window`\n"
-            "- `scroll`: {\"intent\": \"scroll\", \"direction\": \"down|up|left|right|top|bottom\", \"amount\": \"small|normal|large\"}\n"
-            "- `type_text`: {\"intent\": \"type_text\", \"text\": \"<literal text>\"}\n"
-            "- `type_into`: {\"intent\": \"type_into\", \"target\": \"<field name>\", \"text\": \"<literal text>\"}\n"
-            "- `key_press`: {\"intent\": \"key_press\", \"key\": \"enter|escape|tab|space|backspace|copy|paste|undo|redo\"}\n"
-            "- `media`: {\"intent\": \"media\", \"action\": \"play|pause|mute|unmute|fullscreen|exit_fullscreen\"}\n"
-            "- `terminal`: {\"intent\": \"terminal\", \"instruction\": \"<shell request>\"}\n"
-            "- `ask`: {\"intent\": \"ask\", \"question\": \"<question>\"}\n"
-            "- `ignore`: {\"intent\": \"ignore\"} ONLY if clearly casual conversation not aimed at the computer.\n"
-            "Prefer `click_target` when the user wants to press/click a visible button, link, or tab. NEVER use `type_text` for commands starting with open, close, click, go to, switch, or search."
+            + "Given the user's spoken utterance (which may contain fillers, self-corrections, "
+            "deictic references like 'click it' / 'do it again', or ASR typos) and the current screen state, "
+            "return ONLY valid JSON. For a single action return an object with `intent` and its fields. "
+            "For multi-step requests (e.g. 'click search and type cats'), return {\"actions\": [<action>, ...]}.\n"
+            + _INTENT_SCHEMA_DOC
+            + "\nWhen clicking or typing into a visible control listed in `ui_elements`, "
+            "set `element_id` to its exact integer `id` AND set `target` to its label. "
+            "Use `browse` for multi-step web tasks (searching, watching a video, navigating sites). "
+            "Use `stop_browsing` if `browser_running` is true and the user asks to stop/cancel."
         )
-        ctx = f"Active app: {active_app}\n" if active_app else ""
-        user = f"{ctx}Spoken utterance: {transcript}"
+        payload: dict[str, Any] = {
+            "utterance": transcript,
+            "active_app": active_app,
+            "window_title": window_title,
+            "browser_running": browser_running,
+        }
+        if open_tabs:
+            payload["open_tabs"] = open_tabs[:12]
+        if ui_elements:
+            payload["ui_elements"] = ui_elements[:20]
+        if recent_actions:
+            payload["recent_actions"] = recent_actions[-6:]
+        user = json.dumps(payload, ensure_ascii=True)
         caps = getattr(self.provider, "capabilities", None)
         if screenshot_png and caps is not None and getattr(caps, "image_input", False):
             try:

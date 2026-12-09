@@ -10,6 +10,7 @@ was obtained.
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from collections.abc import Callable
@@ -33,6 +34,8 @@ from keyless.gaze.channel import (
     FLAG_DEV_MONITOR_BORDER,
     FLAG_FACE_DETECTED,
     SHM_NAME,
+    FACE_SHM_NAME,
+    SharedFaceWriter,
     SharedGazeWriter,
 )
 from keyless.platform.base import DisplayLayout, MonitorInfo
@@ -138,6 +141,7 @@ class MonocularGazePublisher:
         self._capture: StereoCapture | None = None
         self._resolved_cams: list[str] = []
         self._writer: SharedGazeWriter | None = None
+        self._face_writer: SharedFaceWriter | None = None
         self._overlay: Any = None
 
         self._latest_feat: np.ndarray | None = None
@@ -216,6 +220,10 @@ class MonocularGazePublisher:
 
         if self.publish_shm:
             self._writer = SharedGazeWriter(shm_name=self.shm_name)
+            try:
+                self._face_writer = SharedFaceWriter(shm_name=FACE_SHM_NAME)
+            except Exception:
+                self._face_writer = None
 
         if self.enable_overlay and self.publish_shm:
             self.start_overlay()
@@ -477,6 +485,16 @@ class MonocularGazePublisher:
 
             if self._writer is not None:
                 self._writer.write(sx, sy, flags, timestamp_ns=ts_ns)
+            if self._face_writer is not None:
+                self._face_writer.write(
+                    math.degrees(yaw),
+                    math.degrees(pitch),
+                    math.degrees(roll),
+                    blink_left,
+                    blink_right,
+                    flags,
+                    timestamp_ns=ts_ns,
+                )
             if self._on_prediction is not None:
                 try:
                     self._on_prediction(pred)
@@ -504,6 +522,8 @@ class MonocularGazePublisher:
             self._latest_pred = pred
         if self._writer is not None:
             self._writer.write(pred.x, pred.y, 0, timestamp_ns=ts_ns)
+        if self._face_writer is not None:
+            self._face_writer.write(0.0, 0.0, 0.0, 0.0, 0.0, 0, timestamp_ns=ts_ns)
 
     def run(self, duration_sec: float | None = None) -> dict[str, Any]:
         """Start the publisher and block until ``duration_sec`` elapses or Ctrl+C."""
@@ -542,6 +562,12 @@ class MonocularGazePublisher:
             except Exception:
                 pass
             self._writer = None
+        if self._face_writer is not None:
+            try:
+                self._face_writer.close()
+            except Exception:
+                pass
+            self._face_writer = None
 
 
 __all__ = [

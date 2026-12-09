@@ -32,6 +32,7 @@ from keyless.daemon.components import (
     prune_retired_models,
 )
 from keyless.daemon.gaze_hub import GazeHub
+from keyless.daemon.silent import SilentRuntime, build_silent_runtime
 from keyless.daemon.voice import VoiceRuntime, build_voice_runtime
 from keyless.gaze import GazeSource, run_gaze_loop
 from keyless.platform.base import DisplayLayout, PointerBackend
@@ -67,6 +68,7 @@ class DaemonFactories:
     firefox_bridge: Callable[[AppConfig], _Bridge | None] = make_firefox_bridge
     recording: Callable[..., Recording | None] = make_recording
     voice: Callable[..., VoiceRuntime] = build_voice_runtime
+    silent: Callable[..., SilentRuntime] = build_silent_runtime
     gaze_loop: Callable[..., None] = run_gaze_loop
     clock: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
@@ -83,12 +85,14 @@ class DaemonSession:
         enable_audio: bool = True,
         dictate_unprefixed: bool = False,
         dry_run: bool = False,
+        silent_mode: bool | None = None,
     ) -> None:
         self.config = config
         self.console = console
         self.factories = factories or DaemonFactories()
+        self.silent_mode = bool(config.silent_blink_mode if silent_mode is None else silent_mode)
         self.requested_vision = enable_vision
-        self.enable_audio = enable_audio
+        self.enable_audio = enable_audio and not self.silent_mode
         self.dictate_unprefixed = dictate_unprefixed
         self.dry_run = dry_run
         self.lifecycle = DaemonLifecycle()
@@ -101,6 +105,7 @@ class DaemonSession:
         self._bridge: _Bridge | None = None
         self._recording: Recording | None = None
         self._voice: VoiceRuntime | None = None
+        self._silent: SilentRuntime | None = None
         self._stoppers: list[Callable[[], None]] = []
 
     @property
@@ -149,7 +154,17 @@ class DaemonSession:
         self._recording = self.factories.recording(
             self.config, self._bridge, hub.gaze, self.console
         )
-        if self.enable_audio:
+        if self.silent_mode:
+            self._silent = self.factories.silent(
+                self.config,
+                console=self.console,
+                hub=hub,
+                pointer=pointer,
+                layout=layout,
+                bridge=self._bridge,
+                enable_vision=vision,
+            )
+        elif self.enable_audio:
             self._voice = self.factories.voice(
                 self.config,
                 console=self.console,
@@ -189,6 +204,10 @@ class DaemonSession:
         if self._recording is not None:
             self._register(self._recording.stop)
             self._recording.start()
+        if self._silent is not None:
+            self._register(self._silent.stop)
+            if not self._silent.start():
+                return False
         if self._voice is not None:
             self._register(self._voice.stop)
             if not self._voice.start():
@@ -264,6 +283,7 @@ def run_combined_daemon(
     duration_sec: float | None = None,
     console: Console | None = None,
     *,
+    silent_mode: bool | None = None,
     factories: DaemonFactories | None = None,
 ) -> None:
     """Run the gaze-overlay/voice daemon around the model-agnostic seam.
@@ -273,7 +293,8 @@ def run_combined_daemon(
     of failing; it never calibrates and never moves the real pointer implicitly.
     """
     out = console or Console()
-    if not enable_vision and not enable_audio:
+    effective_silent = bool(config.silent_blink_mode if silent_mode is None else silent_mode)
+    if not enable_vision and not enable_audio and not effective_silent:
         raise ValueError("At least one of vision or audio must be enabled.")
     session = DaemonSession(
         config,
@@ -283,6 +304,7 @@ def run_combined_daemon(
         enable_audio=enable_audio,
         dictate_unprefixed=dictate_unprefixed,
         dry_run=dry_run,
+        silent_mode=effective_silent,
     )
     try:
         session.build()
