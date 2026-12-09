@@ -42,17 +42,17 @@ class BlinkGestureConfig:
     false triggers; head-left/head-right handle Reconsider and Navigate instead.
     """
 
-    close_threshold: float = 0.55
-    open_threshold: float = 0.35
+    close_threshold: float = 0.45
+    open_threshold: float = 0.25
     require_both_eyes: bool = True
     enable_double_blink: bool = False
-    double_blink_min_ms: float = 110.0
-    yes_min_ms: float = 340.0
-    yes_max_ms: float = 1300.0
-    navigate_min_ms: float = 1400.0
-    navigate_max_ms: float = 2400.0
+    double_blink_min_ms: float = 100.0
+    yes_min_ms: float = 260.0
+    yes_max_ms: float = 1400.0
+    navigate_min_ms: float = 1450.0
+    navigate_max_ms: float = 2500.0
     double_blink_gap_ms: float = 480.0
-    cooldown_ms: float = 550.0
+    cooldown_ms: float = 480.0
     face_lost_reset_ms: float = 250.0
 
 
@@ -70,7 +70,7 @@ class BlinkGestureDetector:
     Default (tired-eye safe) mapping with `enable_double_blink=False`:
     - Normal / rapid / tired blinks (< yes_min_ms): always ignored.
     - Long bilateral blink (yes_min_ms .. yes_max_ms): fires YES immediately on eye open.
-    - Resting eyes / prolonged closure (> yes_max_ms when double-blink disabled, or > navigate_max_ms): ignored.
+    - Resting eyes / prolonged closure (> yes_max_ms when double-blink disabled): ignored.
     """
 
     def __init__(self, config: BlinkGestureConfig | None = None) -> None:
@@ -93,10 +93,22 @@ class BlinkGestureDetector:
         self._pending = None
         self._face_lost_since = None
 
-    def _effective_score(self, blink_left: float, blink_right: float) -> float:
+    def _is_closed_sample(self, blink_left: float, blink_right: float) -> bool:
+        left = float(blink_left)
+        right = float(blink_right)
         if self.config.require_both_eyes:
-            return min(float(blink_left), float(blink_right))
-        return max(float(blink_left), float(blink_right))
+            # Bilateral average handles off-axis camera asymmetry while requiring both eyes
+            # to close past open_threshold so single-eye winks are still ignored.
+            avg = 0.5 * (left + right)
+            return avg >= self.config.close_threshold and min(left, right) >= self.config.open_threshold
+        return max(left, right) >= self.config.close_threshold
+
+    def _is_open_sample(self, blink_left: float, blink_right: float) -> bool:
+        left = float(blink_left)
+        right = float(blink_right)
+        if self.config.require_both_eyes:
+            return 0.5 * (left + right) <= self.config.open_threshold
+        return max(left, right) <= self.config.open_threshold
 
     def poll(self, t_sec: float) -> BlinkEvent | None:
         """Flush a pending single deliberate blink when double-blink disambiguation is enabled."""
@@ -137,10 +149,8 @@ class BlinkGestureDetector:
             return None
         self._face_lost_since = None
 
-        score = self._effective_score(blink_left, blink_right)
-
         if not self._is_closed:
-            if score >= self.config.close_threshold:
+            if self._is_closed_sample(blink_left, blink_right):
                 self._is_closed = True
                 self._closed_since = t_sec
                 self._closed_gaze = gaze_xy
@@ -148,7 +158,7 @@ class BlinkGestureDetector:
             return self.poll(t_sec)
 
         # Currently closed: wait for hysteresis exit
-        if score > self.config.open_threshold:
+        if not self._is_open_sample(blink_left, blink_right):
             return None
 
         self._is_closed = False
@@ -237,21 +247,21 @@ class BlinkGestureDetector:
 class HeadGestureConfig:
     """Thresholds for subtle baseline-relative head flick gestures (Left/Right/Up/Down).
 
-    A gesture is a quick deflection past the threshold held for `min_hold_ms .. max_hold_ms`
-    followed by returning toward the neutral baseline. Holding a turned head longer than
-    `max_hold_ms` (e.g. looking at a side monitor) suppresses the gesture and smoothly adapts
-    the neutral posture baseline instead.
+    Uses time-constant (`dt`-scaled) baseline tracking so 60Hz ticks never chase normal
+    head turns. Holding a turned head longer than `max_hold_ms` (e.g. looking at a side
+    monitor) suppresses the gesture and smoothly adapts the neutral posture baseline instead.
     """
 
-    yaw_threshold_deg: float = 10.0
-    pitch_threshold_deg: float = 8.5
-    return_ratio: float = 0.45
-    axis_dominance: float = 1.25
-    min_hold_ms: float = 80.0
-    max_hold_ms: float = 850.0
-    cooldown_ms: float = 550.0
-    baseline_alpha: float = 0.04
-    recenter_alpha: float = 0.14
+    yaw_threshold_deg: float = 7.5
+    pitch_threshold_deg: float = 6.0
+    return_ratio: float = 0.50
+    axis_dominance: float = 1.15
+    min_hold_ms: float = 60.0
+    max_hold_ms: float = 1100.0
+    cooldown_ms: float = 480.0
+    baseline_tau_s: float = 6.0
+    recenter_tau_s: float = 0.8
+    neutral_band_ratio: float = 0.45
     face_lost_reset_ms: float = 250.0
     invert_yaw: bool = False
     invert_pitch: bool = False
@@ -279,6 +289,9 @@ class HeadGestureDetector:
         self.config = config or HeadGestureConfig()
         self._base_yaw: float | None = None
         self._base_pitch: float | None = None
+        self._last_t: float | None = None
+        self._last_yaw: float | None = None
+        self._last_pitch: float | None = None
         self._active_dir: str | None = None
         self._excursion_start_t: float = 0.0
         self._excursion_peak_deg: float = 0.0
@@ -327,7 +340,6 @@ class HeadGestureDetector:
         pitch_ratio = abs(dpitch) / max(1e-3, self.config.pitch_threshold_deg)
 
         if yaw_ratio >= 1.0 and yaw_ratio >= pitch_ratio * self.config.axis_dominance:
-            # MediaPipe camera space (+X = subject's left): positive dyaw is head-left
             return ("left" if dyaw > 0.0 else "right"), abs(dyaw)
         if pitch_ratio >= 1.0 and pitch_ratio >= yaw_ratio * self.config.axis_dominance:
             return ("up" if dpitch > 0.0 else "down"), abs(dpitch)
@@ -341,6 +353,12 @@ class HeadGestureDetector:
         if direction == "up":
             return dpitch, self.config.pitch_threshold_deg
         return -dpitch, self.config.pitch_threshold_deg
+
+    @staticmethod
+    def _exp_alpha(dt: float, tau_s: float) -> float:
+        if dt <= 0.0 or tau_s <= 0.0:
+            return 0.0
+        return 1.0 - math.exp(-min(dt, 0.5) / tau_s)
 
     def update(
         self,
@@ -358,11 +376,20 @@ class HeadGestureDetector:
                 self._face_lost_since = t_sec
             elif (t_sec - self._face_lost_since) * 1000.0 >= self.config.face_lost_reset_ms:
                 self.reset()
+            self._last_t = t_sec
             return None
         self._face_lost_since = None
 
+        dt = 0.0 if self._last_t is None else max(0.0, t_sec - self._last_t)
+        self._last_t = t_sec
+
         yaw = float(yaw_deg)
         pitch = float(pitch_deg)
+        prev_yaw = self._last_yaw
+        prev_pitch = self._last_pitch
+        self._last_yaw = yaw
+        self._last_pitch = pitch
+
         if self._base_yaw is None or self._base_pitch is None:
             self._base_yaw = yaw
             self._base_pitch = pitch
@@ -378,7 +405,7 @@ class HeadGestureDetector:
 
         # Sustained posture (> max_hold_ms): smoothly re-center baseline to the new posture
         if self._suppressed:
-            a = self.config.recenter_alpha
+            a = self._exp_alpha(dt, self.config.recenter_tau_s)
             self._base_yaw = (1.0 - a) * self._base_yaw + a * yaw
             self._base_pitch = (1.0 - a) * self._base_pitch + a * pitch
             dyaw, dpitch = self._signed_deltas(yaw, pitch)
@@ -402,15 +429,17 @@ class HeadGestureDetector:
                 self._excursion_gaze = self._last_neutral_gaze or gaze_xy
                 return None
 
-            # Gently track slow posture drift while near neutral
+            # Gently track slow posture drift ONLY while steady inside the neutral band
             if (
-                abs(dyaw) < self.config.yaw_threshold_deg * 0.7
-                and abs(dpitch) < self.config.pitch_threshold_deg * 0.7
+                abs(dyaw) < self.config.yaw_threshold_deg * self.config.neutral_band_ratio
+                and abs(dpitch) < self.config.pitch_threshold_deg * self.config.neutral_band_ratio
             ):
-                a = self.config.baseline_alpha
+                a = self._exp_alpha(dt, self.config.baseline_tau_s)
                 self._base_yaw = (1.0 - a) * self._base_yaw + a * yaw
                 self._base_pitch = (1.0 - a) * self._base_pitch + a * pitch
-                if gaze_xy is not None:
+                yaw_speed = abs(yaw - prev_yaw) / dt if (prev_yaw is not None and dt > 1e-4) else 0.0
+                pitch_speed = abs(pitch - prev_pitch) / dt if (prev_pitch is not None and dt > 1e-4) else 0.0
+                if gaze_xy is not None and yaw_speed < 12.0 and pitch_speed < 12.0:
                     self._last_neutral_gaze = gaze_xy
             return None
 

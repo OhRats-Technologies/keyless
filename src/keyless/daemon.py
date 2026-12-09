@@ -164,7 +164,7 @@ def run_combined_daemon(
         if blink_detector is not None or head_detector is not None:
             now_s = time.monotonic()
             gaze_xy = (float(step.gaze_x), float(step.gaze_y))
-            is_blinking = max(step.blink_left, step.blink_right) >= config.blink_threshold
+            is_blinking = max(step.blink_left, step.blink_right) >= config.blink_close_threshold
             ev: BlinkEvent | None = None
             if blink_detector is not None:
                 ev = blink_detector.update(
@@ -234,6 +234,7 @@ def run_combined_daemon(
     event_stop = threading.Event()
     event_thread: threading.Thread | None = None
     silent_thread: threading.Thread | None = None
+    silent_hud_ctrl = None
     vlm_clicker: GazeVLMClicker | None = None
     vlm_provider = None
     browser_runtime: BrowserRuntime | None = None
@@ -390,10 +391,32 @@ def run_combined_daemon(
 
         if silent_mode:
             assert router is not None
-            transcript_path = current_paths().transcript_path
+            import shutil
+            import subprocess
+
+            paths = current_paths()
+            transcript_path = paths.transcript_path
+            hud_active = False
+            try:
+                from keyless.ui.transcript_overlay import TranscriptOverlayController
+
+                if TranscriptOverlayController.is_any_running(paths):
+                    hud_active = True
+                else:
+                    ctrl = TranscriptOverlayController(paths=paths)
+                    if ctrl.start():
+                        silent_hud_ctrl = ctrl
+                        hud_active = True
+                    else:
+                        out.print(f"[yellow]Silent HUD overlay unavailable: {ctrl.error}[/yellow]")
+            except Exception as exc:
+                out.print(f"[yellow]Silent HUD overlay unavailable: {exc}[/yellow]")
+
+            notify_bin = shutil.which("notify-send")
+
             blink_detector = BlinkGestureDetector(
                 BlinkGestureConfig(
-                    close_threshold=config.blink_threshold,
+                    close_threshold=config.blink_close_threshold,
                     open_threshold=config.blink_open_threshold,
                     require_both_eyes=config.blink_require_both_eyes,
                     enable_double_blink=config.blink_enable_double_blink,
@@ -416,27 +439,35 @@ def run_combined_daemon(
                     )
                 )
             if config.blink_dwell_propose_ms > 0:
-                dwell_tracker = GazeDwellTracker(dwell_ms=config.blink_dwell_propose_ms)
+                dwell_tracker = GazeDwellTracker(
+                    dwell_ms=config.blink_dwell_propose_ms,
+                    radius_px=130.0,
+                    shift_px=110.0,
+                    cooldown_ms=1500.0,
+                )
 
-            def _read_silent_screen() -> object:
+            def _read_silent_screen(include_screenshot: bool = False) -> object:
                 return collect_screen_state(
                     gaze_xy=_current_gaze_xy_fallback(),
                     desktop_atspi=desktop_atspi,
                     firefox_bridge=firefox_bridge,
                     vlm_clicker=vlm_clicker,
-                    include_screenshot=bool(
-                        browser_vision_provider is not None
-                        and getattr(
-                            getattr(browser_vision_provider, "capabilities", None),
-                            "image_input",
-                            False,
-                        )
-                    ),
+                    include_screenshot=include_screenshot,
                 )
 
             def _display_silent(text: str, source: str) -> None:
                 write_transcript(transcript_path, text, source=source)
                 out.print(f"[magenta][Silent][/magenta] {text}")
+                if not hud_active and notify_bin:
+                    try:
+                        subprocess.Popen(
+                            [notify_bin, "-t", "4000", "-u", "low", "Keyless Silent Mode", text],
+                            stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                        )
+                    except OSError:
+                        pass
 
             silent_assistant = SilentBlinkAssistant(
                 router=router,
@@ -445,6 +476,7 @@ def run_combined_daemon(
                 vlm_provider=browser_vision_provider,
                 on_display=_display_silent,
             )
+            silent_assistant.announce_ready()
             out.print(
                 "[green]Silent Mode active[/green] "
                 "(Long blink = Yes | Head Left = Reconsider | Head Right = Navigate | Head Up/Down = Scroll; mic/TTS muted)"
@@ -663,6 +695,8 @@ def run_combined_daemon(
             event_thread.join(timeout=1.0)
         if silent_thread is not None and silent_thread.is_alive():
             silent_thread.join(timeout=1.0)
+        if silent_hud_ctrl is not None:
+            silent_hud_ctrl.stop()
         if active_listener is not None:
             active_listener.stop()
         if speaker is not None:

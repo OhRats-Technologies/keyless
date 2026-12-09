@@ -45,6 +45,7 @@ from keyless.ui.session import (
 )
 from keyless.ui.settings.window import SettingsPanel
 from keyless.ui.theme.tokens import ThemeName, load_bundled_fonts, stylesheet, tokens_for
+from keyless.ipc.transcript import read_transcript
 from keyless.ui.transcript_overlay import TranscriptOverlayController
 from keyless.ui.tray import make_icon
 
@@ -214,6 +215,17 @@ class HomePanel(QWidget):
 
         left.addWidget(controls)
 
+        # Live Silent Mode proposal card (visible in-app whenever Silent Mode is active)
+        self.silent_card = Card(subtle=True)
+        self.silent_card.layout.addWidget(eyebrow("Silent mode status"))
+        self.silent_status = QLabel(
+            "Long blink: Yes · Head L: Reconsider · Head R: Navigate · Head U/D: Scroll"
+        )
+        self.silent_status.setWordWrap(True)
+        self.silent_card.layout.addWidget(self.silent_status)
+        self.silent_card.setVisible(bool(getattr(window.config, "silent_blink_mode", False)))
+        left.addWidget(self.silent_card)
+
         # Progressive disclosure: Recent activity card appears ONLY when there is activity
         self.recent_card = Card(subtle=True)
         recent_head = QHBoxLayout()
@@ -259,8 +271,9 @@ class HomePanel(QWidget):
         layout.addLayout(right, 2)
 
         self.gaze_field.mode_changed.connect(self._on_gaze_mode)
+        self._last_silent_seq = 0
         self._cursor_timer = QTimer(self)
-        self._cursor_timer.setInterval(1000)
+        self._cursor_timer.setInterval(300)
         self._cursor_timer.timeout.connect(self._poll_cursor)
         self._cursor_timer.start()
         self.refresh()
@@ -375,6 +388,7 @@ class HomePanel(QWidget):
         self.silent_button.setChecked(enabled)
         self.silent_button.blockSignals(False)
         self.silent_button.setText("Silent mode: On" if enabled else "Silent mode")
+        self.silent_card.setVisible(enabled)
 
     def _toggle_cursor(self, checked: bool) -> None:
         if checked:
@@ -406,6 +420,11 @@ class HomePanel(QWidget):
             self._sync_cursor_controls()
         if not self.window.transcript_overlay.refresh() and self.transcript_button.isChecked():
             self._sync_transcript_controls()
+        if getattr(self.window.config, "silent_blink_mode", False):
+            st = read_transcript(self.window.paths.transcript_path)
+            if st is not None and st.source == "silent_blink" and st.seq != self._last_silent_seq:
+                self._last_silent_seq = st.seq
+                self.silent_status.setText(st.text)
 
     def _sync_cursor_controls(self) -> None:
         running = self.window.screen_cursor.running

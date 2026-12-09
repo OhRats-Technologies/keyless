@@ -395,8 +395,8 @@ def run_vision_loop(
                         last_roll_deg = sum(rolls) / len(rolls)
                     blink_lefts = [float(o.blink_left) for o in (o1, o2) if o is not None]
                     blink_rights = [float(o.blink_right) for o in (o1, o2) if o is not None]
-                    last_blink_left = sum(blink_lefts) / len(blink_lefts) if blink_lefts else 0.0
-                    last_blink_right = sum(blink_rights) / len(blink_rights) if blink_rights else 0.0
+                    last_blink_left = max(blink_lefts) if blink_lefts else 0.0
+                    last_blink_right = max(blink_rights) if blink_rights else 0.0
                     last_blinking = (
                         (o1 is not None and o1.max_blink >= config.blink_threshold)
                         or (o2 is not None and o2.max_blink >= config.blink_threshold)

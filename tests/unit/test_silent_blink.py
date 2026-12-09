@@ -72,12 +72,19 @@ def test_tired_rapid_blinking_produces_zero_false_triggers() -> None:
 
 def test_long_blink_emits_yes_immediately_on_release() -> None:
     det = BlinkGestureDetector(BlinkGestureConfig())
-    ev = _feed_blink(det, 1.0, 0.45, gaze_xy=(640.0, 320.0))
+    ev = _feed_blink(det, 1.0, 0.35, gaze_xy=(640.0, 320.0))
     assert ev is not None
     assert ev.gesture is BlinkGesture.YES
     assert ev.source == "blink"
     assert ev.blink_count == 1
     assert ev.gaze_xy == (640.0, 320.0)
+
+
+def test_off_axis_asymmetric_bilateral_blink_still_triggers_yes() -> None:
+    """Camera asymmetry (e.g., 0.62 / 0.34) triggers YES while single-eye wink is still ignored."""
+    det = BlinkGestureDetector(BlinkGestureConfig(require_both_eyes=True))
+    ev = _feed_blink(det, 1.0, 0.35, left=0.62, right=0.34, gaze_xy=(500.0, 400.0))
+    assert ev is not None and ev.gesture is BlinkGesture.YES
 
 
 def test_prolonged_eye_closure_is_ignored() -> None:
@@ -102,16 +109,49 @@ def test_optional_legacy_double_blink_still_works_when_explicitly_enabled() -> N
     assert ev2.blink_count == 2
 
 
+def test_60hz_smooth_head_turn_is_not_swallowed_by_baseline() -> None:
+    """Regression test: a realistic 60Hz smooth ramp turn of 9 deg over 0.35s must trigger."""
+    det = HeadGestureDetector(HeadGestureConfig())
+    t = 0.0
+    dt = 1.0 / 60.0
+    # 1 second of steady neutral posture at 60Hz
+    for _ in range(60):
+        assert det.update(1.0, -0.5, t, gaze_xy=(500.0, 400.0)) is None
+        t += dt
+    # Smoothly turn head 9 deg left over 20 frames (~333ms), hold 6 frames, return over 18 frames
+    fired: list[BlinkEvent] = []
+    for i in range(1, 21):
+        yaw = 1.0 + 9.0 * (i / 20.0)
+        ev = det.update(yaw, -0.5, t, gaze_xy=(200.0, 400.0))
+        if ev is not None:
+            fired.append(ev)
+        t += dt
+    for _ in range(6):
+        ev = det.update(10.0, -0.5, t, gaze_xy=(200.0, 400.0))
+        if ev is not None:
+            fired.append(ev)
+        t += dt
+    for i in range(1, 19):
+        yaw = 10.0 - 9.0 * (i / 18.0)
+        ev = det.update(yaw, -0.5, t, gaze_xy=(500.0, 400.0))
+        if ev is not None:
+            fired.append(ev)
+        t += dt
+
+    assert len(fired) == 1
+    assert fired[0].gesture is BlinkGesture.RECONSIDER
+    assert fired[0].direction == "left"
+    assert fired[0].gaze_xy == (500.0, 400.0)
+
+
 def test_head_left_right_up_down_map_to_reconsider_navigate_and_scroll() -> None:
     det = HeadGestureDetector(HeadGestureConfig())
-    # Seed baseline at slight natural posture offset (yaw=2, pitch=-1)
     assert det.update(2.0, -1.0, 0.0, gaze_xy=(600.0, 350.0)) is None
 
-    # Head Left (+yaw delta) -> RECONSIDER, preserving pre-flick gaze
     ev_left = _feed_head_flick(
         det,
         1.0,
-        yaw_peak=14.0,
+        yaw_peak=12.0,
         pitch_peak=-1.0,
         base_yaw=2.0,
         base_pitch=-1.0,
@@ -124,25 +164,22 @@ def test_head_left_right_up_down_map_to_reconsider_navigate_and_scroll() -> None
     assert ev_left.direction == "left"
     assert ev_left.gaze_xy == (600.0, 350.0)
 
-    # Head Right (-yaw delta) -> NAVIGATE
     ev_right = _feed_head_flick(
-        det, 2.5, yaw_peak=-11.0, pitch_peak=-1.0, base_yaw=2.0, base_pitch=-1.0
+        det, 2.5, yaw_peak=-8.5, pitch_peak=-1.0, base_yaw=2.0, base_pitch=-1.0
     )
     assert ev_right is not None
     assert ev_right.gesture is BlinkGesture.NAVIGATE
     assert ev_right.direction == "right"
 
-    # Head Up (+pitch delta) -> SCROLL_UP
     ev_up = _feed_head_flick(
-        det, 4.0, yaw_peak=2.0, pitch_peak=9.5, base_yaw=2.0, base_pitch=-1.0
+        det, 4.0, yaw_peak=2.0, pitch_peak=7.0, base_yaw=2.0, base_pitch=-1.0
     )
     assert ev_up is not None
     assert ev_up.gesture is BlinkGesture.SCROLL_UP
     assert ev_up.direction == "up"
 
-    # Head Down (-pitch delta) -> SCROLL_DOWN
     ev_down = _feed_head_flick(
-        det, 5.5, yaw_peak=2.0, pitch_peak=-11.5, base_yaw=2.0, base_pitch=-1.0
+        det, 5.5, yaw_peak=2.0, pitch_peak=-9.0, base_yaw=2.0, base_pitch=-1.0
     )
     assert ev_down is not None
     assert ev_down.gesture is BlinkGesture.SCROLL_DOWN
@@ -150,24 +187,21 @@ def test_head_left_right_up_down_map_to_reconsider_navigate_and_scroll() -> None
 
 
 def test_head_rebound_overshoot_does_not_fire_opposite_direction() -> None:
-    det = HeadGestureDetector(HeadGestureConfig(cooldown_ms=550.0))
+    det = HeadGestureDetector(HeadGestureConfig(cooldown_ms=480.0))
     assert det.update(0.0, 0.0, 0.0) is None
-    ev = _feed_head_flick(det, 1.0, yaw_peak=13.0, pitch_peak=0.0, hold_s=0.20)
+    ev = _feed_head_flick(det, 1.0, yaw_peak=11.0, pitch_peak=0.0, hold_s=0.20)
     assert ev is not None and ev.gesture is BlinkGesture.RECONSIDER
-    # Immediate overshoot to the right during cooldown must be ignored
-    assert det.update(-12.0, 0.0, 1.30) is None
-    assert det.update(-12.0, 0.0, 1.42) is None
+    assert det.update(-11.0, 0.0, 1.30) is None
+    assert det.update(-11.0, 0.0, 1.42) is None
     assert det.update(0.0, 0.0, 1.50) is None
 
 
 def test_sustained_head_turn_adapts_baseline_without_firing() -> None:
     """Looking over at a second monitor (> max_hold_ms) must not fire a gesture."""
-    det = HeadGestureDetector(HeadGestureConfig(max_hold_ms=850.0))
+    det = HeadGestureDetector(HeadGestureConfig(max_hold_ms=1100.0))
     assert det.update(0.0, 0.0, 0.0) is None
-    # Hold head turned left for 1.5s
-    for i in range(16):
+    for i in range(25):
         assert det.update(18.0, 0.0, 1.0 + i * 0.1) is None
-    # Baseline should now have adapted toward ~18 deg; returning slowly or staying shouldn't fire
     base = det.baseline_deg
     assert base is not None and base[0] > 8.0
 
@@ -175,9 +209,9 @@ def test_sustained_head_turn_adapts_baseline_without_firing() -> None:
 def test_head_invert_flags_flip_directions() -> None:
     det = HeadGestureDetector(HeadGestureConfig(invert_yaw=True, invert_pitch=True))
     assert det.update(0.0, 0.0, 0.0) is None
-    ev_r = _feed_head_flick(det, 1.0, yaw_peak=13.0, pitch_peak=0.0)
+    ev_r = _feed_head_flick(det, 1.0, yaw_peak=11.0, pitch_peak=0.0)
     assert ev_r is not None and ev_r.gesture is BlinkGesture.NAVIGATE
-    ev_d = _feed_head_flick(det, 2.5, yaw_peak=0.0, pitch_peak=11.0)
+    ev_d = _feed_head_flick(det, 2.5, yaw_peak=0.0, pitch_peak=9.0)
     assert ev_d is not None and ev_d.gesture is BlinkGesture.SCROLL_DOWN
 
 
@@ -190,14 +224,14 @@ def test_head_detector_ignores_blink_jitter() -> None:
 
 
 def test_gaze_dwell_tracker_triggers_only_on_new_settled_region() -> None:
-    tracker = GazeDwellTracker(dwell_ms=1000.0, radius_px=80.0, shift_px=150.0, cooldown_ms=1000.0)
+    tracker = GazeDwellTracker(dwell_ms=900.0, radius_px=130.0, shift_px=110.0, cooldown_ms=1000.0)
     assert tracker.update((200.0, 200.0), 0.0) is None
-    assert tracker.update((210.0, 205.0), 0.6) is None
-    emitted = tracker.update((205.0, 200.0), 1.1)
+    assert tracker.update((210.0, 205.0), 0.5) is None
+    emitted = tracker.update((205.0, 200.0), 1.0)
     assert emitted == (205.0, 200.0)
     assert tracker.update((210.0, 205.0), 3.0) is None
     assert tracker.update((700.0, 500.0), 3.1) is None
-    emitted2 = tracker.update((705.0, 495.0), 4.2)
+    emitted2 = tracker.update((705.0, 495.0), 4.1)
     assert emitted2 == (705.0, 495.0)
 
 
@@ -207,12 +241,31 @@ class _FakeDispatchResult:
     detail: str
 
 
-class _FakeRouter:
+class _FakePointer:
     def __init__(self) -> None:
+        self.moves: list[tuple[int, int]] = []
+        self.clicks: list[int] = []
+
+    def move_absolute(self, x: float, y: float) -> None:
+        self.moves.append((int(x), int(y)))
+
+    def click(self, btn: int) -> None:
+        self.clicks.append(int(btn))
+
+    def double_click(self, btn: int) -> None:
+        self.clicks.append(int(btn))
+
+
+class _FakeRouter:
+    def __init__(self, *, miss_clicks: bool = False) -> None:
         self.commands: list[str] = []
+        self.miss_clicks = miss_clicks
+        self.pointer = _FakePointer()
 
     def dispatch(self, cmd: str) -> _FakeDispatchResult:
         self.commands.append(cmd)
+        if self.miss_clicks and cmd.lower().startswith("click "):
+            return _FakeDispatchResult(route="gaze_vlm_miss", detail="No UI target found")
         return _FakeDispatchResult(route="test", detail=f"Executed {cmd}")
 
 
@@ -254,11 +307,13 @@ def test_silent_assistant_long_blink_and_head_angles_loop() -> None:
 
     assistant = SilentBlinkAssistant(
         router=router,
-        state_reader=lambda: snap,
+        state_reader=lambda **_kw: snap,
         llm_agent=llm,
         on_display=lambda text, src: displays.append((text, src)),
         clock=lambda: now[0],
     )
+    assistant.announce_ready()
+    assert "Silent mode active" in displays[-1][0]
 
     # First long blink with no active proposal safely prepares a proposal without firing blindly
     out1 = assistant.handle_blink(BlinkEvent(BlinkGesture.YES, now[0], 0.45, 1, snap.gaze_xy, source="blink"))
@@ -266,6 +321,7 @@ def test_silent_assistant_long_blink_and_head_angles_loop() -> None:
     assert router.commands == []
     assert assistant.current_proposal is not None
     assert assistant.current_proposal.command == "click Send"
+    assert assistant.current_proposal.target_xy == (425, 315)
     assert displays[-1][1] == "silent_blink"
 
     # Head Left -> RECONSIDER rejects "click Send" and asks LLM for next alternative
@@ -311,6 +367,69 @@ def test_silent_assistant_long_blink_and_head_angles_loop() -> None:
     assert router.commands[-1] == "scroll up"
 
 
+def test_silent_assistant_falls_back_to_saved_target_xy_on_gaze_vlm_miss() -> None:
+    router = _FakeRouter(miss_clicks=True)
+    snap = ScreenStateSnapshot(
+        active_app="code",
+        window_title="Editor",
+        gaze_xy=(410.0, 290.0),
+        ui_elements=({"source": "desktop", "label": "Run", "role": "push-button", "x": 412, "y": 292},),
+    )
+    assistant = SilentBlinkAssistant(router=router, state_reader=lambda **_kw: snap, llm_agent=None)
+    prop = assistant.propose(mode="act")
+    assert prop.target_xy == (412, 292)
+
+    out = assistant.handle_blink(BlinkEvent(BlinkGesture.YES, 2.0, 0.40, 1, snap.gaze_xy, source="blink"))
+    assert out.kind == "executed"
+    assert out.dispatch_route == "silent_target_click"
+    assert router.pointer.moves == [(412, 292)]
+    assert len(router.pointer.clicks) == 1
+
+
+def test_silent_assistant_skips_unready_provider_without_calling_complete() -> None:
+    @dataclass
+    class _UnreadyStatus:
+        ready: bool = False
+
+    class _OfflineProvider:
+        def __init__(self) -> None:
+            self.complete_calls = 0
+            self.status_calls = 0
+
+        def status(self) -> _UnreadyStatus:
+            self.status_calls += 1
+            return _UnreadyStatus(ready=False)
+
+        def complete(self, *_a: Any, **_k: Any) -> str:
+            self.complete_calls += 1
+            raise AssertionError("Should not call complete on offline provider")
+
+    class _WrappedLLM:
+        def __init__(self, prov: _OfflineProvider) -> None:
+            self.provider = prov
+
+        def complete(self, *_a: Any, **_k: Any) -> str:
+            return self.provider.complete()
+
+    prov = _OfflineProvider()
+    router = _FakeRouter()
+    snap = ScreenStateSnapshot(
+        active_app="firefox",
+        ui_elements=({"source": "browser", "label": "Home", "role": "link", "x": 100, "y": 80},),
+    )
+    assistant = SilentBlinkAssistant(
+        router=router,
+        state_reader=lambda **_kw: snap,
+        llm_agent=_WrappedLLM(prov),
+    )
+    p1 = assistant.propose(mode="act")
+    p2 = assistant.propose(mode="navigate")
+    assert p1.command == "click Home"
+    assert p2.command == "scroll down"
+    assert prov.complete_calls == 0
+    assert prov.status_calls == 1  # Cached across consecutive calls
+
+
 def test_silent_assistant_deterministic_fallback_without_llm() -> None:
     router = _FakeRouter()
     snap = ScreenStateSnapshot(
@@ -324,7 +443,7 @@ def test_silent_assistant_deterministic_fallback_without_llm() -> None:
             {"source": "browser", "label": "Share", "role": "button", "x": 320, "y": 210, "dist_px": 120},
         ),
     )
-    assistant = SilentBlinkAssistant(router=router, state_reader=lambda: snap, llm_agent=None)
+    assistant = SilentBlinkAssistant(router=router, state_reader=lambda **_kw: snap, llm_agent=None)
 
     prop = assistant.propose(mode="act")
     assert prop.command == "click Next page"
