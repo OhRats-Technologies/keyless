@@ -144,11 +144,19 @@ async function api<T>(path: string, opts: ApiOptions = {}): Promise<T> {
     opts.body === undefined || typeof opts.body === 'string'
       ? opts.body
       : JSON.stringify(opts.body);
-  const res = await fetch(path, {
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    ...opts,
-    body,
-  });
+  const ctrl = new AbortController();
+  const timer = window.setTimeout(() => ctrl.abort(), 8000);
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      ...opts,
+      body,
+      signal: ctrl.signal,
+    });
+  } finally {
+    window.clearTimeout(timer);
+  }
   let payload: unknown = {};
   try {
     payload = await res.json();
@@ -431,7 +439,10 @@ function syncSideLinks(kind: ViewKind): void {
   });
 }
 
+let navSeq = 0;
+
 async function goTo(route: Route): Promise<void> {
+  const seq = ++navSeq;
   if (route.kind === 'settings' && state.route.kind !== 'settings') {
     state.deleteState = 'idle';
     state.note = '';
@@ -439,6 +450,8 @@ async function goTo(route: Route): Promise<void> {
   state.route = route;
   syncHash();
   syncSideLinks(route.kind);
+  // Render immediately so switching tabs never blocks on backend probes.
+  renderView();
 
   if (route.kind === 'sessions') {
     await loadSessionsList();
@@ -448,32 +461,35 @@ async function goTo(route: Route): Promise<void> {
     const history = await api<HistoryResponse>('/v1/history?limit=100').catch(() => ({
       actions: [],
     }));
+    if (seq !== navSeq) return;
     state.history = history.actions;
   } else if (route.kind === 'settings') {
     const [config, schema, models, llm] = await Promise.all([
-      api<AppConfig>('/v1/config').catch(() => ({}) as AppConfig),
+      api<AppConfig>('/v1/config').catch(() => state.config),
       api<ConfigSchema>('/v1/config/schema').catch(() => ({
         schema_version: 1,
-        host: 'linux' as Host,
-        settings: [],
+        host: state.host,
+        settings: state.schema,
       })),
       api<ModelsResponse>('/v1/models').catch(() => null),
       api<LlmProviders>('/v1/llm/providers').catch(() => state.llmProviders),
     ]);
+    if (seq !== navSeq) return;
     state.config = config;
     state.host = schema.host;
     state.schema = schema.settings;
-    state.models = models ? models.model : null;
+    state.models = models ? models.model : state.models;
     state.llmProviders = llm;
     if (
-      route.pane.tab === 'llm' &&
+      state.route.kind === 'settings' &&
+      state.route.pane.tab === 'llm' &&
       llm &&
       (!state.llmOptions || state.llmOptions.id !== llm.active_id)
     ) {
       void loadLlmOptions(llm.active_id);
     }
   }
-  renderView();
+  if (seq === navSeq) renderView();
 }
 
 function renderView(): void {

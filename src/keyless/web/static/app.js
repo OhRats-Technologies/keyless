@@ -1820,11 +1820,19 @@ function errorMessage(error) {
 }
 async function api3(path, opts = {}) {
   const body = opts.body === undefined || typeof opts.body === "string" ? opts.body : JSON.stringify(opts.body);
-  const res = await fetch(path, {
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
-    ...opts,
-    body
-  });
+  const ctrl = new AbortController;
+  const timer = window.setTimeout(() => ctrl.abort(), 8000);
+  let res;
+  try {
+    res = await fetch(path, {
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      ...opts,
+      body,
+      signal: ctrl.signal
+    });
+  } finally {
+    window.clearTimeout(timer);
+  }
   let payload = {};
   try {
     payload = await res.json();
@@ -2070,7 +2078,9 @@ function syncSideLinks(kind) {
       button.removeAttribute("aria-current");
   });
 }
+var navSeq = 0;
 async function goTo(route) {
+  const seq = ++navSeq;
   if (route.kind === "settings" && state.route.kind !== "settings") {
     state.deleteState = "idle";
     state.note = "";
@@ -2078,6 +2088,7 @@ async function goTo(route) {
   state.route = route;
   syncHash();
   syncSideLinks(route.kind);
+  renderView();
   if (route.kind === "sessions") {
     await loadSessionsList();
   } else if (route.kind === "gaze") {
@@ -2086,28 +2097,33 @@ async function goTo(route) {
     const history2 = await api3("/v1/history?limit=100").catch(() => ({
       actions: []
     }));
+    if (seq !== navSeq)
+      return;
     state.history = history2.actions;
   } else if (route.kind === "settings") {
     const [config, schema, models, llm] = await Promise.all([
-      api3("/v1/config").catch(() => ({})),
+      api3("/v1/config").catch(() => state.config),
       api3("/v1/config/schema").catch(() => ({
         schema_version: 1,
-        host: "linux",
-        settings: []
+        host: state.host,
+        settings: state.schema
       })),
       api3("/v1/models").catch(() => null),
       api3("/v1/llm/providers").catch(() => state.llmProviders)
     ]);
+    if (seq !== navSeq)
+      return;
     state.config = config;
     state.host = schema.host;
     state.schema = schema.settings;
-    state.models = models ? models.model : null;
+    state.models = models ? models.model : state.models;
     state.llmProviders = llm;
-    if (route.pane.tab === "llm" && llm && (!state.llmOptions || state.llmOptions.id !== llm.active_id)) {
+    if (state.route.kind === "settings" && state.route.pane.tab === "llm" && llm && (!state.llmOptions || state.llmOptions.id !== llm.active_id)) {
       loadLlmOptions(llm.active_id);
     }
   }
-  renderView();
+  if (seq === navSeq)
+    renderView();
 }
 function renderView() {
   if (state.route.kind !== "gaze")
