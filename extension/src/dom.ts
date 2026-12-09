@@ -185,7 +185,7 @@ export function walkElements(root: ParentNode, out: Element[], seen: Set<Element
 
   while (stack.length > 0 && out.length < maxCount) {
     const node = stack.pop();
-    if (!(node instanceof Element) || seen.has(node)) continue;
+    if (!(node instanceof Element) || seen.has(node) || node.id === '__kk_gaze_hud') continue;
     seen.add(node);
 
     if (isInteractive(node)) {

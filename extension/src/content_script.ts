@@ -1,11 +1,12 @@
-// Thin content-script entry point shared by Chrome MV3 and Firefox.
-// No in-page UI: the agent overlay is the native desktop HUD.
+// Content-script entry point shared by Chrome MV3 and Firefox.
+// Includes green magnetic gaze-target highlight boxes and click ripples.
 
 import { executeMediaAction } from './actions.js';
 import {
   clickLike, drag, find, pressKey, readText, scrollBy, scrollTo, selectOption, setChecked, snapshot, waitFor,
 } from './agent_surface.js';
 import { scanDomCandidates, screenToViewport } from './dom.js';
+import { flashClickRipple, hideHUD, setPointerAnchor, updateMagneticHUD } from './hud.js';
 import type { BridgeMessage } from './protocol.js';
 import { executeScroll, stopContinuousScroll } from './scroll.js';
 
@@ -24,6 +25,7 @@ ext.runtime.onMessage.addListener((raw: unknown, _sender, sendResponse) => {
       return true;
     }
     case 'execute_dom_action': {
+      flashClickRipple(msg.dom_id);
       sendResponse(clickLike(msg.dom_id, msg.action, msg.text ?? '', Boolean(msg.press_enter)));
       return true;
     }
@@ -75,7 +77,18 @@ ext.runtime.onMessage.addListener((raw: unknown, _sender, sendResponse) => {
       return true;
     }
     case 'gaze_update':
+      updateMagneticHUD(
+        msg.gaze_x,
+        msg.gaze_y,
+        msg.mon_x ?? 0,
+        msg.mon_y ?? 0,
+        msg.mon_w ?? 0,
+        msg.mon_h ?? 0,
+      );
+      sendResponse({ ok: true });
+      return true;
     case 'pointer_anchor':
+      setPointerAnchor(msg.global_x, msg.global_y);
       sendResponse({ ok: true });
       return true;
     default:
@@ -84,4 +97,4 @@ ext.runtime.onMessage.addListener((raw: unknown, _sender, sendResponse) => {
 });
 
 
-window.addEventListener('pagehide', () => stopContinuousScroll());
+window.addEventListener('pagehide', () => { stopContinuousScroll(); hideHUD(); });
