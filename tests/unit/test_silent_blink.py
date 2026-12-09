@@ -10,6 +10,7 @@ from keyless.routing.silent_assistant import (
     ScreenStateSnapshot,
     SilentBlinkAssistant,
     collect_screen_state,
+    is_destructive_action,
 )
 from keyless.vision.blink_gestures import (
     BlinkEvent,
@@ -31,14 +32,16 @@ def _feed_blink(
     right: float = 0.9,
     gaze_xy: tuple[float, float] = (500.0, 400.0),
 ) -> BlinkEvent | None:
-    """Simulate eyes open -> closed for dur_s -> open."""
-    ev = det.update(0.05, 0.05, start_t - 0.02, gaze_xy=gaze_xy)
-    assert ev is None
-    ev = det.update(left, right, start_t, gaze_xy=gaze_xy)
-    assert ev is None
-    ev = det.update(left, right, start_t + dur_s * 0.5, gaze_xy=gaze_xy)
-    assert ev is None
-    return det.update(0.05, 0.05, start_t + dur_s, gaze_xy=gaze_xy)
+    """Simulate eyes open -> 2+ closed frames for dur_s -> 2 open frames (matching debounce=2)."""
+    assert det.update(0.05, 0.05, start_t - 0.04, gaze_xy=gaze_xy) is None
+    assert det.update(0.05, 0.05, start_t - 0.02, gaze_xy=gaze_xy) is None
+    assert det.update(left, right, start_t, gaze_xy=gaze_xy) is None
+    assert det.update(left, right, start_t + 0.02, gaze_xy=gaze_xy) is None
+    assert det.update(left, right, start_t + dur_s * 0.5, gaze_xy=gaze_xy) is None
+    ev1 = det.update(0.05, 0.05, start_t + dur_s, gaze_xy=gaze_xy)
+    if ev1 is not None:
+        return ev1
+    return det.update(0.05, 0.05, start_t + dur_s + 0.02, gaze_xy=gaze_xy)
 
 
 def _feed_head_flick(
@@ -53,12 +56,16 @@ def _feed_head_flick(
     neutral_gaze: tuple[float, float] = (500.0, 400.0),
     flick_gaze: tuple[float, float] = (120.0, 400.0),
 ) -> BlinkEvent | None:
-    """Simulate neutral posture -> head angle flick -> return to neutral."""
-    assert det.update(base_yaw, base_pitch, start_t - 0.10, gaze_xy=neutral_gaze) is None
-    assert det.update(base_yaw, base_pitch, start_t - 0.05, gaze_xy=neutral_gaze) is None
-    assert det.update(yaw_peak, pitch_peak, start_t, gaze_xy=flick_gaze) is None
-    assert det.update(yaw_peak, pitch_peak, start_t + hold_s * 0.5, gaze_xy=flick_gaze) is None
-    return det.update(base_yaw, base_pitch, start_t + hold_s, gaze_xy=neutral_gaze)
+    """Simulate neutral posture -> 3+ frames at peak (passes median=3) -> 3 frames back at neutral."""
+    for dt in (-0.12, -0.08, -0.04):
+        assert det.update(base_yaw, base_pitch, start_t + dt, gaze_xy=neutral_gaze) is None
+    for frac in (0.0, 0.25, 0.50, 0.75):
+        assert det.update(yaw_peak, pitch_peak, start_t + hold_s * frac, gaze_xy=flick_gaze) is None
+    for step in range(3):
+        ev = det.update(base_yaw, base_pitch, start_t + hold_s + step * 0.02, gaze_xy=neutral_gaze)
+        if ev is not None:
+            return ev
+    return None
 
 
 def test_tired_rapid_blinking_produces_zero_false_triggers() -> None:
@@ -68,6 +75,27 @@ def test_tired_rapid_blinking_produces_zero_false_triggers() -> None:
         t = 1.0 + i * 0.30
         assert _feed_blink(det, t, 0.16) is None
     assert det.update(0.05, 0.05, 4.0) is None
+
+
+def test_single_frame_blink_glitch_is_ignored_by_debounce() -> None:
+    """One corrupt/glitched closed frame must never open a blink or cut one short."""
+    det = BlinkGestureDetector(BlinkGestureConfig(debounce_frames=2))
+    assert det.update(0.05, 0.05, 0.90) is None
+    # Single-frame spike to 0.95 -> ignored
+    assert det.update(0.95, 0.95, 1.00) is None
+    assert det.is_closed is False
+    assert det.update(0.05, 0.05, 1.03) is None
+
+    # Real long blink with a single-frame open drop in the middle -> still fires cleanly at end
+    assert det.update(0.90, 0.90, 2.00) is None
+    assert det.update(0.90, 0.90, 2.02) is None
+    assert det.is_closed is True
+    assert det.update(0.05, 0.05, 2.15) is None  # 1-frame open glitch -> stays closed
+    assert det.is_closed is True
+    assert det.update(0.90, 0.90, 2.18) is None
+    assert det.update(0.05, 0.05, 2.38) is None
+    ev = det.update(0.05, 0.05, 2.40)
+    assert ev is not None and ev.gesture is BlinkGesture.YES
 
 
 def test_long_blink_emits_yes_immediately_on_release() -> None:
@@ -109,16 +137,25 @@ def test_optional_legacy_double_blink_still_works_when_explicitly_enabled() -> N
     assert ev2.blink_count == 2
 
 
+def test_single_frame_corrupt_head_pose_spike_is_rejected_by_median_filter() -> None:
+    """A 1-frame corrupt JPEG pose spike of +25deg must not trigger a head flick."""
+    det = HeadGestureDetector(HeadGestureConfig(median_window=3))
+    for i in range(5):
+        assert det.update(0.0, 0.0, i * 0.03) is None
+    assert det.update(25.0, 0.0, 0.20) is None
+    assert det.is_active is False
+    for i in range(5):
+        assert det.update(0.0, 0.0, 0.23 + i * 0.03) is None
+
+
 def test_60hz_smooth_head_turn_is_not_swallowed_by_baseline() -> None:
     """Regression test: a realistic 60Hz smooth ramp turn of 9 deg over 0.35s must trigger."""
     det = HeadGestureDetector(HeadGestureConfig())
     t = 0.0
     dt = 1.0 / 60.0
-    # 1 second of steady neutral posture at 60Hz
     for _ in range(60):
         assert det.update(1.0, -0.5, t, gaze_xy=(500.0, 400.0)) is None
         t += dt
-    # Smoothly turn head 9 deg left over 20 frames (~333ms), hold 6 frames, return over 18 frames
     fired: list[BlinkEvent] = []
     for i in range(1, 21):
         yaw = 1.0 + 9.0 * (i / 20.0)
@@ -223,15 +260,24 @@ def test_head_detector_ignores_blink_jitter() -> None:
     assert det.update(0.0, 0.0, 1.3, is_blinking=False) is None
 
 
-def test_gaze_dwell_tracker_triggers_only_on_new_settled_region() -> None:
+def test_gaze_dwell_tracker_respects_hud_deadzone_and_new_regions() -> None:
     tracker = GazeDwellTracker(dwell_ms=900.0, radius_px=130.0, shift_px=110.0, cooldown_ms=1000.0)
-    assert tracker.update((200.0, 200.0), 0.0) is None
-    assert tracker.update((210.0, 205.0), 0.5) is None
-    emitted = tracker.update((205.0, 200.0), 1.0)
+    hud_rect = (550.0, 810.0, 820.0, 250.0)
+
+    # Reading the bottom HUD card must never emit a dwell
+    assert tracker.update((900.0, 940.0), 0.0, ignore_rect=hud_rect) is None
+    assert tracker.update((910.0, 945.0), 1.5, ignore_rect=hud_rect) is None
+
+    # Settling outside the HUD emits cleanly
+    assert tracker.update((200.0, 200.0), 2.0, ignore_rect=hud_rect) is None
+    assert tracker.update((210.0, 205.0), 2.5, ignore_rect=hud_rect) is None
+    emitted = tracker.update((205.0, 200.0), 3.0, ignore_rect=hud_rect)
     assert emitted == (205.0, 200.0)
-    assert tracker.update((210.0, 205.0), 3.0) is None
-    assert tracker.update((700.0, 500.0), 3.1) is None
-    emitted2 = tracker.update((705.0, 495.0), 4.1)
+
+    # Same spot doesn't spam; new spot triggers after cooldown
+    assert tracker.update((210.0, 205.0), 5.0, ignore_rect=hud_rect) is None
+    assert tracker.update((700.0, 500.0), 5.1, ignore_rect=hud_rect) is None
+    emitted2 = tracker.update((705.0, 495.0), 6.1, ignore_rect=hud_rect)
     assert emitted2 == (705.0, 495.0)
 
 
@@ -257,15 +303,12 @@ class _FakePointer:
 
 
 class _FakeRouter:
-    def __init__(self, *, miss_clicks: bool = False) -> None:
+    def __init__(self) -> None:
         self.commands: list[str] = []
-        self.miss_clicks = miss_clicks
         self.pointer = _FakePointer()
 
     def dispatch(self, cmd: str) -> _FakeDispatchResult:
         self.commands.append(cmd)
-        if self.miss_clicks and cmd.lower().startswith("click "):
-            return _FakeDispatchResult(route="gaze_vlm_miss", detail="No UI target found")
         return _FakeDispatchResult(route="test", detail=f"Executed {cmd}")
 
 
@@ -281,15 +324,28 @@ class _FakeLLM:
         return json.dumps(payload)
 
 
-def test_silent_assistant_long_blink_and_head_angles_loop() -> None:
+def test_silent_assistant_preranked_queue_0ms_reconsider_and_locked_dom_click() -> None:
     now = [10.0]
     router = _FakeRouter()
-    displays: list[tuple[str, str]] = []
+    displays: list[tuple[str, str, dict[str, Any]]] = []
+    dom_calls: list[tuple[int, str]] = []
+
+    class _FakeFirefox:
+        is_connected = True
+
+        def execute_dom_action(self, dom_id: int, action: str = "click") -> tuple[int, int]:
+            dom_calls.append((dom_id, action))
+            return (490, 315)
+
+    # Single LLM call returns 2 ranked proposals -> Head Left steps in 0ms with no second LLM call
     llm = _FakeLLM(
         [
-            {"summary": "Click 'Send' button", "command": "click Send", "rationale": "Near gaze"},
-            {"summary": "Click 'Attach file'", "command": "click Attach file", "rationale": "Next option"},
-            {"summary": "Switch to Docs tab", "command": "go to tab Docs", "rationale": "Navigation"},
+            {
+                "proposals": [
+                    {"summary": "Click 'Reply'", "command": "click Reply", "rationale": "Nearest"},
+                    {"summary": "Click 'Attach file'", "command": "click Attach file", "rationale": "Alt"},
+                ]
+            }
         ]
     )
     snap = ScreenStateSnapshot(
@@ -300,8 +356,8 @@ def test_silent_assistant_long_blink_and_head_angles_loop() -> None:
         browser_title="Inbox",
         open_tabs=("Inbox", "Docs"),
         ui_elements=(
-            {"source": "browser", "label": "Send", "role": "button", "x": 425, "y": 315, "dist_px": 7},
-            {"source": "browser", "label": "Attach file", "role": "button", "x": 490, "y": 315, "dist_px": 70},
+            {"source": "browser", "label": "Reply", "role": "button", "x": 425, "y": 315, "dom_id": 11, "dist_px": 7},
+            {"source": "browser", "label": "Attach file", "role": "button", "x": 490, "y": 315, "dom_id": 12, "dist_px": 70},
         ),
     )
 
@@ -309,81 +365,123 @@ def test_silent_assistant_long_blink_and_head_angles_loop() -> None:
         router=router,
         state_reader=lambda **_kw: snap,
         llm_agent=llm,
-        on_display=lambda text, src: displays.append((text, src)),
+        firefox_bridge=_FakeFirefox(),
+        on_display=lambda text, src, meta=None: displays.append((text, src, meta or {})),
         clock=lambda: now[0],
     )
-    assistant.announce_ready()
-    assert "Silent mode active" in displays[-1][0]
 
-    # First long blink with no active proposal safely prepares a proposal without firing blindly
-    out1 = assistant.handle_blink(BlinkEvent(BlinkGesture.YES, now[0], 0.45, 1, snap.gaze_xy, source="blink"))
+    # Long blink with no active proposal prepares ranked list + publishes target reticle meta
+    out1 = assistant.handle_blink(BlinkEvent(BlinkGesture.YES, now[0], 0.40, 1, snap.gaze_xy, source="blink"))
     assert out1.kind == "proposed"
-    assert router.commands == []
-    assert assistant.current_proposal is not None
-    assert assistant.current_proposal.command == "click Send"
-    assert assistant.current_proposal.target_xy == (425, 315)
-    assert displays[-1][1] == "silent_blink"
+    assert len(llm.prompts) == 1
+    assert assistant.current_proposal is not None and assistant.current_proposal.command == "click Reply"
+    assert displays[-1][2]["target"]["x"] == 425
+    assert displays[-1][2]["alternatives"] == ["Click 'Attach file'", "Click at current gaze"]
 
-    # Head Left -> RECONSIDER rejects "click Send" and asks LLM for next alternative
+    # Head Left -> instant 0ms step to pre-ranked "Attach file" (still only 1 LLM call!)
     now[0] += 1.0
     out2 = assistant.handle_blink(
-        BlinkEvent(BlinkGesture.RECONSIDER, now[0], 0.22, 0, snap.gaze_xy, source="head", direction="left", peak_deg=13.0)
+        BlinkEvent(BlinkGesture.RECONSIDER, now[0], 0.20, 0, snap.gaze_xy, source="head", direction="left")
     )
     assert out2.kind == "reconsidered"
-    assert "click Send" in assistant.rejected_commands
-    assert "click Send" in llm.prompts[-1][1]
-    assert assistant.current_proposal is not None
-    assert assistant.current_proposal.command == "click Attach file"
+    assert len(llm.prompts) == 1
+    assert assistant.current_proposal is not None and assistant.current_proposal.command == "click Attach file"
+    assert assistant.current_proposal.dom_id == 12
 
-    # Head Right -> NAVIGATE asks for a navigation action
+    # Long blink -> executes via locked Firefox dom_id=12 even if gaze moved down to read HUD
     now[0] += 1.0
-    out3 = assistant.handle_blink(
-        BlinkEvent(BlinkGesture.NAVIGATE, now[0], 0.22, 0, snap.gaze_xy, source="head", direction="right", peak_deg=12.5)
+    out3 = assistant.handle_blink(BlinkEvent(BlinkGesture.YES, now[0], 0.40, 1, (960.0, 980.0), source="blink"))
+    assert out3.kind == "executed"
+    assert out3.dispatch_route == "silent_dom_click"
+    assert dom_calls == [(12, "click")]
+    assert router.commands == []  # Executed directly through locked DOM id
+
+
+def test_destructive_action_requires_two_step_confirmation_and_head_left_cancels() -> None:
+    assert is_destructive_action("click Delete account") is True
+    assert is_destructive_action("close window") is True
+    assert is_destructive_action("click Next page") is False
+
+    now = [10.0]
+    router = _FakeRouter()
+    displays: list[tuple[str, str, dict[str, Any]]] = []
+    snap = ScreenStateSnapshot(
+        active_app="files",
+        gaze_xy=(300.0, 300.0),
+        ui_elements=(
+            {"source": "desktop", "label": "Delete", "role": "push-button", "x": 305, "y": 305},
+            {"source": "desktop", "label": "Cancel", "role": "push-button", "x": 390, "y": 305},
+        ),
     )
-    assert out3.kind == "navigate"
-    assert assistant.current_proposal is not None
-    assert assistant.current_proposal.command == "go to tab Docs"
-
-    # Long blink -> YES confirms and executes the active proposal via VoiceCommandRouter
-    now[0] += 1.0
-    out4 = assistant.handle_blink(BlinkEvent(BlinkGesture.YES, now[0], 0.45, 1, snap.gaze_xy, source="blink"))
-    assert out4.kind == "executed"
-    assert router.commands == ["go to tab Docs"]
-    assert assistant.current_proposal is None
-
-    # Head Down / Head Up -> direct scroll down / scroll up
-    now[0] += 1.0
-    out5 = assistant.handle_blink(
-        BlinkEvent(BlinkGesture.SCROLL_DOWN, now[0], 0.20, 0, snap.gaze_xy, source="head", direction="down", peak_deg=10.5)
+    assistant = SilentBlinkAssistant(
+        router=router,
+        state_reader=lambda **_kw: snap,
+        llm_agent=None,
+        on_display=lambda text, src, meta=None: displays.append((text, src, meta or {})),
+        clock=lambda: now[0],
     )
-    assert out5.kind == "executed"
-    assert router.commands[-1] == "scroll down"
 
+    prop = assistant.propose(mode="act")
+    assert prop.destructive is True
+
+    # First long blink must ARM confirmation, not execute!
     now[0] += 1.0
-    out6 = assistant.handle_blink(
-        BlinkEvent(BlinkGesture.SCROLL_UP, now[0], 0.20, 0, snap.gaze_xy, source="head", direction="up", peak_deg=10.0)
+    arm = assistant.handle_blink(BlinkEvent(BlinkGesture.YES, now[0], 0.40, 1, snap.gaze_xy, source="blink"))
+    assert arm.kind == "confirm"
+    assert router.pointer.clicks == []
+    assert displays[-1][2]["mode"] == "confirm"
+
+    # Passive dwell must not overwrite an armed confirmation
+    assert assistant.handle_dwell((900.0, 200.0)).kind == "noop"
+
+    # Head Left cancels confirmation and moves to the safe "Cancel" button
+    now[0] += 1.0
+    cancelled = assistant.handle_blink(
+        BlinkEvent(BlinkGesture.RECONSIDER, now[0], 0.20, 0, snap.gaze_xy, source="head", direction="left")
     )
-    assert out6.kind == "executed"
-    assert router.commands[-1] == "scroll up"
+    assert cancelled.kind == "reconsidered"
+    assert cancelled.proposal is not None and cancelled.proposal.command == "click Cancel"
+
+    # Now re-propose Delete and confirm with two deliberate long blinks
+    assistant.propose(mode="act", reset_rejections=True)
+    now[0] += 1.0
+    assert assistant.handle_blink(BlinkEvent(BlinkGesture.YES, now[0], 0.40, 1, snap.gaze_xy)).kind == "confirm"
+    now[0] += 1.0
+    confirmed = assistant.handle_blink(BlinkEvent(BlinkGesture.YES, now[0], 0.40, 1, snap.gaze_xy))
+    assert confirmed.kind == "executed"
+    assert router.pointer.moves == [(305, 305)]
+    assert len(router.pointer.clicks) == 1
 
 
-def test_silent_assistant_falls_back_to_saved_target_xy_on_gaze_vlm_miss() -> None:
-    router = _FakeRouter(miss_clicks=True)
+def test_locked_atspi_invoke_executes_desktop_button_directly() -> None:
+    invoked: list[tuple[str, str]] = []
+
+    class _FakeAtspi:
+        def _invoke(self, node_id: str, action: str = "click") -> bool:
+            invoked.append((node_id, action))
+            return True
+
+    router = _FakeRouter()
     snap = ScreenStateSnapshot(
         active_app="code",
-        window_title="Editor",
         gaze_xy=(410.0, 290.0),
-        ui_elements=({"source": "desktop", "label": "Run", "role": "push-button", "x": 412, "y": 292},),
+        ui_elements=(
+            {"source": "desktop", "label": "Run", "role": "push-button", "x": 412, "y": 292, "w": 60, "h": 28, "node_id": "n-42"},
+        ),
     )
-    assistant = SilentBlinkAssistant(router=router, state_reader=lambda **_kw: snap, llm_agent=None)
+    assistant = SilentBlinkAssistant(
+        router=router,
+        state_reader=lambda **_kw: snap,
+        desktop_atspi=_FakeAtspi(),
+    )
     prop = assistant.propose(mode="act")
-    assert prop.target_xy == (412, 292)
+    assert prop.node_id == "n-42"
+    assert prop.target_size == (60, 28)
 
     out = assistant.handle_blink(BlinkEvent(BlinkGesture.YES, 2.0, 0.40, 1, snap.gaze_xy, source="blink"))
     assert out.kind == "executed"
-    assert out.dispatch_route == "silent_target_click"
-    assert router.pointer.moves == [(412, 292)]
-    assert len(router.pointer.clicks) == 1
+    assert out.dispatch_route == "silent_atspi_click"
+    assert invoked == [("n-42", "click")]
 
 
 def test_silent_assistant_skips_unready_provider_without_calling_complete() -> None:
@@ -427,62 +525,118 @@ def test_silent_assistant_skips_unready_provider_without_calling_complete() -> N
     assert p1.command == "click Home"
     assert p2.command == "scroll down"
     assert prov.complete_calls == 0
-    assert prov.status_calls == 1  # Cached across consecutive calls
+    assert prov.status_calls == 1
 
 
-def test_silent_assistant_deterministic_fallback_without_llm() -> None:
-    router = _FakeRouter()
+def test_dwell_keeps_active_proposal_when_gaze_stays_near_target() -> None:
+    now = [1.0]
+    calls = [0]
     snap = ScreenStateSnapshot(
         active_app="firefox",
-        window_title="Article",
-        gaze_xy=(200.0, 200.0),
-        browser_title="Article",
-        open_tabs=("Article", "Calendar"),
-        ui_elements=(
-            {"source": "browser", "label": "Next page", "role": "link", "x": 210, "y": 205, "dist_px": 11},
-            {"source": "browser", "label": "Share", "role": "button", "x": 320, "y": 210, "dist_px": 120},
-        ),
+        gaze_xy=(500.0, 300.0),
+        ui_elements=({"source": "browser", "label": "Play", "role": "button", "x": 505, "y": 305},),
     )
-    assistant = SilentBlinkAssistant(router=router, state_reader=lambda **_kw: snap, llm_agent=None)
 
-    prop = assistant.propose(mode="act")
-    assert prop.command == "click Next page"
+    def _read(**_kw: Any) -> ScreenStateSnapshot:
+        calls[0] += 1
+        return snap
 
-    recons = assistant.handle_blink(
-        BlinkEvent(BlinkGesture.RECONSIDER, 2.0, 0.2, 0, snap.gaze_xy, source="head", direction="left")
+    assistant = SilentBlinkAssistant(
+        router=_FakeRouter(),
+        state_reader=_read,
+        clock=lambda: now[0],
+        dwell_replace_distance_px=240.0,
     )
-    assert recons.proposal is not None and recons.proposal.command == "click Share"
+    assistant.propose(mode="act")
+    assert calls[0] == 1
 
-    nav = assistant.handle_blink(
-        BlinkEvent(BlinkGesture.NAVIGATE, 3.0, 0.2, 0, snap.gaze_xy, source="head", direction="right")
-    )
-    assert nav.proposal is not None and nav.proposal.command == "go to tab Calendar"
+    # Minor gaze drift near the same target -> keep proposal without re-querying
+    now[0] += 1.5
+    assert assistant.handle_dwell((560.0, 340.0)).kind == "noop"
+    assert calls[0] == 1
 
-    yes = assistant.handle_blink(BlinkEvent(BlinkGesture.YES, 4.0, 0.45, 1, snap.gaze_xy, source="blink"))
-    assert yes.kind == "executed"
-    assert router.commands == ["go to tab Calendar"]
+    # Looking across the screen (>240px away) refreshes the proposal
+    now[0] += 1.5
+    assert assistant.handle_dwell((1200.0, 600.0)).kind == "proposed"
+    assert calls[0] == 2
 
 
-def test_collect_screen_state_merges_and_ranks_nearest_elements() -> None:
+def test_collect_screen_state_uses_real_atspi_cx_cy_filters_containers_and_gates_firefox() -> None:
     @dataclass
-    class _Node:
-        name: str
+    class _DesktopNode:
+        node_id: str
         role: str
-        center_x: int
-        center_y: int
+        name: str
+        cx: int
+        cy: int
+        w: int
+        h: int
+        is_clickable: bool = True
+        is_editable: bool = False
 
     class _FakeAtspi:
-        def get_active_window_info(self) -> tuple[str, str]:
-            return ("code", "main.py - VS Code")
+        def __init__(self, app: str) -> None:
+            self.app = app
 
-        def scan_active_window(self, max_nodes: int = 80) -> list[_Node]:
+        def get_active_window_info(self) -> tuple[str, str]:
+            return (self.app, "Window")
+
+        def scan_active_window(self, max_nodes: int = 100) -> list[_DesktopNode]:
             return [
-                _Node("Explorer", "push-button", 40, 200),
-                _Node("Run", "push-button", 500, 100),
+                _DesktopNode("root", "panel", "Desktop Root", 960, 540, 1920, 1080),  # Giant container -> filtered
+                _DesktopNode("zero", "label", "Hidden", 0, 0, 0, 0),  # Invisible -> filtered
+                _DesktopNode("n1", "push-button", "Explorer", 40, 200, 80, 32),
+                _DesktopNode("n2", "push-button", "Run", 500, 100, 64, 28),
             ]
 
-    snap = collect_screen_state(gaze_xy=(490.0, 110.0), desktop_atspi=_FakeAtspi())
-    assert snap.active_app == "code"
-    assert snap.window_title == "main.py - VS Code"
-    assert len(snap.ui_elements) == 2
-    assert snap.ui_elements[0]["label"] == "Run"
+    @dataclass
+    class _DomCand:
+        dom_id: int
+        tag: str
+        role: str
+        primary_label: str
+        screen_x: int
+        screen_y: int
+        gaze_dist_px: float
+
+    class _FakeFirefox:
+        is_connected = True
+
+        def __init__(self) -> None:
+            self.dom_calls: list[tuple[Any, ...]] = []
+
+        def get_active_tab(self) -> Any:
+            return None
+
+        def list_tabs(self) -> list[Any]:
+            return []
+
+        def get_dom_candidates(self, *args: Any) -> list[_DomCand]:
+            self.dom_calls.append(args)
+            return [_DomCand(7, "button", "button", "Compose", 495, 105, 8.0)]
+
+    # Non-Firefox active app: Firefox DOM should NOT be injected into VS Code targets
+    ff = _FakeFirefox()
+    snap_code = collect_screen_state(
+        gaze_xy=(490.0, 110.0),
+        desktop_atspi=_FakeAtspi("code"),
+        firefox_bridge=ff,
+        monitor_rect=(0, 0, 1920, 1080),
+    )
+    assert ff.dom_calls == []
+    assert [el["label"] for el in snap_code.ui_elements] == ["Run", "Explorer"]
+    assert snap_code.ui_elements[0]["x"] == 500
+    assert snap_code.ui_elements[0]["y"] == 100
+    assert snap_code.ui_elements[0]["w"] == 64
+    assert snap_code.ui_elements[0]["node_id"] == "n2"
+
+    # Firefox active app: monitor_rect is passed through and DOM element gets dom_id
+    snap_ff = collect_screen_state(
+        gaze_xy=(490.0, 110.0),
+        desktop_atspi=_FakeAtspi("firefox"),
+        firefox_bridge=ff,
+        monitor_rect=(1920, 0, 1920, 1080),
+    )
+    assert ff.dom_calls == [(490.0, 110.0, 1920, 0, 1920, 1080)]
+    assert snap_ff.ui_elements[0]["label"] == "Compose"
+    assert snap_ff.ui_elements[0]["dom_id"] == 7

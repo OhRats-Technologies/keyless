@@ -424,7 +424,15 @@ class HomePanel(QWidget):
             st = read_transcript(self.window.paths.transcript_path)
             if st is not None and st.source == "silent_blink" and st.seq != self._last_silent_seq:
                 self._last_silent_seq = st.seq
-                self.silent_status.setText(st.text)
+                primary = str(st.meta.get("primary") or "").strip() if st.meta else ""
+                alts = [str(a) for a in (st.meta.get("alternatives") or []) if str(a).strip()] if st.meta else []
+                if primary:
+                    line = primary
+                    if alts:
+                        line += f"  (Next: {alts[0]})"
+                    self.silent_status.setText(line)
+                else:
+                    self.silent_status.setText(st.text)
 
     def _sync_cursor_controls(self) -> None:
         running = self.window.screen_cursor.running

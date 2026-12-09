@@ -136,13 +136,35 @@ def run_combined_daemon(
     blink_detector: BlinkGestureDetector | None = None
     head_detector: HeadGestureDetector | None = None
     dwell_tracker: GazeDwellTracker | None = None
-    silent_queue: queue.Queue[tuple[str, object]] = queue.Queue(maxsize=16)
+    silent_cond = threading.Condition()
+    silent_pending_gestures: list[BlinkEvent] = []
+    silent_pending_dwell: tuple[float, float] | None = None
 
-    def _enqueue_silent(kind: str, payload: object) -> None:
-        try:
-            silent_queue.put_nowait((kind, payload))
-        except queue.Full:
-            pass
+    def _enqueue_silent_gesture(ev: BlinkEvent) -> None:
+        nonlocal silent_pending_dwell
+        with silent_cond:
+            # Drop stale passive dwell whenever an explicit gesture arrives; keep at most 2 gestures
+            silent_pending_dwell = None
+            if len(silent_pending_gestures) >= 2:
+                silent_pending_gestures.pop(0)
+            silent_pending_gestures.append(ev)
+            silent_cond.notify()
+
+    def _enqueue_silent_dwell(xy: tuple[float, float]) -> None:
+        nonlocal silent_pending_dwell
+        with silent_cond:
+            # Always coalesce passive dwells to the single latest gaze fixation
+            if not silent_pending_gestures:
+                silent_pending_dwell = xy
+                silent_cond.notify()
+
+    def _hud_deadzone_for(gx: float, gy: float) -> tuple[float, float, float, float]:
+        mon = monitor_at_point(layout, gx, gy)
+        zone_w = min(820.0, max(360.0, float(mon.width) - 40.0))
+        zone_h = 250.0
+        zone_x = float(mon.x) + (float(mon.width) - zone_w) * 0.5
+        zone_y = float(mon.y) + float(mon.height) - zone_h - 16.0
+        return (zone_x, zone_y, zone_w, zone_h)
 
     def _on_vision_step(step: GimbalStepResult) -> None:
         nonlocal latest_gaze, latest_vlm_state, latest_attention
@@ -184,7 +206,7 @@ def run_combined_daemon(
                     gaze_xy=gaze_xy,
                 )
             if ev is not None:
-                _enqueue_silent("blink", ev)
+                _enqueue_silent_gesture(ev)
                 if dwell_tracker is not None:
                     dwell_tracker.note_emitted(ev.gaze_xy or gaze_xy, now_s)
             elif dwell_tracker is not None:
@@ -194,9 +216,10 @@ def run_combined_daemon(
                     now_s,
                     face_detected=face_visible,
                     is_blinking=(is_blinking or head_busy),
+                    ignore_rect=_hud_deadzone_for(gaze_xy[0], gaze_xy[1]),
                 )
                 if dwelled is not None:
-                    _enqueue_silent("dwell", dwelled)
+                    _enqueue_silent_dwell(dwelled)
 
     def _inproc_gaze() -> tuple[float, float] | None:
         with latest_gaze_lock:
@@ -446,17 +469,49 @@ def run_combined_daemon(
                     cooldown_ms=1500.0,
                 )
 
+            history_store = None
+            try:
+                from keyless.ui.history.db import ActionRecord, HistoryStore
+
+                history_store = HistoryStore(paths)
+            except Exception:
+                ActionRecord = None  # type: ignore[assignment]
+
+            def _record_silent_history(proposal, route: str, detail: str) -> None:
+                if history_store is None or ActionRecord is None:
+                    return
+                try:
+                    history_store.add(
+                        ActionRecord(
+                            transcript=f"[silent] {proposal.command}",
+                            route=route,
+                            target=proposal.summary,
+                            result=detail,
+                            tier="silent",
+                            success=route not in ("error", "gaze_vlm_miss", "unmatched"),
+                        )
+                    )
+                except Exception:
+                    pass
+
             def _read_silent_screen(include_screenshot: bool = False) -> object:
+                gx, gy = _current_gaze_xy_fallback()
+                mon = monitor_at_point(layout, gx, gy)
                 return collect_screen_state(
-                    gaze_xy=_current_gaze_xy_fallback(),
+                    gaze_xy=(gx, gy),
                     desktop_atspi=desktop_atspi,
                     firefox_bridge=firefox_bridge,
                     vlm_clicker=vlm_clicker,
+                    monitor_rect=(mon.x, mon.y, mon.width, mon.height),
                     include_screenshot=include_screenshot,
                 )
 
-            def _display_silent(text: str, source: str) -> None:
-                write_transcript(transcript_path, text, source=source)
+            def _display_silent(
+                text: str,
+                source: str,
+                meta: dict[str, object] | None = None,
+            ) -> None:
+                write_transcript(transcript_path, text, source=source, meta=meta)
                 out.print(f"[magenta][Silent][/magenta] {text}")
                 if not hud_active and notify_bin:
                     try:
@@ -474,34 +529,44 @@ def run_combined_daemon(
                 state_reader=_read_silent_screen,
                 llm_agent=llm,
                 vlm_provider=browser_vision_provider,
+                firefox_bridge=firefox_bridge,
+                desktop_atspi=desktop_atspi,
                 on_display=_display_silent,
+                on_action_executed=_record_silent_history,
             )
             silent_assistant.announce_ready()
             out.print(
                 "[green]Silent Mode active[/green] "
-                "(Long blink = Yes | Head Left = Reconsider | Head Right = Navigate | Head Up/Down = Scroll; mic/TTS muted)"
+                "(Long blink = Yes | Head Left = Next/Cancel | Head Right = Navigate | Head Up/Down = Scroll; mic/TTS muted)"
             )
 
             def _drain_silent_events() -> None:
+                nonlocal silent_pending_dwell
                 while not event_stop.is_set():
+                    ev_item: BlinkEvent | None = None
+                    dwell_item: tuple[float, float] | None = None
+                    with silent_cond:
+                        if not silent_pending_gestures and silent_pending_dwell is None:
+                            silent_cond.wait(timeout=0.05)
+                        if silent_pending_gestures:
+                            ev_item = silent_pending_gestures.pop(0)
+                        elif silent_pending_dwell is not None:
+                            dwell_item = silent_pending_dwell
+                            silent_pending_dwell = None
                     try:
-                        kind, payload = silent_queue.get(timeout=0.05)
-                    except queue.Empty:
-                        continue
-                    try:
-                        if kind == "blink" and isinstance(payload, BlinkEvent):
-                            outcome = silent_assistant.handle_blink(payload)
+                        if ev_item is not None:
+                            outcome = silent_assistant.handle_blink(ev_item)
                             src_label = (
-                                f"Head {payload.direction} ({payload.peak_deg:.1f}deg)"
-                                if payload.source == "head"
-                                else f"Long blink ({payload.duration_s * 1000:.0f}ms)"
+                                f"Head {ev_item.direction} ({ev_item.peak_deg:.1f}deg)"
+                                if ev_item.source == "head"
+                                else f"Long blink ({ev_item.duration_s * 1000:.0f}ms)"
                             )
                             out.print(
-                                f"[cyan]{src_label} -> {payload.gesture.value}:[/cyan] "
+                                f"[cyan]{src_label} -> {ev_item.gesture.value}:[/cyan] "
                                 f"{outcome.detail}"
                             )
-                        elif kind == "dwell" and isinstance(payload, tuple):
-                            silent_assistant.handle_dwell(payload)
+                        elif dwell_item is not None:
+                            silent_assistant.handle_dwell(dwell_item)
                     except Exception as exc:
                         out.print(f"  -> [red]Silent mode error: {exc}[/red]")
 
@@ -689,6 +754,8 @@ def run_combined_daemon(
         out.print("\nStopped.")
     finally:
         event_stop.set()
+        with silent_cond:
+            silent_cond.notify_all()
         if mouse_harvester is not None:
             mouse_harvester.stop()
         if event_thread is not None and event_thread.is_alive():

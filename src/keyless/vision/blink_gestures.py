@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections import deque
 from dataclasses import dataclass
 from enum import Enum
 
@@ -54,6 +55,7 @@ class BlinkGestureConfig:
     double_blink_gap_ms: float = 480.0
     cooldown_ms: float = 480.0
     face_lost_reset_ms: float = 250.0
+    debounce_frames: int = 2
 
 
 @dataclass
@@ -68,6 +70,7 @@ class BlinkGestureDetector:
     """Hysteresis state machine turning 30Hz/60Hz blink scores into YES (and optional fallbacks).
 
     Default (tired-eye safe) mapping with `enable_double_blink=False`:
+    - Single-frame webcam glitches are filtered by `debounce_frames`.
     - Normal / rapid / tired blinks (< yes_min_ms): always ignored.
     - Long bilateral blink (yes_min_ms .. yes_max_ms): fires YES immediately on eye open.
     - Resting eyes / prolonged closure (> yes_max_ms when double-blink disabled): ignored.
@@ -78,6 +81,11 @@ class BlinkGestureDetector:
         self._is_closed = False
         self._closed_since = 0.0
         self._closed_gaze: tuple[float, float] | None = None
+        self._close_streak = 0
+        self._close_candidate_t = 0.0
+        self._close_candidate_gaze: tuple[float, float] | None = None
+        self._open_streak = 0
+        self._open_candidate_t = 0.0
         self._pending: _PendingBlink | None = None
         self._cooldown_until = 0.0
         self._face_lost_since: float | None = None
@@ -90,6 +98,8 @@ class BlinkGestureDetector:
         self._is_closed = False
         self._closed_since = 0.0
         self._closed_gaze = None
+        self._close_streak = 0
+        self._open_streak = 0
         self._pending = None
         self._face_lost_since = None
 
@@ -149,20 +159,40 @@ class BlinkGestureDetector:
             return None
         self._face_lost_since = None
 
+        need = max(1, int(self.config.debounce_frames))
+
         if not self._is_closed:
             if self._is_closed_sample(blink_left, blink_right):
-                self._is_closed = True
-                self._closed_since = t_sec
-                self._closed_gaze = gaze_xy
+                if self._close_streak == 0:
+                    self._close_candidate_t = t_sec
+                    self._close_candidate_gaze = gaze_xy
+                self._close_streak += 1
+                if self._close_streak >= need:
+                    self._is_closed = True
+                    self._closed_since = self._close_candidate_t
+                    self._closed_gaze = self._close_candidate_gaze
+                    self._close_streak = 0
+                    self._open_streak = 0
                 return None
+            self._close_streak = 0
             return self.poll(t_sec)
 
-        # Currently closed: wait for hysteresis exit
+        # Currently closed: require `need` consecutive open frames to ignore 1-frame glitches
         if not self._is_open_sample(blink_left, blink_right):
+            self._open_streak = 0
+            return None
+
+        if self._open_streak == 0:
+            self._open_candidate_t = t_sec
+        self._open_streak += 1
+        if self._open_streak < need:
             return None
 
         self._is_closed = False
-        dur_s = max(0.0, t_sec - self._closed_since)
+        self._open_streak = 0
+        self._close_streak = 0
+        end_t = self._open_candidate_t
+        dur_s = max(0.0, end_t - self._closed_since)
         dur_ms = dur_s * 1000.0
         gaze = self._closed_gaze if self._closed_gaze is not None else gaze_xy
         self._closed_gaze = None
@@ -224,7 +254,7 @@ class BlinkGestureDetector:
 
         if self.config.yes_min_ms <= dur_ms <= self.config.yes_max_ms:
             self._pending = _PendingBlink(
-                end_t=t_sec,
+                end_t=end_t,
                 duration_s=dur_s,
                 gaze_xy=gaze,
                 is_yes_candidate=True,
@@ -233,7 +263,7 @@ class BlinkGestureDetector:
 
         if self.config.double_blink_min_ms <= dur_ms < self.config.yes_min_ms:
             self._pending = _PendingBlink(
-                end_t=t_sec,
+                end_t=end_t,
                 duration_s=dur_s,
                 gaze_xy=gaze,
                 is_yes_candidate=False,
@@ -247,9 +277,8 @@ class BlinkGestureDetector:
 class HeadGestureConfig:
     """Thresholds for subtle baseline-relative head flick gestures (Left/Right/Up/Down).
 
-    Uses time-constant (`dt`-scaled) baseline tracking so 60Hz ticks never chase normal
-    head turns. Holding a turned head longer than `max_hold_ms` (e.g. looking at a side
-    monitor) suppresses the gesture and smoothly adapts the neutral posture baseline instead.
+    Uses a 3-sample median spike filter to reject corrupt webcam frames and time-constant
+    (`dt`-scaled) baseline tracking so 60Hz ticks never chase normal head turns.
     """
 
     yaw_threshold_deg: float = 7.5
@@ -262,6 +291,7 @@ class HeadGestureConfig:
     baseline_tau_s: float = 6.0
     recenter_tau_s: float = 0.8
     neutral_band_ratio: float = 0.45
+    median_window: int = 3
     face_lost_reset_ms: float = 250.0
     invert_yaw: bool = False
     invert_pitch: bool = False
@@ -275,11 +305,20 @@ _HEAD_DIR_TO_GESTURE: dict[str, BlinkGesture] = {
 }
 
 
+def _median(values: deque[float]) -> float:
+    ordered = sorted(values)
+    n = len(ordered)
+    mid = n // 2
+    if n % 2 == 1:
+        return ordered[mid]
+    return 0.5 * (ordered[mid - 1] + ordered[mid])
+
+
 class HeadGestureDetector:
     """Baseline-relative flick-and-return detector for Head Left / Right / Up / Down.
 
     Default mapping:
-    - Head Left  -> RECONSIDER (reject proposal & ask LLM for another option)
+    - Head Left  -> RECONSIDER (cycle to next proposal / cancel confirmation)
     - Head Right -> NAVIGATE (enter / cycle navigation mode)
     - Head Up    -> SCROLL_UP
     - Head Down  -> SCROLL_DOWN
@@ -287,6 +326,9 @@ class HeadGestureDetector:
 
     def __init__(self, config: HeadGestureConfig | None = None) -> None:
         self.config = config or HeadGestureConfig()
+        win = max(1, int(self.config.median_window))
+        self._yaw_buf: deque[float] = deque(maxlen=win)
+        self._pitch_buf: deque[float] = deque(maxlen=win)
         self._base_yaw: float | None = None
         self._base_pitch: float | None = None
         self._last_t: float | None = None
@@ -321,6 +363,8 @@ class HeadGestureDetector:
         self._face_lost_since = None
 
     def recenter(self, yaw_deg: float, pitch_deg: float) -> None:
+        self._yaw_buf.clear()
+        self._pitch_buf.clear()
         self._base_yaw = float(yaw_deg)
         self._base_pitch = float(pitch_deg)
         self.reset()
@@ -383,22 +427,27 @@ class HeadGestureDetector:
         dt = 0.0 if self._last_t is None else max(0.0, t_sec - self._last_t)
         self._last_t = t_sec
 
-        yaw = float(yaw_deg)
-        pitch = float(pitch_deg)
+        # Freeze pose transitions during blinks so eyelid/landmark jitter doesn't trigger head flicks
+        if is_blinking:
+            return None
+
+        raw_yaw = float(yaw_deg)
+        raw_pitch = float(pitch_deg)
+        self._yaw_buf.append(raw_yaw)
+        self._pitch_buf.append(raw_pitch)
+        yaw = _median(self._yaw_buf)
+        pitch = _median(self._pitch_buf)
+
         prev_yaw = self._last_yaw
         prev_pitch = self._last_pitch
-        self._last_yaw = yaw
-        self._last_pitch = pitch
+        self._last_yaw = raw_yaw
+        self._last_pitch = raw_pitch
 
         if self._base_yaw is None or self._base_pitch is None:
             self._base_yaw = yaw
             self._base_pitch = pitch
             if gaze_xy is not None:
                 self._last_neutral_gaze = gaze_xy
-            return None
-
-        # Freeze pose transitions during blinks so eyelid/landmark jitter doesn't trigger head flicks
-        if is_blinking:
             return None
 
         dyaw, dpitch = self._signed_deltas(yaw, pitch)
@@ -437,8 +486,8 @@ class HeadGestureDetector:
                 a = self._exp_alpha(dt, self.config.baseline_tau_s)
                 self._base_yaw = (1.0 - a) * self._base_yaw + a * yaw
                 self._base_pitch = (1.0 - a) * self._base_pitch + a * pitch
-                yaw_speed = abs(yaw - prev_yaw) / dt if (prev_yaw is not None and dt > 1e-4) else 0.0
-                pitch_speed = abs(pitch - prev_pitch) / dt if (prev_pitch is not None and dt > 1e-4) else 0.0
+                yaw_speed = abs(raw_yaw - prev_yaw) / dt if (prev_yaw is not None and dt > 1e-4) else 0.0
+                pitch_speed = abs(raw_pitch - prev_pitch) / dt if (prev_pitch is not None and dt > 1e-4) else 0.0
                 if gaze_xy is not None and yaw_speed < 12.0 and pitch_speed < 12.0:
                     self._last_neutral_gaze = gaze_xy
             return None
@@ -481,14 +530,18 @@ class HeadGestureDetector:
 
 
 class GazeDwellTracker:
-    """Detects steady gaze fixation on a new screen region to auto-refresh silent proposals."""
+    """Detects steady gaze fixation on a new screen region to auto-refresh silent proposals.
+
+    Ignores fixations inside `ignore_rect` (the bottom HUD card dead-zone) so reading
+    the HUD proposal never clobbers the active suggestion.
+    """
 
     def __init__(
         self,
-        dwell_ms: float = 1100.0,
-        radius_px: float = 95.0,
-        shift_px: float = 140.0,
-        cooldown_ms: float = 1800.0,
+        dwell_ms: float = 900.0,
+        radius_px: float = 130.0,
+        shift_px: float = 110.0,
+        cooldown_ms: float = 1500.0,
     ) -> None:
         self.dwell_s = max(0.0, float(dwell_ms) / 1000.0)
         self.radius_px = float(radius_px)
@@ -508,6 +561,11 @@ class GazeDwellTracker:
         self._last_emitted_xy = gaze_xy
         self._last_emitted_t = t_sec
 
+    @staticmethod
+    def _in_rect(gx: float, gy: float, rect: tuple[float, float, float, float]) -> bool:
+        rx, ry, rw, rh = rect
+        return rx <= gx <= (rx + rw) and ry <= gy <= (ry + rh)
+
     def update(
         self,
         gaze_xy: tuple[float, float] | None,
@@ -515,8 +573,9 @@ class GazeDwellTracker:
         *,
         face_detected: bool = True,
         is_blinking: bool = False,
+        ignore_rect: tuple[float, float, float, float] | None = None,
     ) -> tuple[float, float] | None:
-        """Return `(x, y)` once gaze settles on a new region for `dwell_ms`."""
+        """Return `(x, y)` once gaze settles on a new region outside `ignore_rect` for `dwell_ms`."""
         if self.dwell_s <= 0.0 or not face_detected or gaze_xy is None:
             self.reset()
             return None
@@ -524,6 +583,11 @@ class GazeDwellTracker:
             return None
 
         gx, gy = float(gaze_xy[0]), float(gaze_xy[1])
+        if ignore_rect is not None and self._in_rect(gx, gy, ignore_rect):
+            # User is glancing at the HUD card — pause without resetting the last emitted anchor
+            self.reset()
+            return None
+
         if self._anchor is None:
             self._anchor = (gx, gy)
             self._anchor_since = t_sec
