@@ -126,10 +126,10 @@ class AppConfig:
     gaze_crop_w: int = 680
     gaze_crop_h: int = 480
     gaze_keyword_threshold: float = 82.0
-    always_on_voice: bool = False
+    always_on_voice: bool = True
     enable_pop_click: bool = False
     require_command_prefix: bool = False
-    wake_word_enabled: bool = True
+    wake_word_enabled: bool = False
     firefox_bridge_enabled: bool = True
     firefox_bridge_port: int = 8765
     # Phase 4: Silent public mode (long blink + subtle head angles + screen-aware LLM, no speech)

@@ -10,8 +10,8 @@ from keyless.platform.macos.hotkeys import (
 )
 
 
-def test_push_to_talk_is_the_default_input_mode():
-    assert AppConfig().always_on_voice is False
+def test_hands_free_always_on_voice_is_default():
+    assert AppConfig().always_on_voice is True
 
 
 def test_space_is_replaced_by_right_control_for_ptt():

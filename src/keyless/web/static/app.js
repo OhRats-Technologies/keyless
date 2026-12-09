@@ -711,20 +711,20 @@ function chips(item) {
     out.push(ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms)} ms`);
   return out.map((c) => `<span class="tr-chip">${esc2(c)}</span>`).join("");
 }
-var openAttr = (view2, key) => view2.open.has(key) ? " open" : "";
-function thinkBlock(id, n, thought, view2) {
-  const secs2 = thought.seconds > 0 ? thought.seconds.toFixed(thought.seconds < 10 ? 2 : 1) : "";
-  const label = secs2 ? `Thought for ${secs2} seconds` : "Thought";
+var openAttr = (view, key) => view.open.has(key) ? " open" : "";
+function thinkBlock(id, n, thought, view) {
+  const secs = thought.seconds > 0 ? thought.seconds.toFixed(thought.seconds < 10 ? 2 : 1) : "";
+  const label = secs ? `Thought for ${secs} seconds` : "Thought";
   const key = `r${id}.${n}`;
   return `<div class="tr-think-wrap">
     ${thought.model ? `<span class="tr-model">${esc2(thought.model)}</span>` : ""}
-    <details class="tr-think" data-key="${key}"${openAttr(view2, key)}>
+    <details class="tr-think" data-key="${key}"${openAttr(view, key)}>
       <summary>${esc2(label)}</summary>
       <pre class="tr-think-body">${esc2(thought.text)}</pre>
     </details>
   </div>`;
 }
-function agentTrace(id, calls, view2) {
+function agentTrace(id, calls, view) {
   const parts = [];
   let answer = "";
   let lastModel = "";
@@ -734,9 +734,9 @@ function agentTrace(id, calls, view2) {
       parts.push(`<span class="tr-model">${esc2(c.model)}</span>`);
     }
     if (c.thought) {
-      const key2 = `r${id}.${c.n}t`;
+      const key = `r${id}.${c.n}t`;
       const label = c.thinkS > 0 ? `Thought for ${secs(c.thinkS)} seconds` : "Thought";
-      parts.push(`<details class="tr-think" data-key="${key2}"${openAttr(view2, key2)}>
+      parts.push(`<details class="tr-think" data-key="${key}"${openAttr(view, key)}>
         <summary>${esc2(label)}</summary><pre class="tr-think-body">${esc2(c.thought)}</pre></details>`);
     }
     if (c.tool === "done") {
@@ -745,7 +745,7 @@ function agentTrace(id, calls, view2) {
     }
     const key = `r${id}.${c.n}c`;
     const run = c.runS > 0 ? `${secs(c.runS)} s` : "";
-    parts.push(`<details class="tr-call${c.ok ? "" : " tr-call-bad"}" data-key="${key}"${openAttr(view2, key)}>
+    parts.push(`<details class="tr-call${c.ok ? "" : " tr-call-bad"}" data-key="${key}"${openAttr(view, key)}>
       <summary>
         <span class="tr-call-tool">${esc2(c.tool)}</span>
         ${c.target ? `<span class="tr-pill">${esc2(c.target)}</span>` : ""}
@@ -755,20 +755,20 @@ function agentTrace(id, calls, view2) {
   }
   return { body: parts.join(""), answer };
 }
-function turn(item, view2) {
+function turn(item, view) {
   const said = item.transcript.trim() || item.route.replace(/_/g, " ");
   const reply = (callsOf(item).find((c) => c.tool === "done")?.outcome ?? item.result).trim();
   const failed = !item.success;
   const steps = stepsOf(item);
   const stepList = steps.length ? `<ol class="tr-steps">${steps.map((s) => `<li><span class="tr-step-route">${esc2(s.route.replace(/_/g, " "))}</span><span>${esc2(s.detail)}</span></li>`).join("")}</ol>` : "";
   const calls = callsOf(item);
-  const agent = calls.length ? agentTrace(item.id, calls, view2) : null;
-  const thoughts = agent ? agent.body : thoughtsOf(item).map((t, n) => thinkBlock(item.id, n, t, view2)).join("");
+  const agent = calls.length ? agentTrace(item.id, calls, view) : null;
+  const thoughts = agent ? agent.body : thoughtsOf(item).map((t, n) => thinkBlock(item.id, n, t, view)).join("");
   const key = `t${item.id}`;
   const status = failed ? `<span class="tr-status tr-bad" title="Failed">${icon("alert")}</span>` : `<span class="tr-status tr-ok" title="Done">${icon("check")}</span>`;
   const reasoned = thoughtsOf(item).length > 0 || calls.some((c) => c.thought);
   return `<li class="tr-item">
-    <details class="tr-turn${failed ? " tr-failed" : ""}" data-key="${key}"${openAttr(view2, key)}>
+    <details class="tr-turn${failed ? " tr-failed" : ""}" data-key="${key}"${openAttr(view, key)}>
       <summary>
         ${status}
         <span class="tr-text">
@@ -786,18 +786,18 @@ function turn(item, view2) {
     </details>
   </li>`;
 }
-function renderTrace(items, view2) {
+function renderTrace(items, view) {
   let day = "";
   const parts = [];
-  for (const item of items.slice(0, view2.limit)) {
+  for (const item of items.slice(0, view.limit)) {
     const label = dayLabel(item.created_at);
     if (label && label !== day) {
       day = label;
       parts.push(`<li class="tr-day" role="separator"><span>${esc2(label)}</span></li>`);
     }
-    parts.push(turn(item, view2));
+    parts.push(turn(item, view));
   }
-  const more = items.length - view2.limit;
+  const more = items.length - view.limit;
   const footer = more > 0 ? `<li class="tr-more"><button type="button" class="btn-ghost" data-trace-more>Show ${Math.min(more, 25)} earlier</button></li>` : "";
   return `<ol class="trace" aria-label="Activity trace">${parts.join("")}${footer}</ol>`;
 }
@@ -835,8 +835,31 @@ function liveSource(url, attach) {
 
 // ts/onboarding.ts
 var DISMISS_KEY = "keyless.onboard.dismissed";
-var POLL_MS = 2000;
+var POLL_MS = 1600;
 var REDUCED = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+var CONTROL_MODES = [
+  {
+    id: "voice",
+    title: "Hands-free Voice",
+    badge: "Recommended",
+    body: "Speak naturally anytime — no push-to-talk key. The AI understands your screen and intent.",
+    patch: { always_on_voice: true, wake_word_enabled: false, silent_blink_mode: false }
+  },
+  {
+    id: "wake",
+    title: 'Wake Word ("Hey Keyless")',
+    badge: "Shared spaces",
+    body: 'Stays hands-free while ignoring background chatter until you say "Hey Keyless".',
+    patch: { always_on_voice: true, wake_word_enabled: true, silent_blink_mode: false }
+  },
+  {
+    id: "silent",
+    title: "Silent Mode (Public)",
+    badge: "No speaking",
+    body: "Mic and speech stay off. Long blink = Yes, Head L/R = Next/Navigate, Head U/D = Scroll.",
+    patch: { always_on_voice: false, wake_word_enabled: false, silent_blink_mode: true }
+  }
+];
 function esc3(value) {
   return String(value).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);
 }
@@ -862,35 +885,47 @@ async function api2(path, opts = {}) {
 function query2(root, selector) {
   return root.querySelector(selector);
 }
-function unresolved(rows) {
-  return (rows ?? []).filter((row) => row.state !== "granted" || row.needs_restart);
+function activeMode(doc) {
+  const cfg = doc?.config;
+  if (cfg?.silent_blink_mode)
+    return "silent";
+  if (cfg?.wake_word_enabled)
+    return "wake";
+  return "voice";
 }
 function rowSignature(rows) {
   return rows.map((row) => `${row.id}:${row.state}:${row.needs_restart}`).join("|");
 }
+var INTRO_VISUAL = `
+  <div class="ob-hero">
+    <div class="ob-brand-orb" aria-hidden="true">
+      <svg viewBox="0 0 64 64" width="52" height="52">
+        <circle cx="32" cy="32" r="22" fill="none" stroke="currentColor" stroke-width="2.5" opacity="0.45"/>
+        <circle cx="32" cy="32" r="11" fill="none" stroke="currentColor" stroke-width="2.5"/>
+        <circle cx="32" cy="32" r="4" fill="currentColor"/>
+      </svg>
+    </div>
+  </div>`;
 var BURST = `<div class="ob-hero"><div class="ob-burst">
   <svg viewBox="0 0 120 120" aria-hidden="true">
     <circle class="disc" cx="60" cy="60" r="44"></circle>
     <path class="tick" d="M41 61 l13 13 l26 -28" pathLength="1"></path>
   </svg>
 </div></div>`;
-var VISUALS = {
-  intro: () => '<div class="ob-hero"><span class="ob-led" aria-hidden="true"></span></div>',
-  permissions: () => "",
-  done: () => BURST
-};
 
 class Onboarding {
   onClose;
   root = null;
   card = null;
   doc = null;
+  llm = null;
   step = "";
   poll = null;
   error = "";
+  info = "";
   keys = (event) => this._onKey(event);
-  hadUnresolved = false;
   rowSig = "";
+  modelSig = "";
   constructor({ onClose } = {}) {
     this.onClose = onClose ?? (() => {});
   }
@@ -902,14 +937,25 @@ class Onboarding {
     const doc = await api2("/v1/setup").catch(() => null);
     return Boolean(doc && doc.auto_open);
   }
-  async open() {
+  async open({ reset = false } = {}) {
     if (this.root)
       return;
-    const doc = await api2("/v1/setup").catch(() => null);
+    if (reset) {
+      try {
+        localStorage.removeItem(DISMISS_KEY);
+      } catch {}
+      await api2("/v1/setup", { method: "POST", body: { action: "reset" } }).catch(() => null);
+    }
+    const [doc, llm] = await Promise.all([
+      api2("/v1/setup").catch(() => null),
+      api2("/v1/llm/providers").catch(() => null)
+    ]);
     if (!doc)
       return;
     this.doc = doc;
+    this.llm = llm;
     this.error = "";
+    this.info = "";
     this.root = document.createElement("div");
     this.root.className = "ob";
     this.root.setAttribute("role", "dialog");
@@ -917,12 +963,20 @@ class Onboarding {
     this.root.setAttribute("aria-label", "Set up Keyless");
     this.root.innerHTML = `
       <div class="ob-top">
-        <div class="ob-pips" aria-hidden="true">${doc.steps.map((step) => `<i data-step="${esc3(step.id)}"></i>`).join("")}</div>
-        <button class="ob-close" type="button" aria-label="Close">Not now</button>
+        <span class="ob-brand-name">Keyless</span>
+        <div class="ob-pips" aria-label="Setup progress">${doc.steps.map((step, idx) => `<button class="ob-pip" type="button" data-step="${esc3(step.id)}" aria-label="Step ${idx + 1}: ${esc3(step.title)}"></button>`).join("")}</div>
+        <button class="ob-close" type="button" aria-label="Close">Skip for now</button>
       </div>
       <div class="ob-stage"></div>`;
     document.body.appendChild(this.root);
     query2(this.root, ".ob-close")?.addEventListener("click", () => this.close({ dismissed: true }));
+    this.root.querySelectorAll(".ob-pip").forEach((pip) => {
+      pip.addEventListener("click", () => {
+        const target = pip.dataset.step;
+        if (target && target !== this.step)
+          this._goTo(target);
+      });
+    });
     document.addEventListener("keydown", this.keys);
     requestAnimationFrame(() => this.root?.classList.add("in"));
     this._render(doc.current, { first: true });
@@ -942,7 +996,7 @@ class Onboarding {
     this.card = null;
     root.classList.remove("in");
     root.classList.add("out");
-    setTimeout(() => root.remove(), REDUCED ? 0 : 260);
+    setTimeout(() => root.remove(), REDUCED ? 0 : 240);
     this.onClose();
   }
   _onKey(event) {
@@ -953,7 +1007,10 @@ class Onboarding {
     }
     if (event.key !== "Enter" || !this.root)
       return;
-    const button = query2(this.root, ".ob-primary:not([disabled]), .ob-row-action.is-primary:not([disabled])");
+    const tag = event.target?.tagName;
+    if (tag === "BUTTON" || tag === "INPUT" || tag === "SELECT")
+      return;
+    const button = query2(this.root, ".ob-primary:not([disabled])");
     if (!button)
       return;
     event.preventDefault();
@@ -962,7 +1019,7 @@ class Onboarding {
   _pips(stepId) {
     const steps = this.doc?.steps ?? [];
     const index = steps.findIndex((step) => step.id === stepId);
-    this.root?.querySelectorAll(".ob-pips i").forEach((el, i) => {
+    this.root?.querySelectorAll(".ob-pip").forEach((el, i) => {
       el.classList.toggle("on", i === index);
       el.classList.toggle("past", i < index);
     });
@@ -982,7 +1039,7 @@ class Onboarding {
     card.innerHTML = this._cardHtml(step);
     if (old && !first && !REDUCED) {
       old.classList.add("leave");
-      setTimeout(() => old.remove(), 200);
+      setTimeout(() => old.remove(), 180);
     } else if (old) {
       old.remove();
     }
@@ -990,105 +1047,275 @@ class Onboarding {
     requestAnimationFrame(() => requestAnimationFrame(() => card.classList.add("enter")));
     this.card = card;
     this._wire(step);
-    if (step.kind === "permissions") {
-      const rows = unresolved(this.doc?.permissions);
-      this.hadUnresolved = rows.length > 0;
-      this.rowSig = rowSignature(rows);
-    }
+    this.rowSig = rowSignature(this.doc?.permissions ?? []);
+    this.modelSig = this._modelSignature();
     this._startPoll(step);
   }
+  _modelSignature() {
+    const m = this.doc?.model;
+    if (!m)
+      return "";
+    return `${m.ready}:${m.state}:${m.job?.state ?? ""}:${Math.round(m.job?.percent ?? 0)}`;
+  }
   _cardHtml(step) {
-    const visual = VISUALS[step.kind]();
-    const rows = step.kind === "permissions" ? unresolved(this.doc?.permissions) : [];
-    const restart = rows.some((row) => row.needs_restart);
-    const rowActions = rows.filter((row) => row.state !== "granted");
-    const stepAccent = step.kind !== "permissions" || !restart && rowActions.length === 0;
+    const stepIndex = (this.doc?.steps ?? []).findIndex((s) => s.id === step.id);
+    const showBack = stepIndex > 0;
+    const rows = this.doc?.permissions ?? [];
+    const restart = step.kind === "permissions" && rows.some((row) => row.needs_restart);
+    let bodyHtml = "";
+    if (step.kind === "intro") {
+      bodyHtml = `
+        ${INTRO_VISUAL}
+        <h1 class="ob-title">${esc3(step.title)}</h1>
+        <p class="ob-sub">${esc3(step.body)}</p>
+        <div class="ob-pills">
+          <div class="ob-pill"><strong>100% Hands-Free</strong><span>No push-to-talk key needed</span></div>
+          <div class="ob-pill"><strong>Natural Language AI</strong><span>Speak naturally, no rigid commands</span></div>
+          <div class="ob-pill"><strong>Private &amp; Local</strong><span>Mic &amp; camera stay on your device</span></div>
+        </div>`;
+    } else if (step.kind === "mode") {
+      const selected = activeMode(this.doc);
+      bodyHtml = `
+        <h1 class="ob-title">${esc3(step.title)}</h1>
+        <p class="ob-sub">${esc3(step.body)}</p>
+        <div class="ob-modes" role="radiogroup" aria-label="Control mode">
+          ${CONTROL_MODES.map((m) => `
+            <button class="ob-mode-card${m.id === selected ? " selected" : ""}" type="button" role="radio" aria-checked="${m.id === selected}" data-ob-mode="${esc3(m.id)}">
+              <div class="ob-mode-head">
+                <strong>${esc3(m.title)}</strong>
+                <span class="ob-badge">${esc3(m.badge)}</span>
+              </div>
+              <p>${esc3(m.body)}</p>
+            </button>`).join("")}
+        </div>`;
+    } else if (step.kind === "permissions") {
+      bodyHtml = `
+        <h1 class="ob-title">${esc3(step.title)}</h1>
+        <p class="ob-sub">${esc3(step.body)}</p>
+        ${this._rowsHtml(rows)}
+        ${restart ? '<button class="ob-btn ob-primary ob-restart" type="button" data-ob-restart>Restart Keyless to apply</button>' : ""}`;
+    } else if (step.kind === "ai") {
+      bodyHtml = `
+        <h1 class="ob-title">${esc3(step.title)}</h1>
+        <p class="ob-sub">${esc3(step.body)}</p>
+        ${this._aiStepHtml()}`;
+    } else {
+      const modeInfo = CONTROL_MODES.find((m) => m.id === activeMode(this.doc)) ?? CONTROL_MODES[0];
+      bodyHtml = `
+        ${BURST}
+        <h1 class="ob-title">${esc3(step.title)}</h1>
+        <p class="ob-sub">${esc3(step.body)}</p>
+        <div class="ob-summary">
+          <div class="ob-summary-row"><span>Mode</span><strong>${esc3(modeInfo.title)}</strong></div>
+          <div class="ob-summary-row"><span>Speech model</span><strong>${this.doc?.model?.ready ? "Ready offline" : "Download anytime in Settings"}</strong></div>
+          <div class="ob-summary-row"><span>AI provider</span><strong>${esc3(this._activeProviderName())}</strong></div>
+        </div>`;
+    }
     return `
-      ${visual}
-      <h1 class="ob-title">${esc3(step.title)}</h1>
-      <p class="ob-sub">${esc3(step.body)}</p>
-      ${step.kind === "permissions" ? this._rowsHtml(rows) : ""}
+      ${bodyHtml}
+      ${this.info ? `<p class="ob-info" role="status">${esc3(this.info)}</p>` : ""}
       ${this.error ? `<p class="ob-note" role="alert">${esc3(this.error)}</p>` : ""}
-      ${restart ? '<button class="ob-btn ob-primary ob-restart" type="button" data-ob-restart>Restart Keyless to apply</button>' : ""}
       <div class="ob-actions">
-        <button class="ob-btn ${stepAccent ? "ob-primary" : "ob-ghost"}" type="button" data-ob-advance>${esc3(step.primary)}</button>
+        ${showBack ? '<button class="ob-btn ob-ghost" type="button" data-ob-back>Back</button>' : ""}
+        <button class="ob-btn ob-primary" type="button" data-ob-advance>${esc3(step.primary)}</button>
       </div>`;
   }
+  _activeProviderName() {
+    if (!this.llm)
+      return "Auto";
+    const found = this.llm.providers.find((p) => p.id === this.llm?.active_id);
+    return found ? found.name : this.llm.active_id || "Auto";
+  }
   _rowsHtml(rows) {
-    if (!rows.length)
-      return "";
-    const restart = rows.some((row) => row.needs_restart);
-    const firstAction = rows.find((row) => row.state !== "granted");
+    if (!rows.length) {
+      return '<div class="ob-empty-ok">All required system permissions are ready.</div>';
+    }
     return `<div class="ob-rows">${rows.map((row) => {
       const granted = row.state === "granted";
-      const accent = !restart && !granted && row === firstAction;
-      const action = granted ? `<span class="ob-row-state">${row.needs_restart ? "Allowed, needs restart" : "Allowed"}</span>` : `<button class="ob-row-action${accent ? " is-primary" : ""}" type="button" data-ob-allow="${esc3(row.id)}">${row.state === "denied" ? "Open Settings" : "Allow"}</button>`;
+      const action = granted ? `<span class="ob-row-state is-ok">${row.needs_restart ? "Allowed (restart)" : "Granted"}</span>` : `<button class="ob-row-action is-primary" type="button" data-ob-allow="${esc3(row.id)}">${row.state === "denied" ? "Open Settings" : "Allow"}</button>`;
       return `<div class="ob-row${granted ? " is-granted" : ""}">
-        <span class="ob-dot" aria-hidden="true"></span>
-        <span class="ob-row-text"><strong>${esc3(row.title || row.id)}</strong><small>${esc3(row.detail || "")}</small></span>
-        ${action}</div>`;
+          <span class="ob-dot" aria-hidden="true"></span>
+          <span class="ob-row-text"><strong>${esc3(row.title || row.id)}</strong><small>${esc3(row.detail || "")}</small></span>
+          ${action}</div>`;
     }).join("")}</div>`;
+  }
+  _aiStepHtml() {
+    const model = this.doc?.model;
+    const job = model?.job;
+    const busy = Boolean(job && (job.state === "downloading" || job.state === "verifying"));
+    const pct = Math.max(0, Math.min(100, Math.round(job?.percent ?? 0)));
+    const modelAction = model?.ready ? '<span class="ob-row-state is-ok">Ready offline</span>' : busy ? `<span class="ob-row-state">${job?.state === "verifying" ? "Verifying..." : `${pct}%`}</span>` : '<button class="ob-row-action is-primary" type="button" data-ob-dl-model>Download</button>';
+    const providers = this.llm?.providers ?? [];
+    const activeId = this.llm?.active_id ?? "";
+    const llmHtml = providers.length ? `<div class="ob-llm-grid">${providers.slice(0, 6).map((p) => `
+          <button class="ob-llm-chip${p.id === activeId ? " selected" : ""}" type="button" data-ob-llm="${esc3(p.id)}">
+            <span>${esc3(p.name)}</span>
+            <small>${p.ready ? "Ready" : "Configure"}</small>
+          </button>`).join("")}</div>` : '<p class="ob-row-sub">Configure an AI provider anytime in Settings → AI.</p>';
+    return `
+      <div class="ob-rows">
+        <div class="ob-row${model?.ready ? " is-granted" : ""}">
+          <span class="ob-dot" aria-hidden="true"></span>
+          <span class="ob-row-text">
+            <strong>Offline Speech Model</strong>
+            <small>${esc3(model?.display_name || model?.name || "Parakeet offline speech recognition")}</small>
+          </span>
+          ${modelAction}
+        </div>
+        ${busy ? `<div class="ob-progress"><span style="width:${pct}%"></span></div>` : ""}
+      </div>
+      <div class="ob-section-label">Natural-language AI provider</div>
+      ${llmHtml}`;
   }
   _wire(step) {
     if (!this.card)
       return;
+    query2(this.card, "[data-ob-back]")?.addEventListener("click", () => {
+      this._stepAction("back");
+    });
     query2(this.card, "[data-ob-advance]")?.addEventListener("click", () => {
       if (step.kind === "done") {
-        try {
-          localStorage.setItem(DISMISS_KEY, "1");
-        } catch {}
-        this.close();
+        this._finishAndStart();
       } else {
-        this._advance();
+        this._stepAction("advance");
       }
     });
-    this.card.querySelectorAll("[data-ob-allow]").forEach((button) => {
-      button.addEventListener("click", () => {
-        this._allow(button);
+    this.card.querySelectorAll("[data-ob-mode]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const chosen = CONTROL_MODES.find((m) => m.id === btn.dataset.obMode);
+        if (chosen)
+          this._selectMode(chosen);
       });
     });
-    const restart = query2(this.card, "[data-ob-restart]");
-    if (restart)
-      restart.addEventListener("click", () => {
-        this._restart(restart);
+    this.card.querySelectorAll("[data-ob-allow]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        this._allow(btn);
       });
+    });
+    query2(this.card, "[data-ob-restart]")?.addEventListener("click", (ev) => {
+      const btn = ev.currentTarget;
+      if (btn instanceof HTMLButtonElement)
+        this._restart(btn);
+    });
+    query2(this.card, "[data-ob-dl-model]")?.addEventListener("click", () => {
+      this._downloadModel();
+    });
+    this.card.querySelectorAll("[data-ob-llm]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = btn.dataset.obLlm;
+        if (id)
+          this._selectLlm(id);
+      });
+    });
+  }
+  async _selectMode(mode) {
+    this.error = "";
+    this.info = "";
+    try {
+      await api2("/v1/ui/action", { method: "POST", body: { action: "set_config", arg: mode.patch } });
+      if (this.doc) {
+        this.doc = { ...this.doc, config: { ...mode.patch } };
+        this._render(this.doc.current, { first: true });
+      }
+    } catch (err) {
+      this.error = err instanceof Error ? err.message : String(err);
+      if (this.doc)
+        this._render(this.doc.current, { first: true });
+    }
+  }
+  async _selectLlm(id) {
+    this.error = "";
+    try {
+      this.llm = await api2("/v1/llm/select", { method: "POST", body: { id } });
+      if (this.doc)
+        this._render(this.doc.current, { first: true });
+    } catch (err) {
+      this.error = err instanceof Error ? err.message : String(err);
+      if (this.doc)
+        this._render(this.doc.current, { first: true });
+    }
+  }
+  async _downloadModel() {
+    this.error = "";
+    try {
+      await api2("/v1/ui/action", { method: "POST", body: { action: "models_download" } });
+      await this._refresh(true);
+    } catch (err) {
+      this.error = err instanceof Error ? err.message : String(err);
+      if (this.doc)
+        this._render(this.doc.current, { first: true });
+    }
   }
   async _allow(button) {
     if (!this.card)
       return;
     this.error = "";
+    this.info = "";
+    const pid = button.dataset.obAllow ?? "";
     this.card.querySelectorAll("[data-ob-allow]").forEach((other) => {
       other.disabled = true;
     });
     try {
-      await api2("/v1/permissions/setup/request", {
-        method: "POST",
-        body: { id: button.dataset.obAllow ?? "" }
-      });
+      if (this.doc?.host === "linux" && pid === "input_injection") {
+        const res = await api2("/v1/permissions/input", { method: "POST", body: {} });
+        if (!res.ok)
+          this.error = res.message || res.manual_command || "Could not grant input access.";
+        else
+          this.info = res.message || "Input access granted.";
+      } else {
+        await api2("/v1/permissions/setup/request", {
+          method: "POST",
+          body: { id: pid }
+        });
+      }
     } catch (error) {
       this.error = error instanceof Error ? error.message : String(error);
     }
     await this._refresh(true);
   }
-  async _advance() {
+  async _stepAction(action) {
     this.error = "";
-    const doc = await api2("/v1/setup", { method: "POST", body: { action: "advance" } }).catch(() => null);
+    this.info = "";
+    const doc = await api2("/v1/setup", { method: "POST", body: { action } }).catch(() => null);
     if (!doc) {
-      if (this.root && this.doc) {
-        this.error = "Keyless did not respond. Try again.";
-        this._render(this.doc.current);
-      }
+      this.error = "Keyless did not respond. Try again.";
+      if (this.doc)
+        this._render(this.doc.current, { first: true });
       return;
     }
     this.doc = doc;
+    if (doc.current.kind === "ai" && !this.llm) {
+      this.llm = await api2("/v1/llm/providers").catch(() => null);
+    }
     this._render(doc.current);
+  }
+  async _goTo(step) {
+    this.error = "";
+    this.info = "";
+    const doc = await api2("/v1/setup", { method: "POST", body: { action: "go_to", step } }).catch(() => null);
+    if (!doc)
+      return;
+    this.doc = doc;
+    this._render(doc.current);
+  }
+  async _finishAndStart() {
+    try {
+      localStorage.setItem(DISMISS_KEY, "1");
+    } catch {}
+    await api2("/v1/setup", { method: "POST", body: { action: "complete" } }).catch(() => {});
+    if (activeMode(this.doc) === "silent") {
+      await api2("/v1/gaze/start", { method: "POST", body: {} }).catch(() => {});
+    }
+    await api2("/v1/ui/action", { method: "POST", body: { action: "start" } }).catch(() => {});
+    this.close();
   }
   _startPoll(step) {
     this._stopPoll();
-    if (step.kind === "permissions")
+    if (step.kind === "permissions" || step.kind === "ai") {
       this.poll = window.setInterval(() => {
         this._refresh();
       }, POLL_MS);
+    }
   }
   _stopPoll() {
     if (this.poll !== null) {
@@ -1107,16 +1334,11 @@ class Onboarding {
       this._render(doc.current);
       return;
     }
-    if (doc.current.kind !== "permissions")
-      return;
-    const rows = unresolved(doc.permissions);
-    if (this.hadUnresolved && rows.length === 0) {
-      this.hadUnresolved = false;
-      await this._advance();
-      return;
+    const nextRowSig = rowSignature(doc.permissions ?? []);
+    const nextModelSig = this._modelSignature();
+    if (force || nextRowSig !== this.rowSig || nextModelSig !== this.modelSig) {
+      this._render(doc.current, { first: true });
     }
-    if (force || rowSignature(rows) !== this.rowSig)
-      this._render(doc.current);
   }
   async _restart(button) {
     button.disabled = true;
@@ -1701,7 +1923,60 @@ var VOICE_COPY = {
     body: () => "Press the big button to start listening."
   }
 };
+function currentControlMode() {
+  if (Boolean(state.config["silent_blink_mode"]))
+    return "silent";
+  if (Boolean(state.config["wake_word_enabled"]))
+    return "wake";
+  return "voice";
+}
+function controlModePatch(mode) {
+  if (mode === "silent") {
+    return { always_on_voice: false, wake_word_enabled: false, silent_blink_mode: true };
+  }
+  if (mode === "wake") {
+    return { always_on_voice: true, wake_word_enabled: true, silent_blink_mode: false };
+  }
+  return { always_on_voice: true, wake_word_enabled: false, silent_blink_mode: false };
+}
+async function setControlMode(mode) {
+  const wasListening = state.status.state === "listening";
+  const patch = controlModePatch(mode);
+  const res = await api3("/v1/ui/action", {
+    method: "POST",
+    body: { action: "set_config", arg: patch }
+  });
+  if (res.result?.config)
+    state.config = res.result.config;
+  else
+    Object.assign(state.config, patch);
+  if (mode === "silent" && !state.gaze?.running) {
+    await api3("/v1/gaze/start", { method: "POST", body: {} }).catch(() => {});
+  }
+  if (wasListening) {
+    await api3("/v1/ui/action", { method: "POST", body: { action: "pause" } }).catch(() => {});
+    await api3("/v1/ui/action", { method: "POST", body: { action: "start" } }).catch(() => {});
+  }
+  await refreshCore();
+}
 function voiceCopy(status) {
+  const mode = currentControlMode();
+  if (status.state === "listening" && mode === "silent") {
+    return {
+      dot: "ok",
+      chip: "Silent mode",
+      button: "Pause silent mode",
+      body: () => "Mic & TTS off. Long blink: Yes · Head L/R: Next/Navigate · Head U/D: Scroll."
+    };
+  }
+  if (status.state === "listening" && mode === "wake") {
+    return {
+      dot: "ok",
+      chip: "Wake word",
+      button: "Pause listening",
+      body: () => 'Say "Hey Keyless" followed by any natural request.'
+    };
+  }
   return VOICE_COPY[status.state];
 }
 function updateChrome() {
@@ -1730,14 +2005,14 @@ async function refreshCore() {
   updateChrome();
 }
 function routeFromHash() {
-  const [view2, tab] = location.hash.slice(1).split("/");
-  if (view2 === "settings") {
+  const [view, tab] = location.hash.slice(1).split("/");
+  if (view === "settings") {
     return {
       kind: "settings",
       pane: { tab: tab && isSettingsTab(tab) ? tab : "general" }
     };
   }
-  return view2 && isViewKind(view2) && view2 !== "settings" ? { kind: view2 } : { kind: "home" };
+  return view && isViewKind(view) && view !== "settings" ? { kind: view } : { kind: "home" };
 }
 function sidebarRoute(value) {
   if (value === "settings")
@@ -1944,34 +2219,51 @@ async function toggleEyes() {
 function renderHome(root) {
   const status = state.status;
   const copy = voiceCopy(status);
+  const mode = currentControlMode();
   const gaze = state.gaze;
   const prediction = gaze?.prediction ?? null;
   const listening = status.state === "listening";
   const eyesOn = Boolean(gaze?.running);
   const seen = eyesOn && Boolean(prediction?.face_detected);
   const glyph = eyesGlyph(eyesOn, seen);
+  const modeHint = mode === "silent" ? "Mic & TTS off. Long blink: Yes · Head L/R: Next/Navigate · Head U/D: Scroll." : mode === "wake" ? 'Hands-free wake word. Say "Hey Keyless" then speak naturally.' : "Always listening — speak naturally anytime, no push-to-talk key.";
   const kept = root.querySelector("#home-primary");
   root.innerHTML = `
     <div class="home-grid">
-      <section class="chassis" aria-label="Voice">
-        <div class="ring-wrap">${ledRing(listening ? 12 : 0, listening ? 5 : 0)}
-          <button id="home-primary" class="big-btn ${listening ? "on" : "off"}" type="button" aria-label="${copy.button}" title="${copy.button}">${micSvg(!listening)}</button>
+      <section class="chassis home-control" aria-label="Hands-free control">
+        <div class="home-status-pill">
+          <span class="led ${copy.dot}"></span>
+          <span>${esc4(copy.chip)}</span>
         </div>
+        <div class="ring-wrap">${ledRing(listening ? 12 : 0, listening ? 5 : 0)}
+          <button id="home-primary" class="big-btn ${listening ? "on" : "off"}" type="button" aria-label="${esc4(copy.button)}" title="${esc4(copy.button)}">${micSvg(!listening)}</button>
+        </div>
+        <p class="home-subtitle">${esc4(modeHint)}</p>
         ${status.state === "error" ? `<p class="home-error" role="alert">${icon("alert")}<span>${copy.body(status.detail)}</span></p>` : ""}
-        <label class="sw eyes-sw" title="Eyes">
+        <div class="seg-group home-mode-bar" role="radiogroup" aria-label="Control mode">
+          <button class="seg-btn ${mode === "voice" ? "active" : ""}" type="button" data-home-mode="voice">Voice</button>
+          <button class="seg-btn ${mode === "wake" ? "active" : ""}" type="button" data-home-mode="wake">Wake word</button>
+          <button class="seg-btn ${mode === "silent" ? "active" : ""}" type="button" data-home-mode="silent">Silent</button>
+        </div>
+        <label class="sw eyes-sw" title="Eye tracking">
           ${icon("eye", "sw-ic")}
-          <input id="home-eyes" type="checkbox" role="switch" aria-label="Eyes" ${eyesOn ? "checked" : ""}><span class="trk"></span>
+          <span class="eyes-sw-label">Eye tracking</span>
+          <input id="home-eyes" type="checkbox" role="switch" aria-label="Eye tracking" ${eyesOn ? "checked" : ""}><span class="trk"></span>
         </label>
       </section>
       <section class="oled home-screen" aria-label="Where you are looking">
+        <div class="home-screen-head">
+          <span class="eyebrow">Live gaze preview</span>
+          <span class="telemetry">${seen ? "Tracking" : eyesOn ? "Looking for face" : "Eyes off"}</span>
+        </div>
         <svg id="home-screen" viewBox="0 0 380 230" width="100%" role="img" aria-label="Your screen. A green ring marks where you are looking.">
-          <rect x="8" y="8" width="364" height="214" rx="10" fill="#0e1312" stroke="#2c3a36"/>
-          <rect x="8" y="8" width="364" height="26" rx="10" fill="#1b2623"/>
-          <rect x="24" y="56" width="300" height="8" rx="4" fill="#26322f"/><rect x="24" y="74" width="250" height="8" rx="4" fill="#26322f"/><rect x="24" y="92" width="280" height="8" rx="4" fill="#26322f"/>
-          <rect x="24" y="150" width="90" height="38" rx="9" fill="#1e2a27"/><rect x="128" y="150" width="110" height="38" rx="9" fill="#1e2a27"/><rect x="252" y="150" width="100" height="38" rx="9" fill="#1e2a27"/>
+          <rect x="8" y="8" width="364" height="214" rx="12" fill="#0d1117" stroke="rgba(255,255,255,0.08)"/>
+          <rect x="8" y="8" width="364" height="26" rx="12" fill="#161c24"/>
+          <rect x="24" y="56" width="300" height="8" rx="4" fill="#1f2733"/><rect x="24" y="74" width="250" height="8" rx="4" fill="#1f2733"/><rect x="24" y="92" width="280" height="8" rx="4" fill="#1f2733"/>
+          <rect x="24" y="150" width="90" height="38" rx="9" fill="#18202a"/><rect x="128" y="150" width="110" height="38" rx="9" fill="#18202a"/><rect x="252" y="150" width="100" height="38" rx="9" fill="#18202a"/>
           <g id="home-ring" ${seen ? "" : "hidden"}>
-            <circle id="home-ring-a" cx="190" cy="115" r="22" fill="none" stroke="#6fe0a8" stroke-width="3"/>
-            <circle id="home-ring-b" cx="190" cy="115" r="30" fill="none" stroke="#6fe0a8" stroke-width="1.5" opacity=".4"/>
+            <circle id="home-ring-a" cx="190" cy="115" r="22" fill="none" stroke="#34d399" stroke-width="3"/>
+            <circle id="home-ring-b" cx="190" cy="115" r="30" fill="none" stroke="#34d399" stroke-width="1.5" opacity=".4"/>
           </g>
         </svg>
         <div id="home-glyph" class="screen-glyph ${glyph ? glyph.cls : ""}" data-key="${glyph ? glyph.name : ""}" title="${glyph ? glyph.label : ""}">${glyph ? icon(glyph.name) : ""}</div>
@@ -1995,6 +2287,20 @@ function renderHome(root) {
       toggleListening();
     });
   }
+  root.querySelectorAll("[data-home-mode]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const m = btn.dataset.homeMode;
+      if (!m || m === currentControlMode())
+        return;
+      try {
+        clearError();
+        await setControlMode(m);
+        renderView();
+      } catch (err) {
+        showError("Could not switch mode", errorMessage(err));
+      }
+    });
+  });
   query3(root, "#home-eyes")?.addEventListener("change", () => {
     toggleEyes();
   });
@@ -2429,13 +2735,6 @@ function setSwitch(key, label) {
   const on = Boolean(state.config[key]);
   return `<label class="sw" title="${esc4(label)}"><input type="checkbox" role="switch" aria-label="${esc4(label)}" data-setting-key="${esc4(key)}" data-setting-type="bool" ${on ? "checked" : ""}><span class="trk"></span></label>`;
 }
-function keyLabel(code) {
-  const raw = String(code).replace(/^KEY_/, "").replace(/_/g, " ").toLowerCase();
-  const side = raw.startsWith("left") ? "Left " : raw.startsWith("right") ? "Right " : "";
-  const base = raw.replace(/^(left|right)/, "");
-  const names = IS_MAC ? { ctrl: "Control", alt: "Option", meta: "Command", shift: "Shift" } : { ctrl: "Ctrl", alt: "Alt", meta: "Super", shift: "Shift" };
-  return names[base] ? side + names[base] : raw.replace(/^./, (c) => c.toUpperCase());
-}
 async function loadLlmOptions(presetId, { force = false } = {}) {
   if (!presetId)
     return;
@@ -2546,31 +2845,30 @@ function renderSettings(root, pane) {
   } else if (tab === "commands") {
     bodyHtml = renderCommandsPane();
   } else {
-    const always = Boolean(state.config["always_on_voice"]);
-    const ptt = state.schema.find((s) => s.key === "ptt_hotkey");
-    const pttVal = state.config["ptt_hotkey"] !== undefined ? state.config["ptt_hotkey"] : ptt?.default;
-    const pttControl = ptt && ptt.options && ptt.options.length ? `<select data-setting-key="ptt_hotkey" data-setting-type="str" aria-label="Key to hold">${ptt.options.map((o) => `<option value="${esc4(o)}" ${o === pttVal ? "selected" : ""}>${esc4(keyLabel(o))}</option>`).join("")}</select>` : "";
+    const mode = currentControlMode();
     const model = state.models;
     bodyHtml = `
       <section class="settings-card">
-        <h2 class="h-serif">Listening</h2>
-        ${setRow("Mode", "Always listens, or only while you hold a key.", `<fieldset class="seg" style="min-width:0"><legend style="position:absolute;left:-9999px">Listening</legend>
-            <label><input type="radio" name="listen" value="always" ${always ? "checked" : ""}><span>Always</span></label>
-            <label><input type="radio" name="listen" value="hold" ${always ? "" : "checked"}><span>While held</span></label></fieldset>`)}
-        ${always ? "" : setRow("Key", "Hold this key while you speak.", pttControl)}
-        ${setRow("Click sounds", "A click when listening starts and stops.", setSwitch("sound_effects", "Click sounds"))}
+        <h2 class="h-serif">Hands-free Control</h2>
+        ${setRow("Mode", "100% hands-free — no push-to-talk key needed. Switch between always-on voice, wake word, or public silent mode.", `<fieldset class="seg" style="min-width:0"><legend style="position:absolute;left:-9999px">Control mode</legend>
+            <label><input type="radio" name="listen" value="voice" ${mode === "voice" ? "checked" : ""}><span>Voice</span></label>
+            <label><input type="radio" name="listen" value="wake" ${mode === "wake" ? "checked" : ""}><span>Wake word</span></label>
+            <label><input type="radio" name="listen" value="silent" ${mode === "silent" ? "checked" : ""}><span>Silent</span></label></fieldset>`)}
+        ${mode === "silent" ? setRow("Head angles", "Head L: Next · Head R: Navigate · Head U/D: Scroll.", setSwitch("head_gestures_enabled", "Head angles")) : ""}
+        ${setRow("Click sounds", "Subtle earcon when listening starts and stops.", setSwitch("sound_effects", "Click sounds"))}
       </section>
       <section class="settings-card">
-        <h2 class="h-serif">Speech</h2>
-        <div class="field-row" title="${esc4(model?.name || "Parakeet TDT 0.6B v3")}">
-          <div class="field-label"><strong>Speech model</strong></div>
-          ${model?.ready ? `<span class="setup-ok" title="Ready" aria-label="Ready">${icon("check")}</span>` : '<button id="set-dl-model" class="btn btn-sm" type="button">Download</button>'}
+        <h2 class="h-serif">Speech &amp; Setup</h2>
+        <div class="field-row" title="${esc4(model?.name || "Parakeet unified offline speech")}">
+          <div class="field-label"><strong>Offline speech model</strong><small>Runs privately on your machine.</small></div>
+          ${model?.ready ? `<span class="badge ok">Ready</span>` : '<button id="set-dl-model" class="btn btn-primary btn-sm" type="button">Download</button>'}
         </div>
+        ${setRow("Setup wizard", "Revisit mode choice, system permissions, and AI setup.", '<button id="set-run-setup" class="btn btn-sm" type="button">Run setup</button>')}
       </section>
       <section class="settings-card">
         <h2 class="h-serif">Privacy</h2>
-        ${setRow("Save clicks", "Stores click positions and screen outlines on this computer.", setSwitch("gaze_collect_enabled", "Save clicks to improve accuracy"))}
-        ${setRow("History", "Removes every action from Activity. This cannot be undone.", state.deleteState === "confirm" ? '<span class="row-gap"><button id="set-del-yes" class="btn btn-danger btn-sm" type="button">Delete</button><button id="set-del-no" class="key" type="button">Cancel</button></span>' : '<button id="set-del" class="key" type="button">Delete</button>')}
+        ${setRow("Save clicks", "Stores click positions and screen outlines locally on this computer.", setSwitch("gaze_collect_enabled", "Save clicks to improve accuracy"))}
+        ${setRow("History", "Removes every action from Activity. This cannot be undone.", state.deleteState === "confirm" ? '<span class="row-gap"><button id="set-del-yes" class="btn btn-danger btn-sm" type="button">Delete</button><button id="set-del-no" class="btn btn-sm" type="button">Cancel</button></span>' : '<button id="set-del" class="btn btn-sm" type="button">Delete</button>')}
         ${state.note ? `<p class="telemetry" style="margin:4px 0 0">${esc4(state.note)}</p>` : ""}
       </section>
     `;
@@ -2661,19 +2959,15 @@ function renderSettings(root, pane) {
     root.querySelectorAll('input[name="listen"]').forEach((el) => el.addEventListener("change", async () => {
       try {
         clearError();
-        const res = await api3("/v1/ui/action", {
-          method: "POST",
-          body: { action: "set_config", arg: { always_on_voice: el.value === "always" } }
-        });
-        if (res.result?.config)
-          state.config = res.result.config;
-        else
-          state.config["always_on_voice"] = el.value === "always";
+        await setControlMode(el.value);
         renderSettings(root, pane);
       } catch (err) {
-        showError("Could not change listening", errorMessage(err));
+        showError("Could not change control mode", errorMessage(err));
       }
     }));
+    query3(root, "#set-run-setup")?.addEventListener("click", () => {
+      onboarding.open({ reset: true });
+    });
     query3(root, "#set-del")?.addEventListener("click", () => {
       state.deleteState = "confirm";
       state.note = "";

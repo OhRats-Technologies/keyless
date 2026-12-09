@@ -1,6 +1,6 @@
 """The onboarding step machine: one table, one persisted step.
 
-``STEP_TABLE`` is the whole flow. Each row carries the copy the web UI renders
+``STEP_TABLE`` is the whole flow. Each row carries the copy the UI renders
 and the step its primary action advances to, so adding a step is adding a row.
 ``transition`` is the only way a step changes.
 """
@@ -23,7 +23,9 @@ _READABLE_VERSIONS = (1, 2)
 
 class OnboardingStep(str, Enum):
     WELCOME = "welcome"
+    MODE = "mode"
     PERMISSIONS = "permissions"
+    AI = "ai"
     DONE = "done"
 
 
@@ -35,7 +37,9 @@ class OnboardingEvent(str, Enum):
 
 class StepKind(str, Enum):
     INTRO = "intro"
+    MODE = "mode"
     PERMISSIONS = "permissions"
+    AI = "ai"
     DONE = "done"
 
 
@@ -62,25 +66,41 @@ STEP_TABLE: tuple[StepSpec, ...] = (
     StepSpec(
         step=OnboardingStep.WELCOME,
         kind=StepKind.INTRO,
-        title="Keyless",
-        body="Voice control for your computer.",
+        title="Welcome to Keyless",
+        body="Control your computer hands-free with your voice, eyes, and AI. No keyboard or push-to-talk key required.",
+        primary="Get started",
+        next=OnboardingStep.MODE,
+    ),
+    StepSpec(
+        step=OnboardingStep.MODE,
+        kind=StepKind.MODE,
+        title="How do you want to control it?",
+        body="Every mode is 100% hands-free. You can switch anytime from Home.",
         primary="Continue",
         next=OnboardingStep.PERMISSIONS,
     ),
     StepSpec(
         step=OnboardingStep.PERMISSIONS,
         kind=StepKind.PERMISSIONS,
-        title="Permissions",
-        body="Allow what is missing.",
+        title="System access",
+        body="Your audio and camera stay on this device. Allow the permissions below so Keyless can click, type, and see.",
+        primary="Continue",
+        next=OnboardingStep.AI,
+    ),
+    StepSpec(
+        step=OnboardingStep.AI,
+        kind=StepKind.AI,
+        title="Speech & AI engine",
+        body="Keyless uses a private offline speech model and an AI provider to understand natural language on your screen.",
         primary="Continue",
         next=OnboardingStep.DONE,
     ),
     StepSpec(
         step=OnboardingStep.DONE,
         kind=StepKind.DONE,
-        title="Ready",
-        body="Voice control is on.",
-        primary="Done",
+        title="You're all set",
+        body="Keyless is ready. Start hands-free control now and speak or look naturally.",
+        primary="Start Keyless",
         next=None,
     ),
 )
@@ -104,9 +124,11 @@ class PermissionCopy:
 
 
 PERMISSION_COPY: dict[str, PermissionCopy] = {
-    "camera": PermissionCopy("Camera", "Video stays on this Mac."),
-    "microphone": PermissionCopy("Microphone", "Hears your commands."),
-    "accessibility": PermissionCopy("Accessibility", "Clicks and types for you."),
+    "camera": PermissionCopy("Camera", "Tracks eye gaze and blinks locally on your device."),
+    "microphone": PermissionCopy("Microphone", "Listens for natural voice commands offline."),
+    "accessibility": PermissionCopy("Accessibility", "Reads buttons and clicks or types for you."),
+    "input_injection": PermissionCopy("Input control", "Lets Keyless send clicks, scrolls, and keystrokes."),
+    "screen_capture": PermissionCopy("Screen reading", "Lets visual AI read unlabeled icons when needed."),
 }
 
 
@@ -126,11 +148,13 @@ def transition(step: OnboardingStep, event: OnboardingEvent) -> OnboardingStep:
 
 _LEGACY_STEP_MAP: dict[str, OnboardingStep] = {
     "welcome": OnboardingStep.WELCOME,
+    "mode": OnboardingStep.MODE,
     "cameras": OnboardingStep.PERMISSIONS,
-    "stt": OnboardingStep.PERMISSIONS,
     "devices": OnboardingStep.PERMISSIONS,
     "permissions": OnboardingStep.PERMISSIONS,
-    "provider": OnboardingStep.DONE,
+    "stt": OnboardingStep.AI,
+    "provider": OnboardingStep.AI,
+    "ai": OnboardingStep.AI,
     "practice": OnboardingStep.DONE,
     "ready": OnboardingStep.DONE,
     "done": OnboardingStep.DONE,

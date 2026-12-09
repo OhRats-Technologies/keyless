@@ -915,3 +915,328 @@ details.dev > summary { min-height: 44px; display: flex; align-items: center; co
 .tr-chip { font-size: 0.76rem; color: var(--oled-muted); padding: 2px 8px; border-radius: 6px; border: 1px solid var(--oled-line); font-variant-numeric: tabular-nums; }
 .tr-chips:empty { display: none; }
 .tr-more { display: flex; justify-content: center; padding-top: 10px; }
+
+
+/* =====================================================================
+   Modern Desktop App Refresh (replaces retro beige hardware styling)
+   ===================================================================== */
+:root {
+  --desk-1: #0b0d12;
+  --desk-2: #0f1219;
+  --desk-deep: #08090d;
+  --or-bg: #0b0d12;
+  --or-surface: #121620;
+  --or-surface-elevated: #171c28;
+  --or-surface-hover: #1e2536;
+  --or-text: #f1f4f9;
+  --or-text-muted: #939eb2;
+  --or-border: rgba(255, 255, 255, 0.11);
+  --or-border-soft: rgba(255, 255, 255, 0.08);
+  --or-accent: #34d399;
+  --or-accent-text: #041d14;
+  --or-accent-muted: rgba(52, 211, 153, 0.14);
+  --or-positive: #34d399;
+  --or-negative: #f87171;
+  --or-warning: #fbbf24;
+  --bone-1: #141923;
+  --bone-2: #11151e;
+  --bone-edge: rgba(255, 255, 255, 0.09);
+  --shade: rgba(255, 255, 255, 0.14);
+  --ink: #f1f4f9;
+  --ink-muted: #939eb2;
+  --bezel: rgba(255, 255, 255, 0.08);
+  --oled: #0c1018;
+  --oled-text: #f1f4f9;
+  --oled-muted: #939eb2;
+  --oled-line: rgba(255, 255, 255, 0.08);
+  --lamp: #34d399;
+  --lamp-deep: #10b981;
+  --lamp-glow: rgba(52, 211, 153, 0.48);
+  --teal: #10b981;
+  --teal-deep: #059669;
+  --link: #34d399;
+  --ok-ink: #34d399;
+  --warn-ink: #fbbf24;
+  --err-ink: #f87171;
+  --panel-shadow: 0 14px 34px -18px rgba(0, 0, 0, 0.72);
+  --key-lift: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --desk-1: #f5f7fb;
+    --desk-2: #eef2f7;
+    --desk-deep: #e5eaf2;
+    --or-bg: #f5f7fb;
+    --or-surface: #ffffff;
+    --or-surface-elevated: #ffffff;
+    --or-surface-hover: #eef2f7;
+    --or-text: #111827;
+    --or-text-muted: #5b6475;
+    --or-border: rgba(17, 24, 39, 0.12);
+    --or-border-soft: rgba(17, 24, 39, 0.08);
+    --or-accent: #059669;
+    --or-accent-text: #ffffff;
+    --or-accent-muted: rgba(5, 150, 105, 0.1);
+    --bone-1: #ffffff;
+    --bone-2: #fbfcfe;
+    --bone-edge: rgba(17, 24, 39, 0.09);
+    --ink: #111827;
+    --ink-muted: #5b6475;
+    --bezel: rgba(17, 24, 39, 0.08);
+    --panel-shadow: 0 10px 28px -18px rgba(17, 24, 39, 0.22);
+  }
+}
+
+body {
+  background: var(--or-bg);
+  color: var(--or-text);
+}
+
+.site-shell {
+  grid-template-columns: 184px minmax(0, 1fr);
+}
+
+.sidebar {
+  align-items: stretch;
+  gap: 6px;
+  padding: 20px 12px 16px;
+  background: var(--or-surface);
+  border-right: 1px solid var(--or-border-soft);
+  box-shadow: none;
+}
+
+.side-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 10px 16px;
+  font-weight: 700;
+  font-size: 1.02rem;
+  letter-spacing: -0.02em;
+  color: var(--or-text);
+}
+
+.side-brand-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--lamp);
+  box-shadow: 0 0 12px var(--lamp-glow);
+}
+
+.side-link {
+  justify-content: flex-start;
+  gap: 11px;
+  width: 100%;
+  height: 42px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--or-text-muted);
+  font: 500 0.92rem var(--or-font-sans);
+  box-shadow: none;
+}
+
+.side-link svg { width: 19px; height: 19px; flex: none; }
+.side-link:hover { background: var(--or-surface-hover); color: var(--or-text); }
+.side-link:active { transform: none; box-shadow: none; }
+.side-link.active {
+  transform: none;
+  background: var(--or-accent-muted);
+  border-color: rgba(52, 211, 153, 0.22);
+  color: var(--or-accent);
+  box-shadow: none;
+}
+
+.side-status {
+  justify-content: flex-start;
+  gap: 9px;
+  width: 100%;
+  height: auto;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--or-border-soft);
+  background: var(--or-surface-elevated);
+  color: var(--or-text-muted);
+  box-shadow: none;
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+
+#sidebar-state {
+  position: static;
+  width: auto;
+  height: auto;
+  overflow: visible;
+  clip-path: none;
+  white-space: nowrap;
+}
+
+.chassis, .settings-card, .adv-disclosure, .setup-card {
+  background: var(--or-surface);
+  border: 1px solid var(--or-border-soft);
+  border-radius: 18px;
+  box-shadow: var(--panel-shadow);
+  color: var(--or-text);
+  --or-border-soft: var(--or-border);
+}
+
+.oled {
+  background: var(--oled);
+  border: 1px solid var(--or-border-soft);
+  border-radius: 18px;
+  box-shadow: var(--panel-shadow);
+}
+
+.key, .btn, .icon-key, .setup-allow {
+  border: 1px solid var(--or-border);
+  border-radius: 10px;
+  background: var(--or-surface-elevated);
+  color: var(--or-text);
+  box-shadow: none;
+}
+
+.key:hover:not(:disabled), .btn:hover:not(:disabled), .icon-key:hover:not(:disabled) {
+  background: var(--or-surface-hover);
+  filter: none;
+}
+
+.btn-primary, .setup-allow.is-primary, .setup-restart {
+  border-color: transparent;
+  background: linear-gradient(180deg, #22c58b, #0ea472);
+  color: #041d14;
+  box-shadow: 0 6px 18px -8px rgba(16, 185, 129, 0.55);
+}
+
+.btn-primary:hover:not(:disabled) { filter: brightness(1.06); background: linear-gradient(180deg, #22c58b, #0ea472); }
+
+.seg, .seg-group {
+  border: 1px solid var(--or-border-soft);
+  border-radius: 11px;
+  padding: 3px;
+  background: var(--or-bg);
+  box-shadow: none;
+}
+
+.seg span, .seg-btn {
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
+  color: var(--or-text-muted);
+  font-size: 0.88rem;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.seg input:checked + span, .seg-btn.active {
+  background: var(--or-surface-elevated);
+  color: var(--or-text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+}
+
+.seg input:checked + span::before, .seg-btn.active::before {
+  background: var(--lamp);
+}
+
+.trk, .settings-card input[type="checkbox"], .adv-disclosure input[type="checkbox"] {
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.25);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.sw input:checked + .trk, .settings-card input[type="checkbox"]:checked, .adv-disclosure input[type="checkbox"]:checked {
+  background: var(--teal);
+  box-shadow: none;
+}
+
+.home-control {
+  gap: 18px !important;
+  padding: 28px 24px !important;
+}
+
+.home-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--or-border-soft);
+  background: var(--or-surface-elevated);
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--or-text);
+}
+
+.home-subtitle {
+  margin: 0;
+  max-width: 34ch;
+  text-align: center;
+  font-size: 0.88rem;
+  line-height: 1.48;
+  color: var(--or-text-muted);
+}
+
+.home-mode-bar {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.eyes-sw {
+  padding: 6px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--or-border-soft);
+  background: var(--or-surface-elevated);
+}
+
+.eyes-sw-label {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--or-text);
+}
+
+.ring-wrap {
+  width: min(230px, 32vh);
+  height: min(230px, 32vh);
+}
+
+.ring-wrap::before {
+  background: var(--or-surface-elevated);
+  box-shadow: inset 0 0 0 1px var(--or-border-soft);
+}
+
+.big-btn {
+  background: radial-gradient(circle at 50% 30%, #242c3e, #151a26);
+  color: #f1f4f9;
+  box-shadow: 0 10px 26px -10px rgba(0, 0, 0, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.big-btn::before { box-shadow: none; }
+
+.big-btn.on {
+  box-shadow: 0 0 36px 4px rgba(52, 211, 153, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.home-screen {
+  display: flex !important;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.home-screen-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 6px;
+}
+
+@media (max-width: 760px) {
+  .site-shell { grid-template-columns: minmax(0, 1fr); }
+  .side-brand, .side-label { display: none; }
+  .sidebar { align-items: center; padding: 10px 12px; border-right: 0; border-bottom: 1px solid var(--or-border-soft); }
+  .side-link { width: 44px; justify-content: center; padding: 0; }
+  .side-status { width: auto; }
+}

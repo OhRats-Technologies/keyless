@@ -28,6 +28,8 @@ export interface AppConfig {
   gaze_cursor_overlay?: boolean;
   gaze_collect_enabled?: boolean;
   always_on_voice?: boolean;
+  wake_word_enabled?: boolean;
+  silent_blink_mode?: boolean;
   ptt_hotkey?: string;
   sound_effects?: boolean;
   dev_active_monitor_border?: boolean;
@@ -76,6 +78,7 @@ export type PermissionId =
   | 'camera'
   | 'microphone'
   | 'accessibility'
+  | 'input_injection'
   | 'screen_capture'
   | 'input_monitoring';
 
@@ -85,6 +88,7 @@ interface PermissionStepBase {
   // Present on the onboarding rows, absent on the raw setup steps.
   title?: string;
   detail?: string;
+  action_hint?: string;
 }
 
 // A restart is only ever pending on a granted row: asking for a restart because
@@ -116,7 +120,7 @@ export interface InputPermissionResult {
 
 export interface OnboardingState {
   version: number;
-  step: 'welcome' | 'permissions' | 'done';
+  step: 'welcome' | 'mode' | 'permissions' | 'ai' | 'done';
   completed: string[];
   skipped: string[];
   unresolved: string[];
@@ -131,7 +135,9 @@ interface SetupStepBase {
 
 export type SetupStep =
   | (SetupStepBase & {id: 'welcome'; kind: 'intro'})
+  | (SetupStepBase & {id: 'mode'; kind: 'mode'})
   | (SetupStepBase & {id: 'permissions'; kind: 'permissions'})
+  | (SetupStepBase & {id: 'ai'; kind: 'ai'})
   | (SetupStepBase & {id: 'done'; kind: 'done'});
 
 export interface SetupDocument {
@@ -144,6 +150,11 @@ export interface SetupDocument {
   auto_open: boolean;
   permissions: PermissionStep[];
   model: ModelSnapshot;
+  config?: {
+    always_on_voice?: boolean;
+    wake_word_enabled?: boolean;
+    silent_blink_mode?: boolean;
+  };
 }
 
 // ---- /v1/history -------------------------------------------------------

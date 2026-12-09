@@ -1,14 +1,14 @@
-"""Setup resource handlers: the engine-owned onboarding flow."""
+"""Setup resource handlers: the engine-owned cross-platform onboarding flow."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from keyless.config.schema import AppConfig
 from keyless.core.onboarding import (
     PERMISSION_COPY,
     STEP_TABLE,
     IllegalOnboardingTransition,
-    OnboardingEvent,
     OnboardingFlow,
     OnboardingStep,
 )
@@ -29,12 +29,42 @@ def _host() -> str:
     return current_host()
 
 
-def _permission_steps() -> list[dict[str, Any]]:
-    if _host() != "macos":
-        return []
-    from keyless.platform.macos.permissions import eye_setup_status
+def _permission_steps(server: "ControlServer") -> list[dict[str, Any]]:
+    host = _host()
+    if host == "macos":
+        from keyless.platform.macos.permissions import eye_setup_status
 
-    return [dict(step) for step in eye_setup_status()]
+        return [dict(step) for step in eye_setup_status()]
+    if host == "linux":
+        try:
+            from keyless.platform.capabilities import detect_capabilities
+
+            report = detect_capabilities(paths=server.paths)
+            steps: list[dict[str, Any]] = []
+            for pid in ("input_injection", "microphone", "camera"):
+                info = report.permissions.get(pid)
+                if info is None:
+                    continue
+                raw_state = str(getattr(info.state, "value", info.state)).lower()
+                state = (
+                    "granted"
+                    if raw_state == "granted"
+                    else ("denied" if raw_state == "denied" else "unknown")
+                )
+                steps.append(
+                    {
+                        "id": pid,
+                        "state": state,
+                        "needs_restart": raw_state == "needs_restart",
+                        "pane_url": "",
+                        "detail": str(getattr(info, "detail", "") or ""),
+                        "action_hint": str(getattr(info, "action", "") or ""),
+                    }
+                )
+            return steps
+        except Exception:
+            return []
+    return []
 
 
 def permission_rows(steps: list[dict[str, Any]]) -> list[dict[str, object]]:
@@ -46,22 +76,17 @@ def permission_rows(steps: list[dict[str, Any]]) -> list[dict[str, object]]:
             {
                 **step,
                 "title": copy.title if copy else permission_id.replace("_", " ").capitalize(),
-                "detail": copy.detail if copy else "",
+                "detail": str(step.get("detail") or (copy.detail if copy else "")),
             }
         )
     return rows
 
 
-def _auto_open(rows: list[dict[str, object]]) -> bool:
-    return any(
-        row.get("state") != "granted" or bool(row.get("needs_restart")) for row in rows
-    )
-
-
 def setup_snapshot(server: "ControlServer") -> dict[str, object]:
-    """One engine-owned view of setup: the step table, current step and grants."""
+    """One engine-owned view of setup: the step table, current step, config mode, and grants."""
     flow = OnboardingFlow(server.paths)
-    permissions = permission_rows(_permission_steps())
+    permissions = permission_rows(_permission_steps(server))
+    cfg = AppConfig.load(server.paths.settings_path)
     return {
         "schema_version": 2,
         "host": _host(),
@@ -69,9 +94,14 @@ def setup_snapshot(server: "ControlServer") -> dict[str, object]:
         "current": flow.spec.as_dict(),
         "state": flow.state.as_dict(),
         "complete": flow.is_complete,
-        "auto_open": not flow.is_complete and _auto_open(permissions),
+        "auto_open": not flow.is_complete,
         "permissions": permissions,
         "model": server.model_service.snapshot(),
+        "config": {
+            "always_on_voice": cfg.always_on_voice,
+            "wake_word_enabled": cfg.wake_word_enabled,
+            "silent_blink_mode": cfg.silent_blink_mode,
+        },
     }
 
 

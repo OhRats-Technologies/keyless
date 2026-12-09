@@ -314,7 +314,61 @@ const VOICE_COPY: Record<VoiceStatus['state'], VoiceCopy> = {
   },
 };
 
+type HandsFreeMode = 'voice' | 'wake' | 'silent';
+
+function currentControlMode(): HandsFreeMode {
+  if (Boolean(state.config['silent_blink_mode'])) return 'silent';
+  if (Boolean(state.config['wake_word_enabled'])) return 'wake';
+  return 'voice';
+}
+
+function controlModePatch(mode: HandsFreeMode): Record<string, boolean> {
+  if (mode === 'silent') {
+    return { always_on_voice: false, wake_word_enabled: false, silent_blink_mode: true };
+  }
+  if (mode === 'wake') {
+    return { always_on_voice: true, wake_word_enabled: true, silent_blink_mode: false };
+  }
+  return { always_on_voice: true, wake_word_enabled: false, silent_blink_mode: false };
+}
+
+async function setControlMode(mode: HandsFreeMode): Promise<void> {
+  const wasListening = state.status.state === 'listening';
+  const patch = controlModePatch(mode);
+  const res = await api<UiActionResult>('/v1/ui/action', {
+    method: 'POST',
+    body: { action: 'set_config', arg: patch },
+  });
+  if (res.result?.config) state.config = res.result.config;
+  else Object.assign(state.config, patch);
+  if (mode === 'silent' && !state.gaze?.running) {
+    await api('/v1/gaze/start', { method: 'POST', body: {} }).catch(() => {});
+  }
+  if (wasListening) {
+    await api('/v1/ui/action', { method: 'POST', body: { action: 'pause' } }).catch(() => {});
+    await api('/v1/ui/action', { method: 'POST', body: { action: 'start' } }).catch(() => {});
+  }
+  await refreshCore();
+}
+
 function voiceCopy(status: VoiceStatus): VoiceCopy {
+  const mode = currentControlMode();
+  if (status.state === 'listening' && mode === 'silent') {
+    return {
+      dot: 'ok',
+      chip: 'Silent mode',
+      button: 'Pause silent mode',
+      body: () => 'Mic & TTS off. Long blink: Yes · Head L/R: Next/Navigate · Head U/D: Scroll.',
+    };
+  }
+  if (status.state === 'listening' && mode === 'wake') {
+    return {
+      dot: 'ok',
+      chip: 'Wake word',
+      button: 'Pause listening',
+      body: () => 'Say "Hey Keyless" followed by any natural request.',
+    };
+  }
   return VOICE_COPY[status.state];
 }
 
@@ -569,6 +623,7 @@ async function toggleEyes(): Promise<void> {
 function renderHome(root: HTMLElement): void {
   const status = state.status;
   const copy = voiceCopy(status);
+  const mode = currentControlMode();
   const gaze = state.gaze;
   const prediction = gaze?.prediction ?? null;
   const listening = status.state === 'listening';
@@ -576,28 +631,50 @@ function renderHome(root: HTMLElement): void {
   const seen = eyesOn && Boolean(prediction?.face_detected);
   const glyph = eyesGlyph(eyesOn, seen);
 
+  const modeHint =
+    mode === 'silent'
+      ? 'Mic & TTS off. Long blink: Yes · Head L/R: Next/Navigate · Head U/D: Scroll.'
+      : mode === 'wake'
+        ? 'Hands-free wake word. Say "Hey Keyless" then speak naturally.'
+        : 'Always listening — speak naturally anytime, no push-to-talk key.';
+
   const kept = root.querySelector<HTMLButtonElement>('#home-primary');
   root.innerHTML = `
     <div class="home-grid">
-      <section class="chassis" aria-label="Voice">
-        <div class="ring-wrap">${ledRing(listening ? 12 : 0, listening ? 5 : 0)}
-          <button id="home-primary" class="big-btn ${listening ? 'on' : 'off'}" type="button" aria-label="${copy.button}" title="${copy.button}">${micSvg(!listening)}</button>
+      <section class="chassis home-control" aria-label="Hands-free control">
+        <div class="home-status-pill">
+          <span class="led ${copy.dot}"></span>
+          <span>${esc(copy.chip)}</span>
         </div>
+        <div class="ring-wrap">${ledRing(listening ? 12 : 0, listening ? 5 : 0)}
+          <button id="home-primary" class="big-btn ${listening ? 'on' : 'off'}" type="button" aria-label="${esc(copy.button)}" title="${esc(copy.button)}">${micSvg(!listening)}</button>
+        </div>
+        <p class="home-subtitle">${esc(modeHint)}</p>
         ${status.state === 'error' ? `<p class="home-error" role="alert">${icon('alert')}<span>${copy.body(status.detail)}</span></p>` : ''}
-        <label class="sw eyes-sw" title="Eyes">
+        <div class="seg-group home-mode-bar" role="radiogroup" aria-label="Control mode">
+          <button class="seg-btn ${mode === 'voice' ? 'active' : ''}" type="button" data-home-mode="voice">Voice</button>
+          <button class="seg-btn ${mode === 'wake' ? 'active' : ''}" type="button" data-home-mode="wake">Wake word</button>
+          <button class="seg-btn ${mode === 'silent' ? 'active' : ''}" type="button" data-home-mode="silent">Silent</button>
+        </div>
+        <label class="sw eyes-sw" title="Eye tracking">
           ${icon('eye', 'sw-ic')}
-          <input id="home-eyes" type="checkbox" role="switch" aria-label="Eyes" ${eyesOn ? 'checked' : ''}><span class="trk"></span>
+          <span class="eyes-sw-label">Eye tracking</span>
+          <input id="home-eyes" type="checkbox" role="switch" aria-label="Eye tracking" ${eyesOn ? 'checked' : ''}><span class="trk"></span>
         </label>
       </section>
       <section class="oled home-screen" aria-label="Where you are looking">
+        <div class="home-screen-head">
+          <span class="eyebrow">Live gaze preview</span>
+          <span class="telemetry">${seen ? 'Tracking' : eyesOn ? 'Looking for face' : 'Eyes off'}</span>
+        </div>
         <svg id="home-screen" viewBox="0 0 380 230" width="100%" role="img" aria-label="Your screen. A green ring marks where you are looking.">
-          <rect x="8" y="8" width="364" height="214" rx="10" fill="#0e1312" stroke="#2c3a36"/>
-          <rect x="8" y="8" width="364" height="26" rx="10" fill="#1b2623"/>
-          <rect x="24" y="56" width="300" height="8" rx="4" fill="#26322f"/><rect x="24" y="74" width="250" height="8" rx="4" fill="#26322f"/><rect x="24" y="92" width="280" height="8" rx="4" fill="#26322f"/>
-          <rect x="24" y="150" width="90" height="38" rx="9" fill="#1e2a27"/><rect x="128" y="150" width="110" height="38" rx="9" fill="#1e2a27"/><rect x="252" y="150" width="100" height="38" rx="9" fill="#1e2a27"/>
+          <rect x="8" y="8" width="364" height="214" rx="12" fill="#0d1117" stroke="rgba(255,255,255,0.08)"/>
+          <rect x="8" y="8" width="364" height="26" rx="12" fill="#161c24"/>
+          <rect x="24" y="56" width="300" height="8" rx="4" fill="#1f2733"/><rect x="24" y="74" width="250" height="8" rx="4" fill="#1f2733"/><rect x="24" y="92" width="280" height="8" rx="4" fill="#1f2733"/>
+          <rect x="24" y="150" width="90" height="38" rx="9" fill="#18202a"/><rect x="128" y="150" width="110" height="38" rx="9" fill="#18202a"/><rect x="252" y="150" width="100" height="38" rx="9" fill="#18202a"/>
           <g id="home-ring" ${seen ? '' : 'hidden'}>
-            <circle id="home-ring-a" cx="190" cy="115" r="22" fill="none" stroke="#6fe0a8" stroke-width="3"/>
-            <circle id="home-ring-b" cx="190" cy="115" r="30" fill="none" stroke="#6fe0a8" stroke-width="1.5" opacity=".4"/>
+            <circle id="home-ring-a" cx="190" cy="115" r="22" fill="none" stroke="#34d399" stroke-width="3"/>
+            <circle id="home-ring-b" cx="190" cy="115" r="30" fill="none" stroke="#34d399" stroke-width="1.5" opacity=".4"/>
           </g>
         </svg>
         <div id="home-glyph" class="screen-glyph ${glyph ? glyph.cls : ''}" data-key="${glyph ? glyph.name : ''}" title="${glyph ? glyph.label : ''}">${glyph ? icon(glyph.name) : ''}</div>
@@ -606,10 +683,9 @@ function renderHome(root: HTMLElement): void {
     `;
   let primary = query<HTMLButtonElement>(root, '#home-primary');
   if (primary && kept) {
-    // Keep the live button element so its glow and slash animate instead of snapping.
     const next = primary;
     next.replaceWith(kept);
-    void kept.offsetWidth; // style with the old classes must be computed before they change
+    void kept.offsetWidth;
     kept.className = next.className;
     kept.title = next.title;
     kept.setAttribute('aria-label', next.getAttribute('aria-label') ?? '');
@@ -622,6 +698,19 @@ function renderHome(root: HTMLElement): void {
       void toggleListening();
     });
   }
+  root.querySelectorAll<HTMLButtonElement>('[data-home-mode]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const m = btn.dataset.homeMode as HandsFreeMode | undefined;
+      if (!m || m === currentControlMode()) return;
+      try {
+        clearError();
+        await setControlMode(m);
+        renderView();
+      } catch (err) {
+        showError('Could not switch mode', errorMessage(err));
+      }
+    });
+  });
   query<HTMLInputElement>(root, '#home-eyes')?.addEventListener('change', () => {
     void toggleEyes();
   });
@@ -1113,16 +1202,6 @@ function setSwitch(key: string, label: string): string {
 }
 
 
-function keyLabel(code: string): string {
-  const raw = String(code).replace(/^KEY_/, '').replace(/_/g, ' ').toLowerCase();
-  const side = raw.startsWith('left') ? 'Left ' : raw.startsWith('right') ? 'Right ' : '';
-  const base = raw.replace(/^(left|right)/, '');
-  const names: Record<string, string> = IS_MAC
-    ? { ctrl: 'Control', alt: 'Option', meta: 'Command', shift: 'Shift' }
-    : { ctrl: 'Ctrl', alt: 'Alt', meta: 'Super', shift: 'Shift' };
-  return names[base] ? side + names[base] : raw.replace(/^./, (c) => c.toUpperCase());
-}
-
 async function loadLlmOptions(presetId: string, { force = false }: { force?: boolean } = {}): Promise<void> {
   if (!presetId) return;
   state.llmOptionsLoading = true;
@@ -1251,43 +1330,39 @@ function renderSettings(root: HTMLElement, pane: SettingsPane): void {
   } else if (tab === 'commands') {
     bodyHtml = renderCommandsPane();
   } else {
-    const always = Boolean(state.config['always_on_voice']);
-    const ptt = state.schema.find((s) => s.key === 'ptt_hotkey');
-    const pttVal = state.config['ptt_hotkey'] !== undefined ? state.config['ptt_hotkey'] : ptt?.default;
-    const pttControl =
-      ptt && ptt.options && ptt.options.length
-        ? `<select data-setting-key="ptt_hotkey" data-setting-type="str" aria-label="Key to hold">${ptt.options.map((o) => `<option value="${esc(o)}" ${o === pttVal ? 'selected' : ''}>${esc(keyLabel(o))}</option>`).join('')}</select>`
-        : '';
+    const mode = currentControlMode();
     const model = state.models;
     bodyHtml = `
       <section class="settings-card">
-        <h2 class="h-serif">Listening</h2>
+        <h2 class="h-serif">Hands-free Control</h2>
         ${setRow(
           'Mode',
-          'Always listens, or only while you hold a key.',
-          `<fieldset class="seg" style="min-width:0"><legend style="position:absolute;left:-9999px">Listening</legend>
-            <label><input type="radio" name="listen" value="always" ${always ? 'checked' : ''}><span>Always</span></label>
-            <label><input type="radio" name="listen" value="hold" ${always ? '' : 'checked'}><span>While held</span></label></fieldset>`,
+          '100% hands-free — no push-to-talk key needed. Switch between always-on voice, wake word, or public silent mode.',
+          `<fieldset class="seg" style="min-width:0"><legend style="position:absolute;left:-9999px">Control mode</legend>
+            <label><input type="radio" name="listen" value="voice" ${mode === 'voice' ? 'checked' : ''}><span>Voice</span></label>
+            <label><input type="radio" name="listen" value="wake" ${mode === 'wake' ? 'checked' : ''}><span>Wake word</span></label>
+            <label><input type="radio" name="listen" value="silent" ${mode === 'silent' ? 'checked' : ''}><span>Silent</span></label></fieldset>`,
         )}
-        ${always ? '' : setRow('Key', 'Hold this key while you speak.', pttControl)}
-        ${setRow('Click sounds', 'A click when listening starts and stops.', setSwitch('sound_effects', 'Click sounds'))}
+        ${mode === 'silent' ? setRow('Head angles', 'Head L: Next · Head R: Navigate · Head U/D: Scroll.', setSwitch('head_gestures_enabled', 'Head angles')) : ''}
+        ${setRow('Click sounds', 'Subtle earcon when listening starts and stops.', setSwitch('sound_effects', 'Click sounds'))}
       </section>
       <section class="settings-card">
-        <h2 class="h-serif">Speech</h2>
-        <div class="field-row" title="${esc(model?.name || 'Parakeet TDT 0.6B v3')}">
-          <div class="field-label"><strong>Speech model</strong></div>
-          ${model?.ready ? `<span class="setup-ok" title="Ready" aria-label="Ready">${icon('check')}</span>` : '<button id="set-dl-model" class="btn btn-sm" type="button">Download</button>'}
+        <h2 class="h-serif">Speech &amp; Setup</h2>
+        <div class="field-row" title="${esc(model?.name || 'Parakeet unified offline speech')}">
+          <div class="field-label"><strong>Offline speech model</strong><small>Runs privately on your machine.</small></div>
+          ${model?.ready ? `<span class="badge ok">Ready</span>` : '<button id="set-dl-model" class="btn btn-primary btn-sm" type="button">Download</button>'}
         </div>
+        ${setRow('Setup wizard', 'Revisit mode choice, system permissions, and AI setup.', '<button id="set-run-setup" class="btn btn-sm" type="button">Run setup</button>')}
       </section>
       <section class="settings-card">
         <h2 class="h-serif">Privacy</h2>
-        ${setRow('Save clicks', 'Stores click positions and screen outlines on this computer.', setSwitch('gaze_collect_enabled', 'Save clicks to improve accuracy'))}
+        ${setRow('Save clicks', 'Stores click positions and screen outlines locally on this computer.', setSwitch('gaze_collect_enabled', 'Save clicks to improve accuracy'))}
         ${setRow(
           'History',
           'Removes every action from Activity. This cannot be undone.',
           state.deleteState === 'confirm'
-            ? '<span class="row-gap"><button id="set-del-yes" class="btn btn-danger btn-sm" type="button">Delete</button><button id="set-del-no" class="key" type="button">Cancel</button></span>'
-            : '<button id="set-del" class="key" type="button">Delete</button>',
+            ? '<span class="row-gap"><button id="set-del-yes" class="btn btn-danger btn-sm" type="button">Delete</button><button id="set-del-no" class="btn btn-sm" type="button">Cancel</button></span>'
+            : '<button id="set-del" class="btn btn-sm" type="button">Delete</button>',
         )}
         ${state.note ? `<p class="telemetry" style="margin:4px 0 0">${esc(state.note)}</p>` : ''}
       </section>
@@ -1383,18 +1458,16 @@ function renderSettings(root: HTMLElement, pane: SettingsPane): void {
       el.addEventListener('change', async () => {
         try {
           clearError();
-          const res = await api<UiActionResult>('/v1/ui/action', {
-            method: 'POST',
-            body: { action: 'set_config', arg: { always_on_voice: el.value === 'always' } },
-          });
-          if (res.result?.config) state.config = res.result.config;
-          else state.config['always_on_voice'] = el.value === 'always';
+          await setControlMode(el.value as HandsFreeMode);
           renderSettings(root, pane);
         } catch (err) {
-          showError('Could not change listening', errorMessage(err));
+          showError('Could not change control mode', errorMessage(err));
         }
       }),
     );
+    query<HTMLButtonElement>(root, '#set-run-setup')?.addEventListener('click', () => {
+      void onboarding.open({ reset: true });
+    });
     query<HTMLButtonElement>(root, '#set-del')?.addEventListener('click', () => {
       state.deleteState = 'confirm';
       state.note = '';
