@@ -370,15 +370,15 @@ export class Onboarding {
 
     return `
       <div class="ob-rows">
-        <div class="ob-row${model?.ready ? ' is-granted' : ''}">
+        <div class="ob-row${model?.ready ? ' is-granted' : ''}" data-ob-model-row>
           <span class="ob-dot" aria-hidden="true"></span>
           <span class="ob-row-text">
             <strong>Offline Speech Model</strong>
             <small>${esc(model?.display_name || model?.name || 'Parakeet offline speech recognition')}</small>
           </span>
-          ${modelAction}
+          <span data-ob-model-action>${modelAction}</span>
         </div>
-        ${busy ? `<div class="ob-progress"><span style="width:${pct}%"></span></div>` : ''}
+        <div class="ob-progress" data-ob-progress-wrap ${busy ? '' : 'hidden'}><span data-ob-progress-bar style="width:${pct}%"></span></div>
       </div>
       <div class="ob-section-label">Natural-language AI provider</div>
       ${llmHtml}`;
@@ -446,11 +446,38 @@ export class Onboarding {
     }
   }
 
+  private _patchModelProgress(doc: SetupDocument): void {
+    if (!this.card) return;
+    const model = doc.model;
+    const job = model?.job;
+    const busy = Boolean(job && (job.state === 'downloading' || job.state === 'verifying'));
+    const pct = Math.max(0, Math.min(100, Math.round(job?.percent ?? 0)));
+    const row = query<HTMLElement>(this.card, '[data-ob-model-row]');
+    const actionWrap = query<HTMLElement>(this.card, '[data-ob-model-action]');
+    const progWrap = query<HTMLElement>(this.card, '[data-ob-progress-wrap]');
+    const progBar = query<HTMLElement>(this.card, '[data-ob-progress-bar]');
+    if (row) row.classList.toggle('is-granted', Boolean(model?.ready));
+    if (progWrap) progWrap.hidden = !busy;
+    if (progBar) progBar.style.width = `${pct}%`;
+    if (actionWrap) {
+      if (model?.ready) {
+        actionWrap.innerHTML = '<span class="ob-row-state is-ok">Ready offline</span>';
+      } else if (busy) {
+        actionWrap.innerHTML = `<span class="ob-row-state">${job?.state === 'verifying' ? 'Verifying...' : `${pct}%`}</span>`;
+      } else {
+        actionWrap.innerHTML = '<button class="ob-row-action is-primary" type="button" data-ob-dl-model>Download</button>';
+        query<HTMLButtonElement>(actionWrap, '[data-ob-dl-model]')?.addEventListener('click', () => {
+          void this._downloadModel();
+        });
+      }
+    }
+  }
+
   private async _downloadModel(): Promise<void> {
     this.error = '';
     try {
       await api('/v1/ui/action', { method: 'POST', body: { action: 'models_download' } });
-      await this._refresh(true);
+      await this._refresh(false);
     } catch (err) {
       this.error = err instanceof Error ? err.message : String(err);
       if (this.doc) this._render(this.doc.current, { first: true });
@@ -540,6 +567,11 @@ export class Onboarding {
     }
     const nextRowSig = rowSignature(doc.permissions ?? []);
     const nextModelSig = this._modelSignature();
+    if (doc.current.kind === 'ai' && !force && nextModelSig !== this.modelSig && this.card) {
+      this.modelSig = nextModelSig;
+      this._patchModelProgress(doc);
+      return;
+    }
     if (force || nextRowSig !== this.rowSig || nextModelSig !== this.modelSig) {
       this._render(doc.current, { first: true });
     }

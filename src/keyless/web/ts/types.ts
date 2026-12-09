@@ -375,12 +375,21 @@ export interface ModelsResponse {
 
 // ---- LLM providers -----------------------------------------------------
 
+export interface LlmPresetInfo {
+  id: string;
+  name: string;
+  local: boolean;
+  default_model: string;
+}
+
 export interface LlmProvider {
   id: string;
   name: string;
   kind: string;
   description: string;
   ready: boolean;
+  needs_api_key?: boolean;
+  has_api_key?: boolean;
   patch: Partial<AppConfig>;
 }
 
@@ -388,8 +397,11 @@ export interface LlmProviders {
   active_id: string;
   active_model: string;
   active_effort: string;
+  active_preset?: string;
+  keyring_available?: boolean;
   recommended_id: string;
   providers: LlmProvider[];
+  presets?: LlmPresetInfo[];
   config?: AppConfig;
 }
 

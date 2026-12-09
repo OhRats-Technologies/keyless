@@ -1,4 +1,4 @@
-"""LLM/ACP provider settings: cached probes over the provider catalog."""
+"""LLM/ACP provider settings: cached probes, model pinning, and OS keychain API keys."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from typing import Any
 
 from keyless.config.schema import AppConfig
 from keyless.models.providers.catalog import provider_options, provider_summary
+from keyless.models.providers.secrets import set_secret
 
 
 class LlmMixin:
@@ -33,18 +34,12 @@ class LlmMixin:
         return out
 
     def llm_provider_options(self, preset_id: str, *, force: bool = False) -> dict[str, Any]:
-        """Probe available models and reasoning effort levels for the selected provider.
-
-        Always returns a JSON-serialisable options document; probe failures
-        land in ``error`` with empty option lists, never as a raised exception.
-        Concurrent requests for the same preset share one probe.
-        """
+        """Probe available models and reasoning effort levels for the selected provider."""
         if not force:
             cached = self._llm_options_cache.get(preset_id)
             if cached is not None:
                 return dict(cached)
         with self._llm_options_lock(preset_id):
-            # Another request may have completed the probe while we waited.
             if not force:
                 cached = self._llm_options_cache.get(preset_id)
                 if cached is not None:
@@ -63,8 +58,12 @@ class LlmMixin:
         *,
         model: str | None = None,
         reasoning_effort: str | None = None,
+        preset: str | None = None,
+        api_key: str | None = None,
     ) -> dict[str, Any]:
         cfg = AppConfig.load(self.paths.settings_path)
+        if preset is not None and str(preset).strip():
+            cfg.llm_preset = str(preset).strip()
         prov = cfg.llm_provider if cfg.llm_provider != "auto" else cfg.llm_backend
         if model is not None:
             clean = str(model).strip()
@@ -76,6 +75,11 @@ class LlmMixin:
                 cfg.llm_model = clean
         if reasoning_effort is not None:
             cfg.llm_reasoning_effort = str(reasoning_effort).strip() or "low"
+        if api_key is not None:
+            secret_id = "gemini" if prov == "gemini" else (cfg.llm_preset or "openai")
+            set_secret(secret_id, str(api_key).strip())
+            self._llm_options_cache.pop(prov, None)
+            self._llm_options_cache.pop(secret_id, None)
         cfg.save(self.paths.settings_path)
         out = self.llm_providers_summary()
         out["config"] = asdict(cfg)

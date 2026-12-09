@@ -1230,9 +1230,14 @@ function renderLlmSettingsPane(): string {
     active_id: 'auto',
     active_model: '',
     active_effort: 'low',
+    active_preset: 'openai',
+    keyring_available: true,
+    recommended_id: 'ollama',
     providers: [],
+    presets: [],
   };
   const providers = llm.providers || [];
+  const activeProv = providers.find((p) => p.id === llm.active_id);
   const opts = state.llmOptions && state.llmOptions.id === llm.active_id ? state.llmOptions : null;
   const models = opts?.models ?? [];
   const efforts =
@@ -1245,29 +1250,56 @@ function renderLlmSettingsPane(): string {
         ];
   const curModel = llm.active_model || opts?.current_model || '';
   const curEffort = llm.active_effort || opts?.current_effort || 'low';
+  const hasCurInList = Boolean(curModel && models.some((m) => m.value === curModel));
+  const needsKey = Boolean(activeProv?.needs_api_key || llm.active_id === 'gemini');
+  const hasKey = Boolean(activeProv?.has_api_key);
+  const keyAvail = llm.keyring_available !== false;
 
   let modelControl = '';
   if (state.llmOptionsLoading) {
-    modelControl = '<span class="telemetry">Loading</span>';
-  } else if (models.length > 0 && models.length <= 40) {
-    modelControl = `
-      <select id="llm-model-select" aria-label="Model" style="min-width:240px;">
-        <option value="">Default${opts?.current_model ? ` (${esc(opts.current_model)})` : ''}</option>
-        ${models.map((m) => `<option value="${esc(m.value)}" ${m.value === curModel ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}
-      </select>
-    `;
+    modelControl = '<span class="telemetry">Loading models…</span>';
   } else {
+    const selectHtml = models.length
+      ? `<select id="llm-model-select" aria-label="Model" style="min-width:240px;">
+          ${!curModel ? '<option value="" selected>Provider default</option>' : ''}
+          ${curModel && !hasCurInList ? `<option value="${esc(curModel)}" selected>${esc(curModel)} (custom)</option>` : ''}
+          ${models.map((m) => `<option value="${esc(m.value)}" ${m.value === curModel ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}
+        </select>`
+      : '';
     modelControl = `
-      <input id="llm-model-select" list="llm-model-datalist" type="text" aria-label="Model" placeholder="Search models" value="${esc(curModel)}" style="min-width:280px;">
-      <datalist id="llm-model-datalist">
-        ${models.map((m) => `<option value="${esc(m.value)}">${esc(m.name)}</option>`).join('')}
-      </datalist>
+      ${selectHtml}
+      <input id="llm-model-custom" type="text" aria-label="Custom model ID" placeholder="Or type model ID (e.g. gemini-2.5-flash)" value="${esc(curModel)}" style="min-width:220px;">
+      <button id="llm-model-save" class="btn btn-sm" type="button">Apply</button>
     `;
   }
 
+  const presetRow =
+    llm.active_id === 'openai_compat' && (llm.presets?.length ?? 0) > 0
+      ? `<div class="field-row">
+          <div class="field-label"><strong>API preset</strong><small>Endpoint compatible with OpenAI chat completions.</small></div>
+          <select id="llm-preset-select" aria-label="API preset" style="min-width:220px;">
+            ${(llm.presets || []).map((pr) => `<option value="${esc(pr.id)}" ${pr.id === llm.active_preset ? 'selected' : ''}>${esc(pr.name)}</option>`).join('')}
+          </select>
+        </div>`
+      : '';
+
+  const apiKeyRow = needsKey
+    ? `<div class="field-row">
+        <div class="field-label">
+          <strong>API key</strong>
+          <small>${hasKey ? 'Stored in your OS keychain (or environment). Enter a new key to replace it.' : 'Stored securely in your OS keychain — never written to settings.json.'}</small>
+        </div>
+        <div class="row-gap">
+          ${hasKey ? '<span class="badge ok">Saved</span>' : ''}
+          <input id="llm-api-key" type="password" autocomplete="off" aria-label="API key" placeholder="${keyAvail ? 'Paste API key…' : 'OS keychain unavailable'}" ${keyAvail ? '' : 'disabled'} style="min-width:220px;">
+          <button id="llm-save-key" class="btn btn-primary btn-sm" type="button" ${keyAvail ? '' : 'disabled'}>Save key</button>
+        </div>
+      </div>`
+    : '';
+
   return `
     <section class="settings-card">
-      <h2 class="h-serif">Agent</h2>
+      <h2 class="h-serif">AI Provider</h2>
       <div class="provider-grid">
         <button class="provider-card ${llm.active_id === 'auto' ? 'selected' : ''}" data-llm-select="auto" type="button">
           <div class="provider-card-head"><strong>Automatic</strong></div>
@@ -1287,8 +1319,10 @@ function renderLlmSettingsPane(): string {
           )
           .join('')}
       </div>
-      <div class="field-row" title="Pin the model used for voice commands.">
-        <div class="field-label"><strong>Model</strong></div>
+      ${presetRow}
+      ${apiKeyRow}
+      <div class="field-row" title="Pin the exact model used for natural-language routing.">
+        <div class="field-label"><strong>Model</strong><small>Pick a detected model or enter any exact model ID.</small></div>
         <div class="row-gap">
           ${modelControl}
           <button id="llm-refresh-models" class="icon-key" type="button" aria-label="Refresh models" title="Refresh models" ${state.llmOptionsLoading ? 'disabled aria-busy="true"' : ''}>${icon('reset')}</button>
@@ -1447,6 +1481,76 @@ function renderSettings(root: HTMLElement, pane: SettingsPane): void {
           showError('Could not set reasoning effort', errorMessage(err));
         }
       });
+    });
+    const customInput = query<HTMLInputElement>(root, '#llm-model-custom');
+    const applyCustomModel = async (): Promise<void> => {
+      const val = (customInput?.value ?? '').trim();
+      if (!val) return;
+      try {
+        clearError();
+        const res = await api<LlmProviders & { config?: AppConfig }>('/v1/llm/configure', {
+          method: 'POST',
+          body: { model: val },
+        });
+        state.llmProviders = res;
+        if (res.config) state.config = res.config;
+        renderSettings(root, pane);
+      } catch (err) {
+        showError('Could not set model', errorMessage(err));
+      }
+    };
+    query<HTMLButtonElement>(root, '#llm-model-save')?.addEventListener('click', () => void applyCustomModel());
+    customInput?.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        void applyCustomModel();
+      }
+    });
+    const presetSel = query<HTMLSelectElement>(root, '#llm-preset-select');
+    presetSel?.addEventListener('change', async () => {
+      try {
+        clearError();
+        const res = await api<LlmProviders & { config?: AppConfig }>('/v1/llm/configure', {
+          method: 'POST',
+          body: { preset: presetSel.value },
+        });
+        state.llmProviders = res;
+        if (res.config) state.config = res.config;
+        renderSettings(root, pane);
+        void loadLlmOptions(res.active_id, { force: true });
+      } catch (err) {
+        showError('Could not switch API preset', errorMessage(err));
+      }
+    });
+    const keyInput = query<HTMLInputElement>(root, '#llm-api-key');
+    const saveKeyBtn = query<HTMLButtonElement>(root, '#llm-save-key');
+    const saveApiKey = async (): Promise<void> => {
+      const key = (keyInput?.value ?? '').trim();
+      if (!key) return;
+      try {
+        clearError();
+        if (saveKeyBtn) saveKeyBtn.disabled = true;
+        const res = await api<LlmProviders & { config?: AppConfig }>('/v1/llm/configure', {
+          method: 'POST',
+          body: { api_key: key },
+        });
+        state.llmProviders = res;
+        if (res.config) state.config = res.config;
+        state.note = 'API key saved in OS keychain.';
+        renderSettings(root, pane);
+        void loadLlmOptions(res.active_id, { force: true });
+      } catch (err) {
+        showError('Could not save API key', errorMessage(err));
+      } finally {
+        if (saveKeyBtn) saveKeyBtn.disabled = false;
+      }
+    };
+    saveKeyBtn?.addEventListener('click', () => void saveApiKey());
+    keyInput?.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        void saveApiKey();
+      }
     });
     const refBtn = query<HTMLButtonElement>(root, '#llm-refresh-models');
     if (refBtn && state.llmProviders) {

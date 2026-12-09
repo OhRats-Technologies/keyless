@@ -14,7 +14,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from keyless.config.presets import get_preset
+from keyless.config.presets import get_preset, load_presets
 from keyless.config.schema import AppConfig
 from keyless.models.providers.acp_client import AcpClient
 from keyless.models.providers.acp_registry import (
@@ -22,6 +22,7 @@ from keyless.models.providers.acp_registry import (
     resolve_agent_binary,
 )
 from keyless.models.providers.ollama import OllamaProvider
+from keyless.models.providers.secrets import keyring_available, resolve_api_key
 
 # Curated ACP entries shown in the provider picker, in display order.
 _ACP_CHOICES: tuple[tuple[str, str, str, str], ...] = (
@@ -37,13 +38,18 @@ _FALLBACK_EFFORTS: tuple[dict[str, str], ...] = (
 )
 
 _FALLBACK_MODELS: tuple[dict[str, str], ...] = (
+    {"value": "gpt-4o-mini", "name": "GPT-4o mini"},
     {"value": "gpt-4.1-mini", "name": "GPT-4.1 mini"},
     {"value": "gpt-4.1", "name": "GPT-4.1"},
 )
 
 _GEMINI_MODELS: tuple[dict[str, str], ...] = (
     {"value": "gemini-2.5-flash", "name": "Gemini 2.5 Flash"},
+    {"value": "gemini-2.5-flash-lite", "name": "Gemini 2.5 Flash-Lite"},
     {"value": "gemini-2.5-pro", "name": "Gemini 2.5 Pro"},
+    {"value": "gemini-2.0-flash", "name": "Gemini 2.0 Flash"},
+    {"value": "gemini-3-flash-preview", "name": "Gemini 3 Flash (Preview)"},
+    {"value": "gemini-3.1-pro-preview", "name": "Gemini 3.1 Pro (Preview)"},
 )
 
 
@@ -78,6 +84,8 @@ def _acp_choices(config: AppConfig) -> list[dict[str, Any]]:
                 "kind": "ACP Agent",
                 "description": description,
                 "ready": ready,
+                "needs_api_key": False,
+                "has_api_key": False,
                 "patch": {
                     "llm_provider": "acp",
                     "llm_backend": "acp",
@@ -88,24 +96,24 @@ def _acp_choices(config: AppConfig) -> list[dict[str, Any]]:
     return choices
 
 
-def _compat_status(config: AppConfig) -> tuple[str, bool]:
+def _compat_status(config: AppConfig) -> tuple[str, bool, bool]:
     preset = get_preset(config.llm_preset or "openai")
     if preset.local:
         parsed = urlparse(preset.base_url)
         host = parsed.hostname or "127.0.0.1"
         port = parsed.port or (443 if parsed.scheme == "https" else 80)
-        return "Local LLM", _reachable(host, port)
-    ready = bool(
-        os.environ.get("OPENAI_API_KEY") or os.environ.get("OPENROUTER_API_KEY")
-    )
-    return "Cloud API", ready
+        return "Local LLM", _reachable(host, port), False
+    has_key = bool(resolve_api_key(preset.id, preset.api_key_env))
+    return "Cloud API", has_key, has_key
 
 
 def provider_summary(config: AppConfig) -> dict[str, Any]:
     """The picker document: every known provider, its readiness, and the active one."""
     ollama_up = _reachable("127.0.0.1", 11434) or resolve_agent_binary("ollama") is not None
     lmstudio_up = _reachable("127.0.0.1", 1234)
-    compat_kind, compat_ready = _compat_status(config)
+    gemini_has_key = bool(resolve_api_key("gemini", "GEMINI_API_KEY"))
+    compat_kind, compat_ready, compat_has_key = _compat_status(config)
+    compat_preset = get_preset(config.llm_preset or "openai")
 
     candidates = [
         *_acp_choices(config),
@@ -115,6 +123,8 @@ def provider_summary(config: AppConfig) -> dict[str, Any]:
             "kind": "Local LLM",
             "description": f"Offline local inference ({config.ollama_model})",
             "ready": ollama_up,
+            "needs_api_key": False,
+            "has_api_key": False,
             "patch": {"llm_provider": "ollama", "llm_backend": "ollama"},
         },
         {
@@ -127,6 +137,8 @@ def provider_summary(config: AppConfig) -> dict[str, Any]:
                 else "Local server on 127.0.0.1:1234"
             ),
             "ready": lmstudio_up,
+            "needs_api_key": False,
+            "has_api_key": False,
             "patch": {
                 "llm_provider": "openai_compat",
                 "llm_backend": "openai_compat",
@@ -138,7 +150,9 @@ def provider_summary(config: AppConfig) -> dict[str, Any]:
             "name": "Gemini API",
             "kind": "Cloud API",
             "description": f"Direct Google API ({config.gemini_model})",
-            "ready": bool(os.environ.get("GEMINI_API_KEY")),
+            "ready": gemini_has_key,
+            "needs_api_key": True,
+            "has_api_key": gemini_has_key,
             "patch": {
                 "llm_provider": "gemini",
                 "llm_backend": "gemini",
@@ -151,6 +165,8 @@ def provider_summary(config: AppConfig) -> dict[str, Any]:
             "kind": compat_kind,
             "description": f"OpenAI-compatible endpoint ({config.llm_preset})",
             "ready": compat_ready,
+            "needs_api_key": not compat_preset.local,
+            "has_api_key": compat_has_key,
             "patch": {"llm_provider": "openai_compat", "llm_backend": "openai_compat"},
         },
     ]
@@ -164,12 +180,19 @@ def provider_summary(config: AppConfig) -> dict[str, Any]:
         if active_id == "gemini"
         else (config.llm_model or "")
     )
+    presets = [
+        {"id": p.id, "name": p.name, "local": p.local, "default_model": p.default_model}
+        for p in load_presets()
+    ]
     return {
         "active_id": active_id,
         "active_model": active_model,
         "active_effort": config.llm_reasoning_effort or "low",
+        "active_preset": config.llm_preset or "openai",
+        "keyring_available": keyring_available(),
         "recommended_id": recommended,
         "providers": candidates,
+        "presets": presets,
     }
 
 
@@ -235,6 +258,44 @@ def _local_models(base_url: str, *, timeout: float = 2.0) -> list[dict[str, str]
     return _openai_model_list(response.json())
 
 
+def _gemini_models(api_key: str | None, *, timeout: float = 3.0) -> list[dict[str, str]]:
+    """Fetch live Gemini generateContent models when a key is configured; merge with curated defaults."""
+    merged: list[dict[str, str]] = []
+    seen: set[str] = set()
+    if api_key:
+        try:
+            response = httpx.get(
+                "https://generativelanguage.googleapis.com/v1beta/models",
+                params={"key": api_key, "pageSize": "100"},
+                timeout=timeout,
+            )
+            if response.status_code == 200:
+                for item in response.json().get("models") or []:
+                    if not isinstance(item, dict):
+                        continue
+                    methods = item.get("supportedGenerationMethods") or []
+                    if "generateContent" not in methods:
+                        continue
+                    raw_name = str(item.get("name") or "")
+                    model_id = raw_name.removeprefix("models/").strip()
+                    if not model_id or "gemini" not in model_id.lower():
+                        continue
+                    if any(skip in model_id.lower() for skip in ("embedding", "aqa", "imagen", "veo", "tts")):
+                        continue
+                    if model_id in seen:
+                        continue
+                    seen.add(model_id)
+                    display = str(item.get("displayName") or model_id).strip()
+                    merged.append({"value": model_id, "name": f"{display} ({model_id})" if display != model_id else model_id})
+        except Exception:
+            pass
+    for item in _GEMINI_MODELS:
+        if item["value"] not in seen:
+            seen.add(item["value"])
+            merged.append(dict(item))
+    return merged
+
+
 def provider_options(preset_id: str, config: AppConfig) -> dict[str, Any]:
     """Probe one picker entry for models and reasoning efforts; never raises."""
     models: list[dict[str, str]] = []
@@ -261,7 +322,7 @@ def provider_options(preset_id: str, config: AppConfig) -> dict[str, Any]:
             error = f"LM Studio not reachable on 127.0.0.1:1234 ({exc})"
     elif preset_id == "gemini":
         current_model = config.gemini_model
-        models = list(_GEMINI_MODELS)
+        models = _gemini_models(resolve_api_key("gemini", "GEMINI_API_KEY"))
     else:
         current_model = config.llm_model
         preset = get_preset(config.llm_preset or "openai")

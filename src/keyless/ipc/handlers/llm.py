@@ -108,11 +108,13 @@ def configure(request: Request) -> dict[str, object]:
                 if "reasoning_effort" in payload
                 else None
             ),
+            preset=payload.get("preset") if "preset" in payload else None,
+            api_key=payload.get("api_key") if "api_key" in payload else None,
         )
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RuntimeError) as exc:
         return tagged(
             manager.llm_providers_summary(),
             Outcome.INVALID_REQUEST,
-            detail="That model setting is not valid.",
+            detail=str(exc) or "That model setting is not valid.",
         )
     return tagged(result, Outcome.OK)

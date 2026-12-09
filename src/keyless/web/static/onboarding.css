@@ -1,13 +1,13 @@
 /* Keyless 5-step guided onboarding: clean modern dark desktop wizard. */
 .ob {
-  --ob-bg: #0b0d12;
-  --ob-surface: #131720;
-  --ob-surface-2: #191f2c;
-  --ob-ink: #f3f5f8;
-  --ob-dim: #9aa4b5;
-  --ob-line: rgba(255, 255, 255, 0.09);
-  --ob-accent: #34d399;
-  --ob-accent-strong: #10b981;
+  --ob-bg: #141415;
+  --ob-surface: #1c1c1e;
+  --ob-surface-2: #252528;
+  --ob-ink: #f2f0ea;
+  --ob-dim: #928f87;
+  --ob-line: #2c2c30;
+  --ob-accent: #3fb975;
+  --ob-accent-strong: #3fb975;
   --ob-spring: cubic-bezier(0.2, 0.9, 0.25, 1.04);
   position: fixed;
   inset: 0;
@@ -82,7 +82,7 @@
   padding: 36px 34px 30px;
   border: 1px solid var(--ob-line);
   border-radius: 22px;
-  background: rgba(19, 23, 32, 0.88);
+  background: #1c1c1e;
   backdrop-filter: blur(18px);
   box-shadow: 0 28px 60px -24px rgba(0, 0, 0, 0.85);
   text-align: center;
@@ -145,7 +145,7 @@
   cursor: pointer;
   transition: border-color 160ms ease, background-color 160ms ease, transform 120ms ease;
 }
-.ob-mode-card:hover { border-color: rgba(255, 255, 255, 0.2); background: #202738; }
+.ob-mode-card:hover { border-color: rgba(255, 255, 255, 0.2); background: #2d2d31; }
 .ob-mode-card.selected {
   border-color: var(--ob-accent);
   background: rgba(16, 185, 129, 0.11);
@@ -186,7 +186,7 @@
   padding: 0 14px;
   border: 1px solid var(--ob-line);
   border-radius: 9px;
-  background: #232b3d;
+  background: #2d2d31;
   color: var(--ob-ink);
   font: 600 0.84rem var(--or-font-sans);
   cursor: pointer;

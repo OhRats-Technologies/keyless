@@ -1154,15 +1154,15 @@ class Onboarding {
           </button>`).join("")}</div>` : '<p class="ob-row-sub">Configure an AI provider anytime in Settings → AI.</p>';
     return `
       <div class="ob-rows">
-        <div class="ob-row${model?.ready ? " is-granted" : ""}">
+        <div class="ob-row${model?.ready ? " is-granted" : ""}" data-ob-model-row>
           <span class="ob-dot" aria-hidden="true"></span>
           <span class="ob-row-text">
             <strong>Offline Speech Model</strong>
             <small>${esc3(model?.display_name || model?.name || "Parakeet offline speech recognition")}</small>
           </span>
-          ${modelAction}
+          <span data-ob-model-action>${modelAction}</span>
         </div>
-        ${busy ? `<div class="ob-progress"><span style="width:${pct}%"></span></div>` : ""}
+        <div class="ob-progress" data-ob-progress-wrap ${busy ? "" : "hidden"}><span data-ob-progress-bar style="width:${pct}%"></span></div>
       </div>
       <div class="ob-section-label">Natural-language AI provider</div>
       ${llmHtml}`;
@@ -1235,11 +1235,41 @@ class Onboarding {
         this._render(this.doc.current, { first: true });
     }
   }
+  _patchModelProgress(doc) {
+    if (!this.card)
+      return;
+    const model = doc.model;
+    const job = model?.job;
+    const busy = Boolean(job && (job.state === "downloading" || job.state === "verifying"));
+    const pct = Math.max(0, Math.min(100, Math.round(job?.percent ?? 0)));
+    const row = query2(this.card, "[data-ob-model-row]");
+    const actionWrap = query2(this.card, "[data-ob-model-action]");
+    const progWrap = query2(this.card, "[data-ob-progress-wrap]");
+    const progBar = query2(this.card, "[data-ob-progress-bar]");
+    if (row)
+      row.classList.toggle("is-granted", Boolean(model?.ready));
+    if (progWrap)
+      progWrap.hidden = !busy;
+    if (progBar)
+      progBar.style.width = `${pct}%`;
+    if (actionWrap) {
+      if (model?.ready) {
+        actionWrap.innerHTML = '<span class="ob-row-state is-ok">Ready offline</span>';
+      } else if (busy) {
+        actionWrap.innerHTML = `<span class="ob-row-state">${job?.state === "verifying" ? "Verifying..." : `${pct}%`}</span>`;
+      } else {
+        actionWrap.innerHTML = '<button class="ob-row-action is-primary" type="button" data-ob-dl-model>Download</button>';
+        query2(actionWrap, "[data-ob-dl-model]")?.addEventListener("click", () => {
+          this._downloadModel();
+        });
+      }
+    }
+  }
   async _downloadModel() {
     this.error = "";
     try {
       await api2("/v1/ui/action", { method: "POST", body: { action: "models_download" } });
-      await this._refresh(true);
+      await this._refresh(false);
     } catch (err) {
       this.error = err instanceof Error ? err.message : String(err);
       if (this.doc)
@@ -1336,6 +1366,11 @@ class Onboarding {
     }
     const nextRowSig = rowSignature(doc.permissions ?? []);
     const nextModelSig = this._modelSignature();
+    if (doc.current.kind === "ai" && !force && nextModelSig !== this.modelSig && this.card) {
+      this.modelSig = nextModelSig;
+      this._patchModelProgress(doc);
+      return;
+    }
     if (force || nextRowSig !== this.rowSig || nextModelSig !== this.modelSig) {
       this._render(doc.current, { first: true });
     }
@@ -2763,9 +2798,14 @@ function renderLlmSettingsPane() {
     active_id: "auto",
     active_model: "",
     active_effort: "low",
-    providers: []
+    active_preset: "openai",
+    keyring_available: true,
+    recommended_id: "ollama",
+    providers: [],
+    presets: []
   };
   const providers = llm.providers || [];
+  const activeProv = providers.find((p) => p.id === llm.active_id);
   const opts = state.llmOptions && state.llmOptions.id === llm.active_id ? state.llmOptions : null;
   const models = opts?.models ?? [];
   const efforts = opts?.efforts && opts.efforts.length ? opts.efforts : [
@@ -2775,27 +2815,45 @@ function renderLlmSettingsPane() {
   ];
   const curModel = llm.active_model || opts?.current_model || "";
   const curEffort = llm.active_effort || opts?.current_effort || "low";
+  const hasCurInList = Boolean(curModel && models.some((m) => m.value === curModel));
+  const needsKey = Boolean(activeProv?.needs_api_key || llm.active_id === "gemini");
+  const hasKey = Boolean(activeProv?.has_api_key);
+  const keyAvail = llm.keyring_available !== false;
   let modelControl = "";
   if (state.llmOptionsLoading) {
-    modelControl = '<span class="telemetry">Loading</span>';
-  } else if (models.length > 0 && models.length <= 40) {
-    modelControl = `
-      <select id="llm-model-select" aria-label="Model" style="min-width:240px;">
-        <option value="">Default${opts?.current_model ? ` (${esc4(opts.current_model)})` : ""}</option>
-        ${models.map((m) => `<option value="${esc4(m.value)}" ${m.value === curModel ? "selected" : ""}>${esc4(m.name)}</option>`).join("")}
-      </select>
-    `;
+    modelControl = '<span class="telemetry">Loading models…</span>';
   } else {
+    const selectHtml = models.length ? `<select id="llm-model-select" aria-label="Model" style="min-width:240px;">
+          ${!curModel ? '<option value="" selected>Provider default</option>' : ""}
+          ${curModel && !hasCurInList ? `<option value="${esc4(curModel)}" selected>${esc4(curModel)} (custom)</option>` : ""}
+          ${models.map((m) => `<option value="${esc4(m.value)}" ${m.value === curModel ? "selected" : ""}>${esc4(m.name)}</option>`).join("")}
+        </select>` : "";
     modelControl = `
-      <input id="llm-model-select" list="llm-model-datalist" type="text" aria-label="Model" placeholder="Search models" value="${esc4(curModel)}" style="min-width:280px;">
-      <datalist id="llm-model-datalist">
-        ${models.map((m) => `<option value="${esc4(m.value)}">${esc4(m.name)}</option>`).join("")}
-      </datalist>
+      ${selectHtml}
+      <input id="llm-model-custom" type="text" aria-label="Custom model ID" placeholder="Or type model ID (e.g. gemini-2.5-flash)" value="${esc4(curModel)}" style="min-width:220px;">
+      <button id="llm-model-save" class="btn btn-sm" type="button">Apply</button>
     `;
   }
+  const presetRow = llm.active_id === "openai_compat" && (llm.presets?.length ?? 0) > 0 ? `<div class="field-row">
+          <div class="field-label"><strong>API preset</strong><small>Endpoint compatible with OpenAI chat completions.</small></div>
+          <select id="llm-preset-select" aria-label="API preset" style="min-width:220px;">
+            ${(llm.presets || []).map((pr) => `<option value="${esc4(pr.id)}" ${pr.id === llm.active_preset ? "selected" : ""}>${esc4(pr.name)}</option>`).join("")}
+          </select>
+        </div>` : "";
+  const apiKeyRow = needsKey ? `<div class="field-row">
+        <div class="field-label">
+          <strong>API key</strong>
+          <small>${hasKey ? "Stored in your OS keychain (or environment). Enter a new key to replace it." : "Stored securely in your OS keychain — never written to settings.json."}</small>
+        </div>
+        <div class="row-gap">
+          ${hasKey ? '<span class="badge ok">Saved</span>' : ""}
+          <input id="llm-api-key" type="password" autocomplete="off" aria-label="API key" placeholder="${keyAvail ? "Paste API key…" : "OS keychain unavailable"}" ${keyAvail ? "" : "disabled"} style="min-width:220px;">
+          <button id="llm-save-key" class="btn btn-primary btn-sm" type="button" ${keyAvail ? "" : "disabled"}>Save key</button>
+        </div>
+      </div>` : "";
   return `
     <section class="settings-card">
-      <h2 class="h-serif">Agent</h2>
+      <h2 class="h-serif">AI Provider</h2>
       <div class="provider-grid">
         <button class="provider-card ${llm.active_id === "auto" ? "selected" : ""}" data-llm-select="auto" type="button">
           <div class="provider-card-head"><strong>Automatic</strong></div>
@@ -2811,8 +2869,10 @@ function renderLlmSettingsPane() {
           </button>
         `).join("")}
       </div>
-      <div class="field-row" title="Pin the model used for voice commands.">
-        <div class="field-label"><strong>Model</strong></div>
+      ${presetRow}
+      ${apiKeyRow}
+      <div class="field-row" title="Pin the exact model used for natural-language routing.">
+        <div class="field-label"><strong>Model</strong><small>Pick a detected model or enter any exact model ID.</small></div>
         <div class="row-gap">
           ${modelControl}
           <button id="llm-refresh-models" class="icon-key" type="button" aria-label="Refresh models" title="Refresh models" ${state.llmOptionsLoading ? 'disabled aria-busy="true"' : ""}>${icon("reset")}</button>
@@ -2949,6 +3009,83 @@ function renderSettings(root, pane) {
           showError("Could not set reasoning effort", errorMessage(err));
         }
       });
+    });
+    const customInput = query3(root, "#llm-model-custom");
+    const applyCustomModel = async () => {
+      const val = (customInput?.value ?? "").trim();
+      if (!val)
+        return;
+      try {
+        clearError();
+        const res = await api3("/v1/llm/configure", {
+          method: "POST",
+          body: { model: val }
+        });
+        state.llmProviders = res;
+        if (res.config)
+          state.config = res.config;
+        renderSettings(root, pane);
+      } catch (err) {
+        showError("Could not set model", errorMessage(err));
+      }
+    };
+    query3(root, "#llm-model-save")?.addEventListener("click", () => void applyCustomModel());
+    customInput?.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        applyCustomModel();
+      }
+    });
+    const presetSel = query3(root, "#llm-preset-select");
+    presetSel?.addEventListener("change", async () => {
+      try {
+        clearError();
+        const res = await api3("/v1/llm/configure", {
+          method: "POST",
+          body: { preset: presetSel.value }
+        });
+        state.llmProviders = res;
+        if (res.config)
+          state.config = res.config;
+        renderSettings(root, pane);
+        loadLlmOptions(res.active_id, { force: true });
+      } catch (err) {
+        showError("Could not switch API preset", errorMessage(err));
+      }
+    });
+    const keyInput = query3(root, "#llm-api-key");
+    const saveKeyBtn = query3(root, "#llm-save-key");
+    const saveApiKey = async () => {
+      const key = (keyInput?.value ?? "").trim();
+      if (!key)
+        return;
+      try {
+        clearError();
+        if (saveKeyBtn)
+          saveKeyBtn.disabled = true;
+        const res = await api3("/v1/llm/configure", {
+          method: "POST",
+          body: { api_key: key }
+        });
+        state.llmProviders = res;
+        if (res.config)
+          state.config = res.config;
+        state.note = "API key saved in OS keychain.";
+        renderSettings(root, pane);
+        loadLlmOptions(res.active_id, { force: true });
+      } catch (err) {
+        showError("Could not save API key", errorMessage(err));
+      } finally {
+        if (saveKeyBtn)
+          saveKeyBtn.disabled = false;
+      }
+    };
+    saveKeyBtn?.addEventListener("click", () => void saveApiKey());
+    keyInput?.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        saveApiKey();
+      }
     });
     const refBtn = query3(root, "#llm-refresh-models");
     if (refBtn && state.llmProviders) {
