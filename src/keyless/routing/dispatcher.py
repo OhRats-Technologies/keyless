@@ -262,6 +262,7 @@ class VoiceCommandRouter:
         *,
         button: str = "left",
         text_to_type: str = "",
+        expected_target: str = "",
         raw: str = "",
         snapshot: ScreenStateSnapshot | None = None,
     ) -> DispatchResult | None:
@@ -269,9 +270,30 @@ class VoiceCommandRouter:
             return None
         el = snapshot.ui_elements[element_id - 1]
         label = str(el.get("label") or "element")
+        role = str(el.get("role") or "").strip().lower()
         dom_id = el.get("dom_id")
         node_id = str(el.get("node_id") or "")
         tx, ty = el.get("x"), el.get("y")
+
+        # Guard against the LLM picking a stale/unrelated element_id (e.g. #1 window frame "Keyless")
+        # when the user asked for a different spoken target; fall through to OCR/VLM targeting.
+        if expected_target and label:
+            from rapidfuzz import fuzz
+
+            exp_l = expected_target.strip().lower()
+            lbl_l = label.strip().lower()
+            if (
+                exp_l not in lbl_l
+                and lbl_l not in exp_l
+                and max(fuzz.partial_ratio(exp_l, lbl_l), fuzz.token_set_ratio(exp_l, lbl_l)) < 55
+            ):
+                logger.info(
+                    "Ignoring mismatched element_id=%d (%r) for requested target %r; falling back to targeting.",
+                    element_id,
+                    label,
+                    expected_target,
+                )
+                return None
 
         # 1. Browser DOM element
         if (
@@ -300,9 +322,10 @@ class VoiceCommandRouter:
                     payload={"target": label, "x": hx, "y": hy, "element_id": element_id},
                 )
 
-        # 2. Native accessibility node invoke (left click)
+        # 2. Native accessibility node invoke (left click on interactive roles only)
+        _container_roles = {"frame", "window", "application", "panel", "filler", "document frame", "scroll pane"}
         desktop_ax = getattr(self.targeting, "desktop_atspi", None) if self.targeting is not None else None
-        if node_id and desktop_ax is not None and button == "left" and not text_to_type:
+        if node_id and role not in _container_roles and desktop_ax is not None and button == "left" and not text_to_type:
             invoke = getattr(desktop_ax, "invoke", None) or getattr(desktop_ax, "_invoke", None)
             if callable(invoke):
                 try:
@@ -400,7 +423,11 @@ class VoiceCommandRouter:
         if intent == "click_target":
             if element_id is not None:
                 direct = self._execute_element_by_id(
-                    element_id, button=button, raw=raw, snapshot=snapshot
+                    element_id,
+                    button=button,
+                    expected_target=target,
+                    raw=raw,
+                    snapshot=snapshot,
                 )
                 if direct is not None:
                     return direct
@@ -421,7 +448,12 @@ class VoiceCommandRouter:
         if intent == "type_into":
             if element_id is not None:
                 direct = self._execute_element_by_id(
-                    element_id, button="left", text_to_type=text, raw=raw, snapshot=snapshot
+                    element_id,
+                    button="left",
+                    text_to_type=text,
+                    expected_target=target,
+                    raw=raw,
+                    snapshot=snapshot,
                 )
                 if direct is not None:
                     return direct
