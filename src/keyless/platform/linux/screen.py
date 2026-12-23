@@ -56,6 +56,8 @@ class WaylandScreenCapturer:
         self._conn: DBusConnection | None = None
         self._shell_area_denied = False
         self._portal_match_rules: set[str] = set()
+        self._screencast: object | None = None
+        self._screencast_failed = False
 
     def _get_conn(self) -> DBusConnection | None:
         if not _HAS_JEEPNEY:
@@ -171,8 +173,35 @@ class WaylandScreenCapturer:
                 pass
         return None
 
+    def _try_screencast_full(self) -> np.ndarray | None:
+        """Grab latest in-memory frame from persistent XDG ScreenCast + PipeWire (zero flash)."""
+        if self._screencast_failed:
+            return None
+        from keyless.platform.linux.screencast import PipeWireScreenCast, screencast_available
+
+        if self._screencast is None or not getattr(self._screencast, "alive", False):
+            if not screencast_available():
+                self._screencast_failed = True
+                return None
+            try:
+                self._screencast = PipeWireScreenCast()
+            except Exception as exc:
+                logger.debug("XDG ScreenCast PipeWire unavailable (%s); falling back.", exc)
+                self._screencast_failed = True
+                return None
+        grab = getattr(self._screencast, "grab", None)
+        if not callable(grab):
+            return None
+        frame = grab()
+        if frame is not None and frame.size > 0:
+            return frame
+        return None
+
     def capture_full_desktop(self) -> np.ndarray | None:
-        """Capture full desktop on Wayland (KDE Spectacle first, then XDG Portal)."""
+        """Capture full desktop on Wayland (zero-flash ScreenCast + PipeWire first, then Spectacle / Screenshot portal)."""
+        img = self._try_screencast_full()
+        if img is not None:
+            return img
         img = self._try_kde_spectacle_full()
         if img is not None:
             return img
@@ -278,6 +307,13 @@ class WaylandScreenCapturer:
             return crop, cached_full_bgr
 
         with self._lock:
+            sc_full = self._try_screencast_full()
+            if sc_full is not None and sc_full.size > 0:
+                crop = self._crop_from_full(
+                    sc_full, x, y, w, h, desktop_w=desktop_w, desktop_h=desktop_h
+                )
+                return crop, sc_full
+
             area_img = self._try_gnome_shell_area(x, y, w, h)
             if area_img is not None:
                 return area_img, None
@@ -413,6 +449,14 @@ class WaylandScreenCapturer:
 
     def close(self) -> None:
         with self._lock:
+            if self._screencast is not None:
+                try:
+                    close_fn = getattr(self._screencast, "close", None)
+                    if callable(close_fn):
+                        close_fn()
+                except Exception:
+                    pass
+                self._screencast = None
             if self._conn is not None:
                 try:
                     self._conn.close()
