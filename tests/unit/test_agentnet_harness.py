@@ -43,18 +43,30 @@ def test_parse_agentnet_actions_and_row_conversion() -> None:
 
     row = {
         "task_id": "ubuntu-task-001",
-        "os": "ubuntu",
+        "task_completed": True,
+        "alignment_score": 9,
         "instruction": "Click the Deploy button",
-        "screen_width": 1920,
-        "screen_height": 1080,
         "traj": [
             {
+                "index": 0,
+                "image": "30a6f01b.png",
                 "value": {
-                    "thought": "Deploy is centered at (960, 540).",
-                    "code": "pyautogui.click(960, 540)",
+                    "thought": "Deploy is at normalized (0.018, 0.508).",
+                    "code": "pyautogui.click(x=0.018, y=0.508)",
+                    "last_step_correct": True,
+                    "last_step_redundant": False,
                 },
-                "a11y_tree": "[1] button 'Deploy'",
-            }
+            },
+            {
+                "index": 1,
+                "image": "redundant.png",
+                "value": {
+                    "thought": "Redundant click should be filtered out.",
+                    "code": "pyautogui.click(x=0.5, y=0.5)",
+                    "last_step_correct": True,
+                    "last_step_redundant": True,
+                },
+            },
         ],
     }
     steps = train_mod.convert_agentnet_row(row, val_fraction=0.05)
@@ -63,7 +75,7 @@ def test_parse_agentnet_actions_and_row_conversion() -> None:
     assert chat["task_id"] == "ubuntu-task-001"
     assistant = json.loads(chat["messages"][2]["content"])
     assert assistant["action"] == "click"
-    assert assistant["x"] == 500 and assistant["y"] == 500
+    assert assistant["x"] == 18 and assistant["y"] == 508
 
 
 def test_eval_agentnet_grounding_against_mock_water(tmp_path: Path) -> None:
