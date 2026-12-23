@@ -245,10 +245,65 @@ def write_assistant_state(
     return state
 
 
+DEBUG_EVENTS_FILE_NAME = "debug_events.jsonl"
+
+
+def debug_events_path_for(path: Path) -> Path:
+    return path.with_name(DEBUG_EVENTS_FILE_NAME)
+
+
+def append_debug_event(path: Path, event: dict[str, Any], *, max_lines: int = 200) -> None:
+    """Append one JSONL agent debug event and keep the file bounded to ``max_lines``."""
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        lines: list[str] = []
+        if path.exists():
+            lines = [ln for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        lines.append(json.dumps(event, separators=(",", ":"), default=str))
+        if len(lines) > max_lines:
+            lines = lines[-max_lines:]
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        return
+
+
+def read_debug_events(path: Path, *, limit: int = 100) -> list[dict[str, Any]]:
+    """Read newest-first agent debug events written by the daemon subprocess."""
+    try:
+        if not path.exists():
+            return []
+        raw_lines = [ln for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    except OSError:
+        return []
+    out: list[dict[str, Any]] = []
+    for ln in reversed(raw_lines[-limit:]):
+        try:
+            item = json.loads(ln)
+            if isinstance(item, dict):
+                out.append(item)
+        except ValueError:
+            continue
+    return out
+
+
+def clear_debug_events(path: Path) -> None:
+    try:
+        if path.exists():
+            path.unlink()
+    except OSError:
+        pass
+
+
 __all__ = [
     "AssistantState",
     "assistant_path_for",
+    "append_debug_event",
+    "clear_debug_events",
+    "debug_events_path_for",
     "read_assistant_state",
+    "read_debug_events",
     "write_assistant_state",
     "LevelState",
     "TranscriptState",

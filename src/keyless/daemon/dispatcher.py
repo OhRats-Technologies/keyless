@@ -12,7 +12,11 @@ from rich.console import Console
 
 from keyless.config import AppConfig
 from keyless.core.history import ActionRecord, HistoryStore
-from keyless.ipc.transcript import write_assistant_state
+from keyless.ipc.transcript import (
+    append_debug_event,
+    debug_events_path_for,
+    write_assistant_state,
+)
 from keyless.models.reasoning import TAP, TOOLS, Thought, ToolCall
 from keyless.routing.dispatcher import VoiceCommandRouter
 
@@ -104,6 +108,20 @@ class VoiceDispatcher:
         if not thought.done and now - self._last_hud_write < 0.12:
             return
         self._last_hud_write = now
+        if thought.done and self.assistant_path is not None:
+            append_debug_event(
+                debug_events_path_for(self.assistant_path),
+                {
+                    "seq": int(time.time() * 1000),
+                    "kind": "thought",
+                    "timestamp_s": round(time.time(), 3),
+                    "stream_id": thought.stream_id,
+                    "model": thought.model,
+                    "text": thought.text[:6000],
+                    "done": True,
+                    "seconds": round(thought.seconds, 3),
+                },
+            )
         self._publish_hud(
             phase="thinking",
             transcript=self._turn_transcript,
@@ -113,19 +131,28 @@ class VoiceDispatcher:
 
     def _on_tool_call(self, call: ToolCall) -> None:
         """Record each browser-agent tool call (with its reasoning) on the history row."""
-        self._agent_calls.append(
-            {
-                "n": call.n,
-                "tool": call.tool,
-                "target": call.target,
-                "outcome": call.outcome,
-                "ok": call.ok,
-                "thought": call.thought,
-                "model": call.model,
-                "think_s": round(call.think_s, 2),
-                "run_s": round(call.run_s, 2),
-            }
-        )
+        entry = {
+            "n": call.n,
+            "tool": call.tool,
+            "target": call.target,
+            "outcome": call.outcome,
+            "ok": call.ok,
+            "thought": call.thought,
+            "model": call.model,
+            "think_s": round(call.think_s, 2),
+            "run_s": round(call.run_s, 2),
+        }
+        self._agent_calls.append(entry)
+        if self.assistant_path is not None:
+            append_debug_event(
+                debug_events_path_for(self.assistant_path),
+                {
+                    "seq": int(time.time() * 1000),
+                    "kind": "tool",
+                    "timestamp_s": round(time.time(), 3),
+                    **entry,
+                },
+            )
         self._flush_calls()
 
     def _flush_calls(self) -> None:
@@ -161,6 +188,11 @@ class VoiceDispatcher:
     ) -> None:
         if self.assistant_path is None:
             return
+        resolved_model = model
+        if not resolved_model:
+            llm_agent = getattr(self.router, "llm", None)
+            prov = getattr(llm_agent, "provider", None) if llm_agent is not None else None
+            resolved_model = str(getattr(prov, "model", "") or "")
         write_assistant_state(
             self.assistant_path,
             phase=phase,
@@ -170,7 +202,7 @@ class VoiceDispatcher:
             action=action,
             target=target,
             coords=coords,
-            model=model,
+            model=resolved_model,
         )
 
     def handle(

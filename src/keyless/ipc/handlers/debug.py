@@ -13,9 +13,13 @@ from keyless.ipc.handlers.streams import _open_sse, _with_slot
 from keyless.ipc.http import Request
 from keyless.ipc.transcript import (
     assistant_path_for,
+    clear_debug_events,
+    debug_events_path_for,
     read_assistant_state,
+    read_debug_events,
     read_transcript,
 )
+from keyless.models.providers.selection import text_selection
 from keyless.models.providers.water import detect_gpu_acceleration, probe_water_health
 from keyless.models.reasoning import TAP, TOOLS, Thought, ToolCall
 
@@ -114,12 +118,17 @@ def build_agent_debug_snapshot(server: "ControlServer", *, limit: int = 100) -> 
     transcript = read_transcript(transcript_path)
     assistant = read_assistant_state(assistant_path_for(transcript_path))
     water_health = probe_water_health(cfg.water_url, timeout=0.12)
-    log_seq, events = _DEBUG_LOG.snapshot(limit=limit)
+    log_seq, mem_events = _DEBUG_LOG.snapshot(limit=limit)
+    file_events = read_debug_events(debug_events_path_for(transcript_path), limit=limit)
+    events = (file_events + mem_events)[:limit]
     actions = server.history.recent(limit)
+    sel = text_selection(cfg)
 
     return {
-        "log_seq": log_seq,
+        "log_seq": log_seq + len(file_events),
         "status": {"state": status.state.value, "detail": status.detail},
+        "active_provider": type(sel).__name__.removesuffix("Selection").lower(),
+        "active_model": getattr(sel, "model", "") or "",
         "gpu": _gpu_info(),
         "water": (
             {
@@ -166,6 +175,7 @@ def get_agent_debug(request: Request) -> dict[str, object]:
 
 def clear_agent_debug(request: Request) -> dict[str, object]:
     _DEBUG_LOG.clear()
+    clear_debug_events(debug_events_path_for(request.server.paths.transcript_path))
     return {"ok": True, **build_agent_debug_snapshot(request.server, limit=100)}
 
 
