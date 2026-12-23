@@ -142,6 +142,7 @@ class AssistantState:
     action: str = ""
     target: str = ""
     coords: tuple[int, int] | None = None
+    model: str = ""
     seq: int = 0
     timestamp_s: float = 0.0
 
@@ -158,6 +159,7 @@ class AssistantState:
             "action": self.action,
             "target": self.target,
             "coords": list(self.coords) if self.coords is not None else None,
+            "model": self.model,
             "seq": self.seq,
             "age_s": round(self.age_s, 2),
         }
@@ -185,6 +187,7 @@ def read_assistant_state(path: Path) -> AssistantState | None:
             action=str(data.get("action", "")),
             target=str(data.get("target", "")),
             coords=coords,
+            model=str(data.get("model", "")),
             seq=int(data.get("seq", 0)),
             timestamp_s=float(data.get("timestamp_s", 0.0)),
         )
@@ -213,6 +216,7 @@ def write_assistant_state(
         action=action.strip(),
         target=target.strip(),
         coords=coords,
+        model=model.strip(),
         seq=(previous.seq + 1) if previous is not None else 1,
         timestamp_s=time.time(),
     )

@@ -11,6 +11,7 @@ from typing import Callable
 
 from keyless.ipc.handlers import (
     config,
+    debug,
     gaze,
     history,
     llm,
@@ -92,6 +93,9 @@ ROUTES: tuple[Route, ...] = (
     Route("GET", "/v1/events", streams.serve_events),
     Route("GET", "/v1/voice/stream", streams.serve_voice),
     Route("GET", "/v1/gaze/stream", streams.serve_gaze),
+    Route("GET", "/v1/debug/agent", debug.get_agent_debug),
+    Route("POST", "/v1/debug/agent/clear", debug.clear_agent_debug),
+    Route("GET", "/v1/debug/stream", debug.serve_debug_stream),
     Route("GET", "/v1/gaze/status", gaze.gaze_status),
     Route("POST", "/v1/gaze/start", gaze.gaze_start),
     Route("POST", "/v1/gaze/stop", gaze.gaze_stop),

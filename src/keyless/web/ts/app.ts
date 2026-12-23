@@ -2,12 +2,19 @@
 import { eyesDraw, eyesFrame, eyesStart, eyesStop, renderEyes } from './eyes.js';
 import { mergeGaze } from './gaze.js';
 import { bindTrace, renderTrace } from './activity-trace.js';
+import {
+  renderDebugView,
+  setDebugSnapshot,
+  startDebugStream,
+  stopDebugStream,
+} from './debug.js';
 import { icon, type IconName } from './icons.js';
 import { liveSource } from './live.js';
 import { Onboarding } from './onboarding.js';
 import { initVoiceHud } from './voice-hud.js';
 import type {
   ApiOptions,
+  AgentDebugSnapshot,
   AppConfig,
   CameraMode,
   CommandCategory,
@@ -56,7 +63,7 @@ const SETTINGS_TABS: readonly SettingsTabSpec[] = [
   { id: 'commands', label: 'Commands' },
 ];
 const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-const VIEW_KINDS: readonly ViewKind[] = ['home', 'gaze', 'sessions', 'activity', 'settings'];
+const VIEW_KINDS: readonly ViewKind[] = ['home', 'gaze', 'sessions', 'activity', 'debug', 'settings'];
 
 const EMPTY_RECALL: RecallSummary = {
   sessions: 0,
@@ -463,6 +470,10 @@ async function goTo(route: Route): Promise<void> {
     }));
     if (seq !== navSeq) return;
     state.history = history.actions;
+  } else if (route.kind === 'debug') {
+    const snap = await api<AgentDebugSnapshot>('/v1/debug/agent?limit=100').catch(() => null);
+    if (seq !== navSeq) return;
+    setDebugSnapshot(snap);
   } else if (route.kind === 'settings') {
     const [config, schema, models, llm] = await Promise.all([
       api<AppConfig>('/v1/config').catch(() => state.config),
@@ -494,6 +505,7 @@ async function goTo(route: Route): Promise<void> {
 
 function renderView(): void {
   if (state.route.kind !== 'gaze') eyesStop();
+  if (state.route.kind !== 'debug') stopDebugStream();
   const root = byId('view-root');
   if (!root) return;
   const route = state.route;
@@ -501,7 +513,10 @@ function renderView(): void {
   else if (route.kind === 'gaze') renderGaze(root);
   else if (route.kind === 'sessions') renderSessions(root);
   else if (route.kind === 'activity') renderActivity(root);
-  else renderSettings(root, route.pane);
+  else if (route.kind === 'debug') {
+    renderDebugView(root);
+    startDebugStream(root);
+  } else renderSettings(root, route.pane);
 }
 
 function initResizeRedraw(): void {

@@ -1310,7 +1310,42 @@ body {
 .home-screen { display: flex !important; flex-direction: column; gap: 10px; }
 .home-screen-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 6px; }
 
+/* ---- Agent Output Debug View ------------------------------------------- */
+.dbg-shell { display: flex; flex-direction: column; gap: 16px; max-width: 980px; margin: 0 auto; padding: 8px 4px 32px; }
+.dbg-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.dbg-head h1 { margin: 0; font-size: 1.35rem; font-weight: 600; color: var(--or-text); }
+.dbg-head p { margin: 4px 0 0; font-size: 0.9rem; }
+.dbg-actions { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.dbg-telemetry { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.dbg-cell { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--or-border); border-radius: 10px; background: var(--or-surface-elevated); min-width: 0; }
+.dbg-cell-label { font-size: 0.76rem; color: var(--or-muted); }
+.dbg-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 0.82rem; color: var(--or-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dbg-card { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px; border: 1px solid var(--or-border); border-radius: 12px; background: var(--or-surface-elevated); }
+.dbg-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.dbg-card-head h2 { margin: 0; font-size: 0.98rem; font-weight: 600; color: var(--or-text); }
+.dbg-meta { display: inline-flex; align-items: center; gap: 8px; }
+.dbg-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--or-border); font-size: 0.75rem; color: var(--or-text); background: var(--or-surface); }
+.dbg-badge-error { border-color: var(--or-danger, #d9534f); color: var(--or-danger, #d9534f); }
+.dbg-field { display: flex; flex-direction: column; gap: 4px; }
+.dbg-field-label { font-size: 0.76rem; color: var(--or-muted); }
+.dbg-mono-block { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 0.84rem; color: var(--or-text); padding: 8px 10px; border: 1px solid var(--or-border); border-radius: 8px; background: var(--or-surface); white-space: pre-wrap; word-break: break-word; }
+.dbg-pre { margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 0.8rem; line-height: 1.45; color: var(--or-text); padding: 10px 12px; border: 1px solid var(--or-border); border-radius: 8px; background: var(--or-surface); max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+.dbg-pre-json { color: var(--or-muted); }
+.dbg-filters { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.dbg-filter { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--or-border); background: transparent; color: var(--or-muted); font-size: 0.8rem; cursor: pointer; }
+.dbg-filter.active { background: var(--or-surface); color: var(--or-text); border-color: var(--or-text); }
+.dbg-list { display: flex; flex-direction: column; border-top: 1px solid var(--or-border); }
+.dbg-row { border-bottom: 1px solid var(--or-border); }
+.dbg-row-head { width: 100%; display: flex; align-items: center; gap: 10px; padding: 10px 4px; border: 0; background: transparent; color: var(--or-text); text-align: left; cursor: pointer; }
+.dbg-row-head:hover { background: var(--or-surface); }
+.dbg-time { flex: 0 0 auto; color: var(--or-muted); }
+.dbg-summary { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.86rem; }
+.dbg-row-meta { flex: 0 0 auto; color: var(--or-muted); }
+.dbg-row-body { display: flex; flex-direction: column; gap: 8px; padding: 0 4px 12px; }
+.dbg-empty { padding: 28px 12px; text-align: center; color: var(--or-muted); font-size: 0.88rem; }
+
 @media (max-width: 760px) {
+  .dbg-telemetry { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .site-shell { grid-template-columns: minmax(0, 1fr); }
   .side-brand, .side-label { display: none; }
   .sidebar { align-items: center; padding: 10px 12px; border-right: 0; border-bottom: 1px solid var(--or-border); }

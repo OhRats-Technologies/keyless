@@ -569,7 +569,7 @@ export type ApiCaller = <T>(path: string, opts?: ApiOptions) => Promise<T>;
 
 // ---- UI-only states ---------------------------------------------------
 
-export type ViewKind = 'home' | 'gaze' | 'sessions' | 'activity' | 'settings';
+export type ViewKind = 'home' | 'gaze' | 'sessions' | 'activity' | 'debug' | 'settings';
 
 export type SettingsTab = 'general' | 'llm' | 'commands';
 
@@ -586,8 +586,56 @@ export interface AssistantHudState {
   action?: string;
   target?: string;
   coords?: [number, number] | null;
+  model?: string;
   seq: number;
   age_s: number | null;
+}
+
+export interface AgentDebugEvent {
+  seq: number;
+  kind: 'thought' | 'tool';
+  timestamp_s: number;
+  stream_id?: number;
+  model?: string;
+  text?: string;
+  done?: boolean;
+  seconds?: number;
+  n?: number;
+  tool?: string;
+  target?: string;
+  outcome?: string;
+  ok?: boolean;
+  thought?: string;
+  think_s?: number;
+  run_s?: number;
+}
+
+export interface AgentDebugSnapshot {
+  log_seq: number;
+  status: VoiceStatus;
+  gpu: {
+    supported: boolean;
+    backend: string;
+    device: string;
+    detail: string;
+  };
+  water: {
+    reachable: boolean;
+    url: string;
+    loaded_model: string;
+    vision: boolean;
+    decode_backend: string;
+  };
+  transcript: {
+    text: string;
+    final: boolean;
+    seq: number;
+    source: string;
+    age_s: number | null;
+  } | null;
+  assistant: AssistantHudState | null;
+  events: AgentDebugEvent[];
+  actions: HistoryEntry[];
 }
 
 export interface VoiceStreamFrame {
@@ -610,6 +658,7 @@ export type Route =
   | {kind: 'gaze'}
   | {kind: 'sessions'}
   | {kind: 'activity'}
+  | {kind: 'debug'}
   | {kind: 'settings'; pane: SettingsPane};
 
 export type DeleteState = 'idle' | 'confirm' | 'deleted';

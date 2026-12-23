@@ -814,6 +814,309 @@ function bindTrace(root, open, onMore) {
   root.querySelector("[data-trace-more]")?.addEventListener("click", onMore);
 }
 
+// ts/debug.ts
+var dbg = {
+  snapshot: null,
+  paused: false,
+  filter: "all",
+  expanded: new Set,
+  copied: false,
+  stream: null,
+  root: null
+};
+function esc3(value) {
+  return String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+}
+function fmtClock(tsSeconds) {
+  if (!tsSeconds)
+    return "";
+  const d = new Date(tsSeconds * 1000);
+  if (Number.isNaN(d.getTime()))
+    return "";
+  return d.toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+function fmtIso(iso) {
+  if (!iso)
+    return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime()))
+    return "";
+  return d.toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
+}
+function buildRows(snap) {
+  const rows = [];
+  for (const ev of snap.events || []) {
+    if (ev.kind === "thought") {
+      rows.push({
+        id: `thought:${ev.stream_id ?? ev.seq}`,
+        kind: "thought",
+        time: fmtClock(ev.timestamp_s),
+        sortTs: ev.timestamp_s || 0,
+        label: ev.done ? "Thought" : "Thinking",
+        model: ev.model || "",
+        duration: typeof ev.seconds === "number" ? `${ev.seconds.toFixed(2)}s` : "",
+        summary: (ev.text || "").split(`
+`)[0].slice(0, 140),
+        detail: ev.text || "",
+        raw: ev
+      });
+    } else {
+      rows.push({
+        id: `tool:${ev.seq}`,
+        kind: ev.ok === false ? "error" : "tool",
+        time: fmtClock(ev.timestamp_s),
+        sortTs: ev.timestamp_s || 0,
+        label: ev.tool || "Tool",
+        model: ev.model || "",
+        duration: typeof ev.run_s === "number" ? `${Math.round(ev.run_s * 1000)}ms` : "",
+        summary: [ev.target, ev.outcome].filter(Boolean).join(": "),
+        detail: ev.thought || ev.outcome || "",
+        raw: ev
+      });
+    }
+  }
+  for (const act of snap.actions || []) {
+    const isErr = act.success === false;
+    const ts = act.created_at ? Date.parse(act.created_at) / 1000 : 0;
+    rows.push({
+      id: `act:${act.id}`,
+      kind: isErr ? "error" : "action",
+      time: fmtIso(act.created_at),
+      sortTs: Number.isFinite(ts) ? ts : 0,
+      label: act.route || act.tier || "Action",
+      model: act.app || "",
+      duration: typeof act.latency_ms === "number" ? `${Math.round(act.latency_ms)}ms` : "",
+      summary: [act.transcript, act.target].filter(Boolean).join(" -> ") || act.result || "",
+      detail: act.result || "",
+      raw: act
+    });
+  }
+  rows.sort((a, b) => b.sortTs - a.sortTs);
+  return rows;
+}
+function matchesFilter(row, filter) {
+  if (filter === "all")
+    return true;
+  if (filter === "thoughts")
+    return row.kind === "thought";
+  if (filter === "tools")
+    return row.kind === "tool";
+  if (filter === "actions")
+    return row.kind === "action";
+  return row.kind === "error";
+}
+function renderLiveTurn(snap) {
+  const asst = snap.assistant;
+  const tr = snap.transcript;
+  if (!asst && !tr) {
+    return `
+      <section class="dbg-card">
+        <div class="dbg-card-head">
+          <h2>Current turn</h2>
+          <span class="dbg-badge">Idle</span>
+        </div>
+        <div class="dbg-empty">No live agent turn yet. Speak a command or run an action to inspect streaming reasoning and responses here.</div>
+      </section>
+    `;
+  }
+  const phase = asst?.phase || (tr?.final ? "final" : "listening");
+  const model = asst?.model || snap.water.loaded_model || "";
+  const coords = asst?.coords && asst.coords.length === 2 ? `(${asst.coords[0]}, ${asst.coords[1]})` : "";
+  const actionLine = [asst?.action, asst?.target, coords].filter(Boolean).join(" ");
+  return `
+    <section class="dbg-card">
+      <div class="dbg-card-head">
+        <h2>Current turn</h2>
+        <div class="dbg-meta">
+          ${model ? `<span class="dbg-mono">${esc3(model)}</span>` : ""}
+          <span class="dbg-badge">${esc3(phase)}</span>
+        </div>
+      </div>
+      ${asst?.transcript || tr?.text ? `<div class="dbg-field">
+              <div class="dbg-field-label">Input</div>
+              <div class="dbg-mono-block">${esc3(asst?.transcript || tr?.text || "")}</div>
+            </div>` : ""}
+      ${asst?.reasoning ? `<div class="dbg-field">
+              <div class="dbg-field-label">Reasoning</div>
+              <pre class="dbg-pre">${esc3(asst.reasoning)}</pre>
+            </div>` : ""}
+      ${actionLine ? `<div class="dbg-field">
+              <div class="dbg-field-label">Action</div>
+              <div class="dbg-mono-block">${esc3(actionLine)}</div>
+            </div>` : ""}
+      ${asst?.response ? `<div class="dbg-field">
+              <div class="dbg-field-label">Output</div>
+              <pre class="dbg-pre">${esc3(asst.response)}</pre>
+            </div>` : ""}
+    </section>
+  `;
+}
+function renderRow(row) {
+  const open = dbg.expanded.has(row.id);
+  return `
+    <div class="dbg-row ${row.kind === "error" ? "dbg-row-err" : ""}">
+      <button class="dbg-row-head" type="button" data-dbg-toggle="${esc3(row.id)}" aria-expanded="${open ? "true" : "false"}">
+        <span class="dbg-time dbg-mono">${esc3(row.time || "--:--:--")}</span>
+        <span class="dbg-badge dbg-badge-${esc3(row.kind)}">${esc3(row.label)}</span>
+        <span class="dbg-summary">${esc3(row.summary || "(empty)")}</span>
+        ${row.model ? `<span class="dbg-mono dbg-row-meta">${esc3(row.model)}</span>` : ""}
+        ${row.duration ? `<span class="dbg-mono dbg-row-meta">${esc3(row.duration)}</span>` : ""}
+      </button>
+      ${open ? `<div class="dbg-row-body">
+              ${row.detail ? `<pre class="dbg-pre">${esc3(row.detail)}</pre>` : ""}
+              <pre class="dbg-pre dbg-pre-json">${esc3(JSON.stringify(row.raw, null, 2))}</pre>
+            </div>` : ""}
+    </div>
+  `;
+}
+function setDebugSnapshot(snap) {
+  dbg.snapshot = snap;
+}
+function stopDebugStream() {
+  if (dbg.stream) {
+    dbg.stream.close();
+    dbg.stream = null;
+  }
+  dbg.root = null;
+}
+function startDebugStream(root) {
+  dbg.root = root;
+  if (dbg.stream)
+    return;
+  const es = new EventSource("/v1/debug/stream");
+  es.addEventListener("debug", (ev) => {
+    if (dbg.paused)
+      return;
+    try {
+      dbg.snapshot = JSON.parse(ev.data);
+      if (dbg.root)
+        renderDebugView(dbg.root);
+    } catch {}
+  });
+  dbg.stream = es;
+}
+function renderDebugView(root) {
+  dbg.root = root;
+  const snap = dbg.snapshot;
+  if (!snap) {
+    root.innerHTML = `
+      <div class="dbg-shell">
+        <div class="dbg-head">
+          <div>
+            <h1>Agent output</h1>
+            <p class="muted">Live reasoning, tool calls, and action payloads from the local agent.</p>
+          </div>
+        </div>
+        <div class="dbg-empty">Loading agent telemetry...</div>
+      </div>
+    `;
+    return;
+  }
+  const allRows = buildRows(snap);
+  const visibleRows = allRows.filter((r) => matchesFilter(r, dbg.filter));
+  const filters = [
+    ["all", `All (${allRows.length})`],
+    ["thoughts", "Thoughts"],
+    ["tools", "Tools"],
+    ["actions", "Actions"],
+    ["errors", "Errors"]
+  ];
+  const waterText = snap.water.reachable ? `${snap.water.loaded_model || "Ready"} (vision: ${snap.water.vision ? "on" : "off"})` : `Offline (${snap.water.url})`;
+  root.innerHTML = `
+    <div class="dbg-shell">
+      <div class="dbg-head">
+        <div>
+          <h1>Agent output</h1>
+          <p class="muted">Live reasoning, tool calls, and structured outputs from the local control plane.</p>
+        </div>
+        <div class="dbg-actions">
+          <button id="dbg-pause" class="btn btn-sm" type="button">${dbg.paused ? "Resume stream" : "Pause stream"}</button>
+          <button id="dbg-clear" class="btn btn-sm" type="button">Clear</button>
+          <button id="dbg-copy" class="btn btn-primary btn-sm" type="button">${dbg.copied ? "Copied" : "Copy JSON"}</button>
+        </div>
+      </div>
+
+      <section class="dbg-telemetry" aria-label="Runtime status">
+        <div class="dbg-cell">
+          <span class="dbg-cell-label">Engine</span>
+          <span class="dbg-mono">${esc3(snap.status.state)}</span>
+        </div>
+        <div class="dbg-cell" title="${esc3(snap.gpu.supported ? snap.gpu.device : snap.gpu.detail)}">
+          <span class="dbg-cell-label">GPU</span>
+          <span class="dbg-mono">${esc3(snap.gpu.supported ? snap.gpu.device : "Unsupported (CPU-only)")}</span>
+        </div>
+        <div class="dbg-cell" title="${esc3(waterText)}">
+          <span class="dbg-cell-label">Water</span>
+          <span class="dbg-mono">${esc3(waterText)}</span>
+        </div>
+        <div class="dbg-cell">
+          <span class="dbg-cell-label">Stream</span>
+          <span class="dbg-mono">${dbg.paused ? "Paused" : "Live"}</span>
+        </div>
+      </section>
+
+      ${renderLiveTurn(snap)}
+
+      <section class="dbg-card">
+        <div class="dbg-card-head">
+          <h2>Event stream</h2>
+          <div class="dbg-filters" role="tablist" aria-label="Filter events">
+            ${filters.map(([key, label]) => `<button class="dbg-filter ${dbg.filter === key ? "active" : ""}" type="button" data-dbg-filter="${key}">${esc3(label)}</button>`).join("")}
+          </div>
+        </div>
+        ${visibleRows.length ? `<div class="dbg-list">${visibleRows.map(renderRow).join("")}</div>` : `<div class="dbg-empty">No matching agent events yet.</div>`}
+      </section>
+    </div>
+  `;
+  root.querySelector("#dbg-pause")?.addEventListener("click", () => {
+    dbg.paused = !dbg.paused;
+    renderDebugView(root);
+  });
+  root.querySelector("#dbg-clear")?.addEventListener("click", async () => {
+    try {
+      const res = await fetch("/v1/debug/agent/clear", { method: "POST" });
+      if (res.ok) {
+        dbg.snapshot = await res.json();
+      }
+      dbg.expanded.clear();
+      renderDebugView(root);
+    } catch {}
+  });
+  root.querySelector("#dbg-copy")?.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(snap, null, 2));
+      dbg.copied = true;
+      renderDebugView(root);
+      window.setTimeout(() => {
+        dbg.copied = false;
+        if (dbg.root === root)
+          renderDebugView(root);
+      }, 1600);
+    } catch {}
+  });
+  root.querySelectorAll("[data-dbg-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const next = btn.dataset.dbgFilter;
+      if (next) {
+        dbg.filter = next;
+        renderDebugView(root);
+      }
+    });
+  });
+  root.querySelectorAll("[data-dbg-toggle]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.dbgToggle;
+      if (!id)
+        return;
+      if (dbg.expanded.has(id))
+        dbg.expanded.delete(id);
+      else
+        dbg.expanded.add(id);
+      renderDebugView(root);
+    });
+  });
+}
+
 // ts/live.ts
 function liveSource(url, attach) {
   let delay = 1000;
@@ -860,7 +1163,7 @@ var CONTROL_MODES = [
     patch: { always_on_voice: false, wake_word_enabled: false, silent_blink_mode: true }
   }
 ];
-function esc3(value) {
+function esc4(value) {
   return String(value).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c] ?? c);
 }
 function errorText(payload, status) {
@@ -964,7 +1267,7 @@ class Onboarding {
     this.root.innerHTML = `
       <div class="ob-top">
         <span class="ob-brand-name">Keyless</span>
-        <div class="ob-pips" aria-label="Setup progress">${doc.steps.map((step, idx) => `<button class="ob-pip" type="button" data-step="${esc3(step.id)}" aria-label="Step ${idx + 1}: ${esc3(step.title)}"></button>`).join("")}</div>
+        <div class="ob-pips" aria-label="Setup progress">${doc.steps.map((step, idx) => `<button class="ob-pip" type="button" data-step="${esc4(step.id)}" aria-label="Step ${idx + 1}: ${esc4(step.title)}"></button>`).join("")}</div>
         <button class="ob-close" type="button" aria-label="Close">Skip for now</button>
       </div>
       <div class="ob-stage"></div>`;
@@ -1066,8 +1369,8 @@ class Onboarding {
     if (step.kind === "intro") {
       bodyHtml = `
         ${INTRO_VISUAL}
-        <h1 class="ob-title">${esc3(step.title)}</h1>
-        <p class="ob-sub">${esc3(step.body)}</p>
+        <h1 class="ob-title">${esc4(step.title)}</h1>
+        <p class="ob-sub">${esc4(step.body)}</p>
         <div class="ob-pills">
           <div class="ob-pill"><strong>100% Hands-Free</strong><span>No push-to-talk key needed</span></div>
           <div class="ob-pill"><strong>Natural Language AI</strong><span>Speak naturally, no rigid commands</span></div>
@@ -1076,48 +1379,48 @@ class Onboarding {
     } else if (step.kind === "mode") {
       const selected = activeMode(this.doc);
       bodyHtml = `
-        <h1 class="ob-title">${esc3(step.title)}</h1>
-        <p class="ob-sub">${esc3(step.body)}</p>
+        <h1 class="ob-title">${esc4(step.title)}</h1>
+        <p class="ob-sub">${esc4(step.body)}</p>
         <div class="ob-modes" role="radiogroup" aria-label="Control mode">
           ${CONTROL_MODES.map((m) => `
-            <button class="ob-mode-card${m.id === selected ? " selected" : ""}" type="button" role="radio" aria-checked="${m.id === selected}" data-ob-mode="${esc3(m.id)}">
+            <button class="ob-mode-card${m.id === selected ? " selected" : ""}" type="button" role="radio" aria-checked="${m.id === selected}" data-ob-mode="${esc4(m.id)}">
               <div class="ob-mode-head">
-                <strong>${esc3(m.title)}</strong>
-                <span class="ob-badge">${esc3(m.badge)}</span>
+                <strong>${esc4(m.title)}</strong>
+                <span class="ob-badge">${esc4(m.badge)}</span>
               </div>
-              <p>${esc3(m.body)}</p>
+              <p>${esc4(m.body)}</p>
             </button>`).join("")}
         </div>`;
     } else if (step.kind === "permissions") {
       bodyHtml = `
-        <h1 class="ob-title">${esc3(step.title)}</h1>
-        <p class="ob-sub">${esc3(step.body)}</p>
+        <h1 class="ob-title">${esc4(step.title)}</h1>
+        <p class="ob-sub">${esc4(step.body)}</p>
         ${this._rowsHtml(rows)}
         ${restart ? '<button class="ob-btn ob-primary ob-restart" type="button" data-ob-restart>Restart Keyless to apply</button>' : ""}`;
     } else if (step.kind === "ai") {
       bodyHtml = `
-        <h1 class="ob-title">${esc3(step.title)}</h1>
-        <p class="ob-sub">${esc3(step.body)}</p>
+        <h1 class="ob-title">${esc4(step.title)}</h1>
+        <p class="ob-sub">${esc4(step.body)}</p>
         ${this._aiStepHtml()}`;
     } else {
       const modeInfo = CONTROL_MODES.find((m) => m.id === activeMode(this.doc)) ?? CONTROL_MODES[0];
       bodyHtml = `
         ${BURST}
-        <h1 class="ob-title">${esc3(step.title)}</h1>
-        <p class="ob-sub">${esc3(step.body)}</p>
+        <h1 class="ob-title">${esc4(step.title)}</h1>
+        <p class="ob-sub">${esc4(step.body)}</p>
         <div class="ob-summary">
-          <div class="ob-summary-row"><span>Mode</span><strong>${esc3(modeInfo.title)}</strong></div>
+          <div class="ob-summary-row"><span>Mode</span><strong>${esc4(modeInfo.title)}</strong></div>
           <div class="ob-summary-row"><span>Speech model</span><strong>${this.doc?.model?.ready ? "Ready offline" : "Download anytime in Settings"}</strong></div>
-          <div class="ob-summary-row"><span>AI provider</span><strong>${esc3(this._activeProviderName())}</strong></div>
+          <div class="ob-summary-row"><span>AI provider</span><strong>${esc4(this._activeProviderName())}</strong></div>
         </div>`;
     }
     return `
       ${bodyHtml}
-      ${this.info ? `<p class="ob-info" role="status">${esc3(this.info)}</p>` : ""}
-      ${this.error ? `<p class="ob-note" role="alert">${esc3(this.error)}</p>` : ""}
+      ${this.info ? `<p class="ob-info" role="status">${esc4(this.info)}</p>` : ""}
+      ${this.error ? `<p class="ob-note" role="alert">${esc4(this.error)}</p>` : ""}
       <div class="ob-actions">
         ${showBack ? '<button class="ob-btn ob-ghost" type="button" data-ob-back>Back</button>' : ""}
-        <button class="ob-btn ob-primary" type="button" data-ob-advance>${esc3(step.primary)}</button>
+        <button class="ob-btn ob-primary" type="button" data-ob-advance>${esc4(step.primary)}</button>
       </div>`;
   }
   _activeProviderName() {
@@ -1132,10 +1435,10 @@ class Onboarding {
     }
     return `<div class="ob-rows">${rows.map((row) => {
       const granted = row.state === "granted";
-      const action = granted ? `<span class="ob-row-state is-ok">${row.needs_restart ? "Allowed (restart)" : "Granted"}</span>` : `<button class="ob-row-action is-primary" type="button" data-ob-allow="${esc3(row.id)}">${row.state === "denied" ? "Open Settings" : "Allow"}</button>`;
+      const action = granted ? `<span class="ob-row-state is-ok">${row.needs_restart ? "Allowed (restart)" : "Granted"}</span>` : `<button class="ob-row-action is-primary" type="button" data-ob-allow="${esc4(row.id)}">${row.state === "denied" ? "Open Settings" : "Allow"}</button>`;
       return `<div class="ob-row${granted ? " is-granted" : ""}">
           <span class="ob-dot" aria-hidden="true"></span>
-          <span class="ob-row-text"><strong>${esc3(row.title || row.id)}</strong><small>${esc3(row.detail || "")}</small></span>
+          <span class="ob-row-text"><strong>${esc4(row.title || row.id)}</strong><small>${esc4(row.detail || "")}</small></span>
           ${action}</div>`;
     }).join("")}</div>`;
   }
@@ -1148,8 +1451,8 @@ class Onboarding {
     const providers = this.llm?.providers ?? [];
     const activeId = this.llm?.active_id ?? "";
     const llmHtml = providers.length ? `<div class="ob-llm-grid">${providers.slice(0, 6).map((p) => `
-          <button class="ob-llm-chip${p.id === activeId ? " selected" : ""}" type="button" data-ob-llm="${esc3(p.id)}">
-            <span>${esc3(p.name)}</span>
+          <button class="ob-llm-chip${p.id === activeId ? " selected" : ""}" type="button" data-ob-llm="${esc4(p.id)}">
+            <span>${esc4(p.name)}</span>
             <small>${p.ready ? "Ready" : "Configure"}</small>
           </button>`).join("")}</div>` : '<p class="ob-row-sub">Configure an AI provider anytime in Settings → AI.</p>';
     return `
@@ -1158,7 +1461,7 @@ class Onboarding {
           <span class="ob-dot" aria-hidden="true"></span>
           <span class="ob-row-text">
             <strong>Offline Speech Model</strong>
-            <small>${esc3(model?.display_name || model?.name || "Parakeet offline speech recognition")}</small>
+            <small>${esc4(model?.display_name || model?.name || "Parakeet offline speech recognition")}</small>
           </span>
           <span data-ob-model-action>${modelAction}</span>
         </div>
@@ -1771,7 +2074,7 @@ var SETTINGS_TABS = [
   { id: "commands", label: "Commands" }
 ];
 var IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-var VIEW_KINDS = ["home", "gaze", "sessions", "activity", "settings"];
+var VIEW_KINDS = ["home", "gaze", "sessions", "activity", "debug", "settings"];
 var EMPTY_RECALL = {
   sessions: 0,
   clicks: 0,
@@ -1849,7 +2152,7 @@ function byId(id) {
 function query3(root, selector) {
   return root.querySelector(selector);
 }
-function esc4(value) {
+function esc5(value) {
   return String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 }
 function isViewKind(value) {
@@ -1957,7 +2260,7 @@ var VOICE_COPY = {
     dot: "err",
     chip: "Needs attention",
     button: "Press to start listening.",
-    body: (detail) => esc4(detail || "Open Settings, then More settings, for details.")
+    body: (detail) => esc5(detail || "Open Settings, then More settings, for details.")
   },
   stopped: {
     dot: "",
@@ -2100,6 +2403,11 @@ async function goTo(route) {
     if (seq !== navSeq)
       return;
     state.history = history2.actions;
+  } else if (route.kind === "debug") {
+    const snap = await api3("/v1/debug/agent?limit=100").catch(() => null);
+    if (seq !== navSeq)
+      return;
+    setDebugSnapshot(snap);
   } else if (route.kind === "settings") {
     const [config, schema, models, llm] = await Promise.all([
       api3("/v1/config").catch(() => state.config),
@@ -2128,6 +2436,8 @@ async function goTo(route) {
 function renderView() {
   if (state.route.kind !== "gaze")
     eyesStop();
+  if (state.route.kind !== "debug")
+    stopDebugStream();
   const root = byId("view-root");
   if (!root)
     return;
@@ -2140,7 +2450,10 @@ function renderView() {
     renderSessions(root);
   else if (route.kind === "activity")
     renderActivity(root);
-  else
+  else if (route.kind === "debug") {
+    renderDebugView(root);
+    startDebugStream(root);
+  } else
     renderSettings(root, route.pane);
 }
 function initResizeRedraw() {
@@ -2284,12 +2597,12 @@ function renderHome(root) {
       <section class="chassis home-control" aria-label="Hands-free control">
         <div class="home-status-pill">
           <span class="led ${copy.dot}"></span>
-          <span>${esc4(copy.chip)}</span>
+          <span>${esc5(copy.chip)}</span>
         </div>
         <div class="ring-wrap">${ledRing(listening ? 12 : 0, listening ? 5 : 0)}
-          <button id="home-primary" class="big-btn ${listening ? "on" : "off"}" type="button" aria-label="${esc4(copy.button)}" title="${esc4(copy.button)}">${micSvg(!listening)}</button>
+          <button id="home-primary" class="big-btn ${listening ? "on" : "off"}" type="button" aria-label="${esc5(copy.button)}" title="${esc5(copy.button)}">${micSvg(!listening)}</button>
         </div>
-        <p class="home-subtitle">${esc4(modeHint)}</p>
+        <p class="home-subtitle">${esc5(modeHint)}</p>
         ${status.state === "error" ? `<p class="home-error" role="alert">${icon("alert")}<span>${copy.body(status.detail)}</span></p>` : ""}
         <div class="seg-group home-mode-bar" role="radiogroup" aria-label="Control mode">
           <button class="seg-btn ${mode === "voice" ? "active" : ""}" type="button" data-home-mode="voice">Voice</button>
@@ -2458,10 +2771,10 @@ function renderSessions(root) {
         </div>
         <div class="list-scroll">
           ${state.sessions.map((session) => `
-            <button class="list-item ${session.session_id === selectedId ? "selected" : ""}" data-sid="${esc4(session.session_id)}" type="button">
-              <strong style="font-family:var(--or-font-mono);font-size:0.76rem;">${esc4(session.session_id.slice(0, 14))}</strong>
+            <button class="list-item ${session.session_id === selectedId ? "selected" : ""}" data-sid="${esc5(session.session_id)}" type="button">
+              <strong style="font-family:var(--or-font-mono);font-size:0.76rem;">${esc5(session.session_id.slice(0, 14))}</strong>
               <span class="telemetry">${session.click_count} clicks (${session.recall != null ? `${Math.round(session.recall * 100)}%` : "--"})</span>
-              <span class="telemetry">${esc4(session.apps.slice(0, 2).join(", ") || "no apps")}</span>
+              <span class="telemetry">${esc5(session.apps.slice(0, 2).join(", ") || "no apps")}</span>
             </button>
           `).join("") || '<span class="muted" style="padding:12px;">No sessions</span>'}
         </div>
@@ -2469,7 +2782,7 @@ function renderSessions(root) {
       <div class="sessions-col" style="background:var(--or-bg);">
         <div class="viewport-bar">
           <strong>Inspector</strong>
-          <span class="telemetry">${activeRow ? `#${activeRow.idx} | ${esc4(screen.app ?? "unknown")} | ${(screen.candidates ?? []).length} boxes` : "No event"}</span>
+          <span class="telemetry">${activeRow ? `#${activeRow.idx} | ${esc5(screen.app ?? "unknown")} | ${(screen.candidates ?? []).length} boxes` : "No event"}</span>
         </div>
         <div class="viewport-stage">
           <div class="viewport-canvas-wrap"><canvas id="session-canvas" style="cursor:crosshair;"></canvas></div>
@@ -2498,12 +2811,12 @@ function renderSessions(root) {
     const it = row.ev.interaction ?? {};
     const tag = it.accepted === true ? "OK" : it.accepted === false ? "REJ" : "NEW";
     const hit = it.kind === "click" ? row.covered ? " [HIT]" : " [MISS]" : "";
-    return `<button class="list-item ${pos === position ? "selected" : ""}" data-pos="${pos}" type="button"><span class="telemetry">#${String(row.idx).padStart(3, "0")} ${esc4(it.kind ?? "frame")} ${tag}${hit}</span></button>`;
+    return `<button class="list-item ${pos === position ? "selected" : ""}" data-pos="${pos}" type="button"><span class="telemetry">#${String(row.idx).padStart(3, "0")} ${esc5(it.kind ?? "frame")} ${tag}${hit}</span></button>`;
   }).join("") || '<span class="muted" style="padding:12px;">No events</span>'}
         </div>
         <div class="panel-section" style="border-top:1px solid var(--or-border-soft);padding:14px;">
-          <div class="telemetry">Target: ${esc4(interaction.target ?? "none")}</div>
-          <div class="telemetry">Accepted: ${esc4(String(interaction.accepted))}</div>
+          <div class="telemetry">Target: ${esc5(interaction.target ?? "none")}</div>
+          <div class="telemetry">Accepted: ${esc5(String(interaction.accepted))}</div>
           <div class="row-gap">
             <button id="ev-accept-btn" class="btn btn-sm" type="button" ${activeRow ? "" : "disabled"}>Accept (A)</button>
             <button id="ev-reject-btn" class="btn btn-sm" type="button" ${activeRow ? "" : "disabled"}>Reject (R)</button>
@@ -2737,8 +3050,8 @@ function renderCommandsPane() {
   }
   return state.commands.map((cat) => `
       <section class="settings-card">
-        <h2 class="h-serif">${esc4(cat.title)}</h2>
-        ${(cat.commands || []).map((cmd) => `<div class="field-row"><div class="field-label"><strong>${esc4(cmd.phrase)}</strong><small>${esc4(cmd.description || "")}</small></div></div>`).join("")}
+        <h2 class="h-serif">${esc5(cat.title)}</h2>
+        ${(cat.commands || []).map((cmd) => `<div class="field-row"><div class="field-label"><strong>${esc5(cmd.phrase)}</strong><small>${esc5(cmd.description || "")}</small></div></div>`).join("")}
       </section>`).join("");
 }
 function watchActivity() {
@@ -2780,11 +3093,11 @@ function renderActivity(root) {
   watchActivity();
 }
 function setRow(label, help, control) {
-  return `<div class="field-row"${help ? ` title="${esc4(help)}"` : ""}><div class="field-label"><strong>${esc4(label)}</strong></div>${control}</div>`;
+  return `<div class="field-row"${help ? ` title="${esc5(help)}"` : ""}><div class="field-label"><strong>${esc5(label)}</strong></div>${control}</div>`;
 }
 function setSwitch(key, label) {
   const on = Boolean(state.config[key]);
-  return `<label class="sw" title="${esc4(label)}"><input type="checkbox" role="switch" aria-label="${esc4(label)}" data-setting-key="${esc4(key)}" data-setting-type="bool" ${on ? "checked" : ""}><span class="trk"></span></label>`;
+  return `<label class="sw" title="${esc5(label)}"><input type="checkbox" role="switch" aria-label="${esc5(label)}" data-setting-key="${esc5(key)}" data-setting-type="bool" ${on ? "checked" : ""}><span class="trk"></span></label>`;
 }
 async function loadLlmOptions(presetId, { force = false } = {}) {
   if (!presetId)
@@ -2841,19 +3154,19 @@ function renderLlmSettingsPane() {
   } else {
     const selectHtml = models.length ? `<select id="llm-model-select" aria-label="Model" style="min-width:240px;">
           ${!curModel ? '<option value="" selected>Provider default</option>' : ""}
-          ${curModel && !hasCurInList ? `<option value="${esc4(curModel)}" selected>${esc4(curModel)} (custom)</option>` : ""}
-          ${models.map((m) => `<option value="${esc4(m.value)}" ${m.value === curModel ? "selected" : ""}>${esc4(m.name)}</option>`).join("")}
+          ${curModel && !hasCurInList ? `<option value="${esc5(curModel)}" selected>${esc5(curModel)} (custom)</option>` : ""}
+          ${models.map((m) => `<option value="${esc5(m.value)}" ${m.value === curModel ? "selected" : ""}>${esc5(m.name)}</option>`).join("")}
         </select>` : "";
     modelControl = `
       ${selectHtml}
-      <input id="llm-model-custom" type="text" aria-label="Custom model ID" placeholder="Or type model ID (e.g. OhRats/Qwen3.5-9B-Water)" value="${esc4(curModel)}" style="min-width:220px;">
+      <input id="llm-model-custom" type="text" aria-label="Custom model ID" placeholder="Or type model ID (e.g. OhRats/Qwen3.5-9B-Water)" value="${esc5(curModel)}" style="min-width:220px;">
       <button id="llm-model-save" class="btn btn-sm" type="button">Apply</button>
     `;
   }
   const presetRow = llm.active_id === "openai_compat" && (llm.presets?.length ?? 0) > 0 ? `<div class="field-row">
           <div class="field-label"><strong>API preset</strong><small>Endpoint compatible with OpenAI chat completions.</small></div>
           <select id="llm-preset-select" aria-label="API preset" style="min-width:220px;">
-            ${(llm.presets || []).map((pr) => `<option value="${esc4(pr.id)}" ${pr.id === llm.active_preset ? "selected" : ""}>${esc4(pr.name)}</option>`).join("")}
+            ${(llm.presets || []).map((pr) => `<option value="${esc5(pr.id)}" ${pr.id === llm.active_preset ? "selected" : ""}>${esc5(pr.name)}</option>`).join("")}
           </select>
         </div>` : "";
   const apiKeyRow = needsKey ? `<div class="field-row">
@@ -2876,12 +3189,12 @@ function renderLlmSettingsPane() {
           <small>Best available provider.</small>
         </button>
         ${providers.map((p) => `
-          <button class="provider-card ${p.id === llm.active_id ? "selected" : ""}" data-llm-select="${esc4(p.id)}" type="button">
+          <button class="provider-card ${p.id === llm.active_id ? "selected" : ""}" data-llm-select="${esc5(p.id)}" type="button">
             <div class="provider-card-head">
-              <strong>${esc4(p.name)}</strong>
+              <strong>${esc5(p.name)}</strong>
               ${p.ready ? `<span class="setup-ok" title="Ready" aria-label="Ready">${icon("check")}</span>` : ""}
             </div>
-            <small>${esc4(p.description)}</small>
+            <small>${esc5(p.description)}</small>
           </button>
         `).join("")}
       </div>
@@ -2894,13 +3207,13 @@ function renderLlmSettingsPane() {
           <button id="llm-refresh-models" class="icon-key" type="button" aria-label="Refresh models" title="Refresh models" ${state.llmOptionsLoading ? 'disabled aria-busy="true"' : ""}>${icon("reset")}</button>
         </div>
       </div>
-      ${opts?.error ? `<p class="telemetry">${esc4(opts.error)}</p>` : ""}
+      ${opts?.error ? `<p class="telemetry">${esc5(opts.error)}</p>` : ""}
       <div class="field-row" title="Deeper reasoning is slower.">
         <div class="field-label"><strong>Reasoning effort</strong></div>
         <div class="seg-group">
           ${efforts.map((ef) => `
-            <button class="seg-btn ${ef.value === curEffort ? "active" : ""}" data-llm-effort="${esc4(ef.value)}" type="button" aria-pressed="${ef.value === curEffort}">
-              ${esc4(ef.name)}
+            <button class="seg-btn ${ef.value === curEffort ? "active" : ""}" data-llm-effort="${esc5(ef.value)}" type="button" aria-pressed="${ef.value === curEffort}">
+              ${esc5(ef.name)}
             </button>
           `).join("")}
         </div>
@@ -2912,7 +3225,7 @@ function renderSettings(root, pane) {
   const tab = pane.tab;
   const tabsHtml = `
     <div class="seg-group" role="tablist" aria-label="Settings sections" style="align-self:flex-start">
-      ${SETTINGS_TABS.map((t) => `<button class="seg-btn ${tab === t.id ? "active" : ""}" role="tab" aria-selected="${tab === t.id}" data-set-tab="${esc4(t.id)}" type="button">${esc4(t.label)}</button>`).join("")}
+      ${SETTINGS_TABS.map((t) => `<button class="seg-btn ${tab === t.id ? "active" : ""}" role="tab" aria-selected="${tab === t.id}" data-set-tab="${esc5(t.id)}" type="button">${esc5(t.label)}</button>`).join("")}
     </div>
   `;
   let bodyHtml = "";
@@ -2935,7 +3248,7 @@ function renderSettings(root, pane) {
       </section>
       <section class="settings-card">
         <h2 class="h-serif">Speech &amp; Setup</h2>
-        <div class="field-row" title="${esc4(model?.name || "Parakeet unified offline speech")}">
+        <div class="field-row" title="${esc5(model?.name || "Parakeet unified offline speech")}">
           <div class="field-label"><strong>Offline speech model</strong><small>Runs privately on your machine.</small></div>
           ${model?.ready ? `<span class="badge ok">Ready</span>` : '<button id="set-dl-model" class="btn btn-primary btn-sm" type="button">Download</button>'}
         </div>
@@ -2945,7 +3258,7 @@ function renderSettings(root, pane) {
         <h2 class="h-serif">Privacy</h2>
         ${setRow("Save clicks", "Stores click positions and screen outlines locally on this computer.", setSwitch("gaze_collect_enabled", "Save clicks to improve accuracy"))}
         ${setRow("History", "Removes every action from Activity. This cannot be undone.", state.deleteState === "confirm" ? '<span class="row-gap"><button id="set-del-yes" class="btn btn-danger btn-sm" type="button">Delete</button><button id="set-del-no" class="btn btn-sm" type="button">Cancel</button></span>' : '<button id="set-del" class="btn btn-sm" type="button">Delete</button>')}
-        ${state.note ? `<p class="telemetry" style="margin:4px 0 0">${esc4(state.note)}</p>` : ""}
+        ${state.note ? `<p class="telemetry" style="margin:4px 0 0">${esc5(state.note)}</p>` : ""}
       </section>
     `;
   }
@@ -3227,7 +3540,7 @@ function gatePreviewHtml(step, needsRestart) {
       <div class="gate-prompt-card">
         <div class="gate-prompt-ic">${icon(info[3])}</div>
         <div class="gate-prompt-copy">
-          <strong>${esc4(promptTitle)}</strong>
+          <strong>${esc5(promptTitle)}</strong>
           <p>Grant access in Privacy &amp; Security settings, located in System Settings.</p>
           <div class="gate-prompt-actions">
             <span class="gate-chip">Open System Settings</span>
@@ -3236,7 +3549,7 @@ function gatePreviewHtml(step, needsRestart) {
         </div>
       </div>
       <div class="gate-settings-card">
-        <div class="gate-settings-head">${esc4(paneTitle)}</div>
+        <div class="gate-settings-head">${esc5(paneTitle)}</div>
         <div class="gate-settings-row is-muted"><span>Other apps</span><span class="gate-mini-sw"></span></div>
         <div class="gate-settings-row is-active"><strong>Keyless</strong><span class="gate-mini-sw on"></span></div>
         <div class="gate-settings-row is-muted"><span>Other apps</span><span class="gate-mini-sw"></span></div>
@@ -3283,11 +3596,11 @@ function renderPermissionGate(steps) {
     const ready = s.state === "granted" && !s.needs_restart;
     const isCurrent = active !== undefined && active.id === s.id;
     return `
-        <button class="gate-row ${isCurrent ? "is-current" : ""} ${ready ? "is-ready" : ""}" type="button" data-gate-step="${esc4(s.id)}">
+        <button class="gate-row ${isCurrent ? "is-current" : ""} ${ready ? "is-ready" : ""}" type="button" data-gate-step="${esc5(s.id)}">
           <span class="gate-row-ic">${icon(info[3])}</span>
           <span class="gate-row-copy">
-            <strong>${esc4(info[0])}</strong>
-            <small>${esc4(info[1])}</small>
+            <strong>${esc5(info[0])}</strong>
+            <small>${esc5(info[1])}</small>
           </span>
           <span class="gate-pill ${ready ? "on" : ""}" aria-label="${ready ? "Allowed" : "Required"}"></span>
         </button>
@@ -3298,7 +3611,7 @@ function renderPermissionGate(steps) {
       <section class="gate-left">
         <h1 class="gate-title">Let's get you set up</h1>
         <div class="gate-rows">${rowsHtml}</div>
-        <button id="gate-primary" class="gate-primary" type="button">${esc4(primaryLabel)}</button>
+        <button id="gate-primary" class="gate-primary" type="button">${esc5(primaryLabel)}</button>
       </section>
       <section class="gate-right" aria-hidden="true">
         ${gatePreviewHtml(active, restart)}
