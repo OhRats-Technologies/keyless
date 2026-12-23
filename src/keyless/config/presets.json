@@ -1,5 +1,16 @@
 [
   {
+    "id": "water",
+    "name": "Water (Local GPU)",
+    "base_url": "http://127.0.0.1:8000/v1",
+    "api_key_env": "",
+    "default_model": "OhRats/Qwen3.5-9B-Water",
+    "docs": "https://github.com/OhRats-Technologies/water",
+    "local": true,
+    "latency_class": "fast",
+    "image_input": true
+  },
+  {
     "id": "openai",
     "name": "OpenAI",
     "base_url": "https://api.openai.com/v1",

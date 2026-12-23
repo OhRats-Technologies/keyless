@@ -1248,7 +1248,7 @@ function renderLlmSettingsPane(): string {
     active_effort: 'low',
     active_preset: 'openai',
     keyring_available: true,
-    recommended_id: 'ollama',
+    recommended_id: 'water',
     providers: [],
     presets: [],
   };
@@ -1284,7 +1284,7 @@ function renderLlmSettingsPane(): string {
       : '';
     modelControl = `
       ${selectHtml}
-      <input id="llm-model-custom" type="text" aria-label="Custom model ID" placeholder="Or type model ID (e.g. gemini-2.5-flash)" value="${esc(curModel)}" style="min-width:220px;">
+      <input id="llm-model-custom" type="text" aria-label="Custom model ID" placeholder="Or type model ID (e.g. OhRats/Qwen3.5-9B-Water)" value="${esc(curModel)}" style="min-width:220px;">
       <button id="llm-model-save" class="btn btn-sm" type="button">Apply</button>
     `;
   }

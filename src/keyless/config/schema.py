@@ -98,6 +98,8 @@ class AppConfig:
     acp_agent_id: str = "opencode"
     llm_reasoning_effort: str = "low"
     browser_planner_preset: str = ""
+    water_url: str = "http://127.0.0.1:8000"
+    water_model: str = "OhRats/Qwen3.5-9B-Water"
     ollama_model: str = "qwen2.5-coder:7b"
     gemini_model: str = "gemini-2.5-flash"
     pop_min_peak: float = 0.25

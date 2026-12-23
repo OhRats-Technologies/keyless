@@ -44,10 +44,10 @@ _PTT_KEYS = (
     "KEY_F6",
 )
 _TTS_VOICES = ("juno", "mira")
-_LLM_BACKENDS = ("auto", "ollama", "gemini", "openai_compat", "acp")
-_LLM_PROVIDERS = ("auto", "ollama", "gemini", "openai_compat", "acp")
+_LLM_BACKENDS = ("auto", "water", "ollama", "gemini", "openai_compat", "acp")
+_LLM_PROVIDERS = ("auto", "water", "ollama", "gemini", "openai_compat", "acp")
 _LLM_PRESETS = preset_ids()
-_GAZE_VLM_PROVIDERS = ("auto", "ollama", "openai_compat", "acp")
+_GAZE_VLM_PROVIDERS = ("auto", "water", "ollama", "openai_compat", "acp")
 _UPDATE_CHANNELS = ("stable", "prerelease")
 
 
@@ -201,6 +201,8 @@ SETTING_SPECS: tuple[SettingSpec, ...] = (
     _text("llm_model", "", "Model", "Model id; empty uses the preset.", "Language model"),
     _text("acp_agent_id", "opencode", "ACP agent", "Agent id for the acp provider.", "Language model"),
     _select("llm_reasoning_effort", "low", "Reasoning effort", "Thinking depth; low is fastest.", "Language model", ("default", "none", "low", "medium", "high", "xhigh")),
+    _text("water_url", "http://127.0.0.1:8000", "Water server URL", "Local OhRats Water GPU inference server URL.", "Language model"),
+    _text("water_model", "OhRats/Qwen3.5-9B-Water", "Water model", "Default Water checkpoint (e.g. OhRats/Qwen3.5-9B-Water 4.0b).", "Language model"),
     _text("ollama_model", "qwen2.5-coder:7b", "Ollama model", "Default local model.", "Language model"),
     _text("gemini_model", "gemini-2.5-flash", "Gemini model", "Default Gemini model.", "Language model"),
     # --- Gaze & cursor -------------------------------------------------
@@ -216,7 +218,7 @@ SETTING_SPECS: tuple[SettingSpec, ...] = (
     _text("gaze_vlm_model", "gemma4:e4b", "Visual model", "Model for visual grounding.", "Gaze & cursor"),
     _bool("gaze_vlm_remote_consent", False, "Allow remote screen crops", "Send screen crops to a remote model.", "Gaze & cursor"),
     # --- Silent mode ---------------------------------------------------
-    _bool("silent_blink_mode", False, "Silent mode", "Control your computer in public with long blinks, subtle head angles, and screen-aware AI (mic and TTS off).", "Silent mode", apply="restart"),
+    _bool("silent_blink_mode", False, "Silent mode (Experimental)", "Control your computer in public with long blinks, subtle head angles, and screen-aware AI (mic and TTS off). Experimental: limited hardware testing.", "Silent mode", apply="restart"),
     _bool("head_gestures_enabled", True, "Head angle gestures", "Head Left: next option, Head Right: navigate, Head Up/Down: scroll.", "Silent mode", apply="restart", visible_when="silent_blink_mode"),
     _bool("blink_require_both_eyes", True, "Require both eyes for long blink", "Ignore single-eye winks when confirming with a long blink.", "Silent mode", apply="restart", visible_when="silent_blink_mode"),
     _bool("blink_enable_double_blink", False, "Allow double-blink reconsider", "Optional double-blink fallback; off by default so tired blinking never false-triggers.", "Silent mode", apply="restart", visible_when="silent_blink_mode"),

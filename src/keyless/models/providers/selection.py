@@ -22,6 +22,18 @@ from keyless.models.providers.mlx_vlm import MlxVlmProvider, resolve_local_mlx_m
 from keyless.models.providers.ollama import OllamaProvider
 from keyless.models.providers.openai_compat import OpenAICompatProvider
 from keyless.models.providers.secrets import resolve_api_key
+from keyless.models.providers.water import (
+    DEFAULT_WATER_MODEL,
+    DEFAULT_WATER_URL,
+    WaterProvider,
+    probe_water_health,
+)
+
+
+@dataclass(frozen=True)
+class WaterSelection:
+    model: str = DEFAULT_WATER_MODEL
+    base_url: str = DEFAULT_WATER_URL
 
 
 @dataclass(frozen=True)
@@ -47,7 +59,9 @@ class MlxVlmSelection:
     model_path: str
 
 
-ProviderSelection = OllamaSelection | OpenAICompatSelection | AcpSelection | MlxVlmSelection
+ProviderSelection = (
+    WaterSelection | OllamaSelection | OpenAICompatSelection | AcpSelection | MlxVlmSelection
+)
 
 
 @dataclass(frozen=True)
@@ -74,9 +88,21 @@ def text_selection(
     raw = config.llm_provider if (config.llm_provider or "auto") != "auto" else config.llm_backend
     backend = (raw or "auto").strip().lower()
     if backend in ("", "auto"):
+        water_health = probe_water_health(config.water_url)
+        if water_health is not None:
+            loaded = str(water_health.get("loaded_model") or "")
+            return WaterSelection(
+                model=loaded or config.water_model or DEFAULT_WATER_MODEL,
+                base_url=config.water_url,
+            )
         if gemini_key_available is None:
             gemini_key_available = _gemini_key_available()
         backend = "gemini" if gemini_key_available else "ollama"
+    if backend == "water":
+        return WaterSelection(
+            model=config.water_model or config.llm_model or DEFAULT_WATER_MODEL,
+            base_url=config.water_url,
+        )
     if backend == "gemini":
         return OpenAICompatSelection(preset="gemini", model=config.gemini_model)
     if backend == "mlx_vlm":
@@ -104,6 +130,19 @@ def text_selection(
 
 def gaze_vlm_selection(config: AppConfig) -> ProviderSelection:
     backend = (config.gaze_vlm_provider or "auto").strip().lower()
+    if backend == "auto":
+        water_health = probe_water_health(config.water_url)
+        if water_health is not None and bool(water_health.get("vision", False)):
+            loaded = str(water_health.get("loaded_model") or "")
+            return WaterSelection(
+                model=loaded or config.water_model or DEFAULT_WATER_MODEL,
+                base_url=config.water_url,
+            )
+    if backend == "water":
+        return WaterSelection(
+            model=config.water_model or config.gaze_vlm_model or DEFAULT_WATER_MODEL,
+            base_url=config.water_url,
+        )
     if backend == "mlx_vlm":
         local_dir = resolve_local_mlx_model(config.gaze_vlm_model)
         if local_dir is not None and find_d1_python() is not None:
@@ -129,6 +168,8 @@ def gaze_vlm_selection(config: AppConfig) -> ProviderSelection:
 
 def build_provider(selection: ProviderSelection) -> Provider:
     """Build one provider from a typed selection; the only construction site."""
+    if isinstance(selection, WaterSelection):
+        return WaterProvider(selection.model, base_url=selection.base_url)
     if isinstance(selection, MlxVlmSelection):
         return MlxVlmProvider(selection.model_path)
     if isinstance(selection, OllamaSelection):

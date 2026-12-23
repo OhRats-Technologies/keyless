@@ -6,16 +6,12 @@
 
 Keyless is a local-first desktop control product: cameras observe the user, a model maps attention to a target, and voice/pointer actions execute it. It is not a pixel-perfect eye mouse.
 
-## Current branch: `alt`
+## Current branch: consolidated GPU-first trunk (`main` / PR `feat/water-first-class`)
 
-The greenfield work lives on `alt` (renamed from `greenfield/gaze-v2` on
-2026-11-23) and is **not** on `main`. GitHub holds exactly `main` and `alt`.
+Keyless consolidates the `merged` cross-platform stack (`alt` + `main`) with **OhRats Water** (`https://github.com/OhRats-Technologies/water`) as the first-class local GPU inference backend on NVIDIA CUDA (default: `OhRats/Qwen3.5-9B-Water` `4.0b`) and MLX on Apple Silicon. CPU-only systems are not supported.
 
-- `main` / `origin/main` = `5bad72c` (Noah's last commit).
-- `alt` = branch tip.
-- `legacy-gaze-v1` tag / `legacy/gaze-v1` branch = `641d055` (pre-deletion audit snapshot).
-
-Do not merge to `main` unless the user explicitly asks.
+- `legacy/pyside-v0.1.2` tag = pre-consolidation PySide6 Linux release (`b135c4e`).
+- Silent Mode (`silent_blink_mode`) is experimental and opt-in until fully hardware-verified.
 
 ## Read in this order
 

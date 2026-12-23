@@ -67,7 +67,9 @@ class LlmMixin:
         prov = cfg.llm_provider if cfg.llm_provider != "auto" else cfg.llm_backend
         if model is not None:
             clean = str(model).strip()
-            if prov == "ollama":
+            if prov == "water":
+                cfg.water_model = clean or cfg.water_model
+            elif prov == "ollama":
                 cfg.ollama_model = clean or cfg.ollama_model
             elif prov == "gemini":
                 cfg.gemini_model = clean or cfg.gemini_model

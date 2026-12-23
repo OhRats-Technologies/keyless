@@ -23,6 +23,7 @@ from keyless.models.providers.acp_registry import (
 )
 from keyless.models.providers.ollama import OllamaProvider
 from keyless.models.providers.secrets import keyring_available, resolve_api_key
+from keyless.models.providers.water import WaterProvider, probe_water_health
 
 # Curated ACP entries shown in the provider picker, in display order.
 _ACP_CHOICES: tuple[tuple[str, str, str, str], ...] = (
@@ -63,6 +64,8 @@ def _reachable(host: str, port: int, *, timeout: float = 0.12) -> bool:
 
 def _active_id(config: AppConfig) -> str:
     provider = config.llm_provider if config.llm_provider != "auto" else config.llm_backend
+    if provider == "water" or (provider == "openai_compat" and config.llm_preset == "water"):
+        return "water"
     if provider == "acp":
         return f"acp:{config.acp_agent_id}"
     if provider == "openai_compat" and config.llm_preset == "lmstudio":
@@ -109,6 +112,10 @@ def _compat_status(config: AppConfig) -> tuple[str, bool, bool]:
 
 def provider_summary(config: AppConfig) -> dict[str, Any]:
     """The picker document: every known provider, its readiness, and the active one."""
+    water_health = probe_water_health(config.water_url)
+    water_up = water_health is not None
+    water_loaded = str((water_health or {}).get("loaded_model") or config.water_model)
+    water_vision = bool((water_health or {}).get("vision", False))
     ollama_up = _reachable("127.0.0.1", 11434) or resolve_agent_binary("ollama") is not None
     lmstudio_up = _reachable("127.0.0.1", 1234)
     gemini_has_key = bool(resolve_api_key("gemini", "GEMINI_API_KEY"))
@@ -116,6 +123,24 @@ def provider_summary(config: AppConfig) -> dict[str, Any]:
     compat_preset = get_preset(config.llm_preset or "openai")
 
     candidates = [
+        {
+            "id": "water",
+            "name": "Water (Local GPU)",
+            "kind": "Local GPU",
+            "description": (
+                f"First-class local GPU inference ({water_loaded}, vision={'on' if water_vision else 'off'})"
+                if water_up
+                else f"Start OhRats Water on {config.water_url} ({config.water_model})"
+            ),
+            "ready": water_up,
+            "needs_api_key": False,
+            "has_api_key": False,
+            "patch": {
+                "llm_provider": "water",
+                "llm_backend": "water",
+                "gaze_vlm_provider": "water",
+            },
+        },
         *_acp_choices(config),
         {
             "id": "ollama",
@@ -172,9 +197,11 @@ def provider_summary(config: AppConfig) -> dict[str, Any]:
     ]
 
     active_id = _active_id(config)
-    recommended = next((item["id"] for item in candidates if item["ready"]), "ollama")
+    recommended = next((item["id"] for item in candidates if item["ready"]), "water")
     active_model = (
-        config.ollama_model
+        (water_loaded if water_up else config.water_model)
+        if active_id == "water"
+        else config.ollama_model
         if active_id == "ollama"
         else config.gemini_model
         if active_id == "gemini"
@@ -304,7 +331,15 @@ def provider_options(preset_id: str, config: AppConfig) -> dict[str, Any]:
     current_effort = ""
     error = ""
 
-    if preset_id.startswith("acp:"):
+    if preset_id == "water":
+        current_model = config.water_model
+        try:
+            items = WaterProvider(config.water_model, base_url=config.water_url).list_models()
+            models = [{"value": str(item["id"]), "name": str(item["id"])} for item in items]
+        except Exception as exc:
+            error = f"Water not reachable at {config.water_url} ({exc})"
+            models = [{"value": config.water_model, "name": config.water_model}]
+    elif preset_id.startswith("acp:"):
         models, current, error = _acp_options(preset_id.split(":", 1)[1])
         current_model, current_effort = current["model"], current["effort"]
     elif preset_id == "ollama":

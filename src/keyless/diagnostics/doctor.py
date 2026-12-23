@@ -19,6 +19,7 @@ from keyless.models.store import ModelStore
 from keyless.models.providers.base import ProviderStatus
 from keyless.models.providers.selection import resolve_gaze_vlm_role, resolve_text_role
 from keyless.models.providers.secrets import keyring_available
+from keyless.models.providers.water import detect_gpu_acceleration, probe_water_health
 from keyless.platform.base import PermissionState
 from keyless.platform.capabilities import CapabilityReport, detect_capabilities
 from keyless.platform.router import get_display_layout, list_cameras, resolve_camera_config
@@ -44,6 +45,8 @@ class DoctorReport:
     stt: dict[str, Any]
     providers: dict[str, Any]
     keychain: dict[str, Any]
+    gpu: dict[str, Any] = field(default_factory=dict)
+    water: dict[str, Any] = field(default_factory=dict)
     cua_driver: dict[str, Any] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
 
@@ -62,6 +65,8 @@ class DoctorReport:
             "stt": self.stt,
             "providers": self.providers,
             "keychain": self.keychain,
+            "gpu": self.gpu,
+            "water": self.water,
             "cua_driver": self.cua_driver,
             "errors": list(self.errors),
         }
@@ -290,6 +295,24 @@ def collect_doctor(
     except importlib.metadata.PackageNotFoundError:
         pass
 
+    gpu_info = detect_gpu_acceleration()
+    water_health = probe_water_health(resolved_config.water_url) if check_providers else None
+    water_info = (
+        {
+            "reachable": True,
+            "url": resolved_config.water_url,
+            "loaded_model": water_health.get("loaded_model"),
+            "vision": bool(water_health.get("vision", False)),
+            "decode_backend": water_health.get("decode_backend"),
+        }
+        if water_health is not None
+        else {
+            "reachable": False,
+            "url": resolved_config.water_url,
+            "configured_model": resolved_config.water_model,
+        }
+    )
+
     return DoctorReport(
         generated_at=datetime.now(timezone.utc).isoformat(),
         app_version=app_version,
@@ -315,6 +338,8 @@ def collect_doctor(
             "available": keyring_available(),
             "service": "keyless",
         },
+        gpu=gpu_info,
+        water=water_info,
         cua_driver=_cua_section(),
         errors=errors,
     )
@@ -379,6 +404,19 @@ def format_text(report: DoctorReport) -> str:
             lines.append(f"            {reason}")
 
     lines.append("")
+    gpu = report.gpu or {}
+    gpu_state = "supported" if gpu.get("supported") else "UNSUPPORTED (GPU required)"
+    lines.append(f"GPU: {gpu_state} ({gpu.get('backend', 'none')} — {gpu.get('device', 'unknown')})")
+    if not gpu.get("supported") and gpu.get("detail"):
+        lines.append(f"  -> {gpu['detail']}")
+    water = report.water or {}
+    if water.get("reachable"):
+        lines.append(
+            f"Water: ready ({water.get('loaded_model') or 'loaded'}, "
+            f"vision={'on' if water.get('vision') else 'off'}, {water.get('url')})"
+        )
+    else:
+        lines.append(f"Water: not running at {water.get('url', 'http://127.0.0.1:8000')}")
     lines.append(f"Keychain: {'available' if report.keychain['available'] else 'unavailable'}")
     cua = report.cua_driver or {}
     cua_state = "ready" if cua.get("ready") else "missing"
