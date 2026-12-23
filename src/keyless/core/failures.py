@@ -87,10 +87,12 @@ def inspect_daemon_error(log_path: Path, code: int = 1) -> DaemonFailureReport:
             log_path,
             excerpt,
         )
-    if "PermissionError" in tail_text and "uinput" in tail_text.lower():
+    if "PermissionError" in tail_text and (
+        "uinput" in tail_text.lower() or "remotedesktop" in tail_text.lower()
+    ):
         return DaemonFailureReport(
-            "Input permission is required",
-            "Add your user to the input group or install the udev rule via Settings \u2192 Diagnostics.",
+            "Desktop input permission is required",
+            "Approve the system Remote Control prompt when starting Keyless (no udev rules needed on Wayland/GNOME/KDE).",
             code,
             log_path,
             excerpt,

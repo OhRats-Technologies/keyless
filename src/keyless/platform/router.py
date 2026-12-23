@@ -131,6 +131,21 @@ def _native_pointer_backend(host: str, layout_width: int, layout_height: int):  
         from keyless.platform.macos.pointer import macOSPointerBackend
 
         return macOSPointerBackend()
+    import os
+
+    if os.access("/dev/uinput", os.W_OK):
+        from keyless.platform.linux.pointer import UInputManager
+
+        return UInputManager(layout_width, layout_height)
+
+    from keyless.platform.linux.portal_pointer import (
+        PortalPointerBackend,
+        portal_remote_desktop_available,
+    )
+
+    if portal_remote_desktop_available():
+        return PortalPointerBackend(layout_width, layout_height)
+
     from keyless.platform.linux.pointer import UInputManager
 
     return UInputManager(layout_width, layout_height)

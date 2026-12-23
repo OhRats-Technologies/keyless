@@ -53,21 +53,28 @@ def _readable_input_devices() -> list[str]:
 
 
 def probe_pointer(device: Path = Path("/dev/uinput")) -> CapabilityInfo:
+    if device.exists() and os.access(device, os.W_OK):
+        return ok(Capability.POINTER.value, "/dev/uinput is writable.")
+    from keyless.platform.linux.portal_pointer import portal_remote_desktop_available
+
+    if portal_remote_desktop_available():
+        return ok(
+            Capability.POINTER.value,
+            "XDG RemoteDesktop portal available (no udev rules or root required).",
+        )
     if not device.exists():
         return bad(
             Capability.POINTER.value,
-            "/dev/uinput is missing; synthetic pointer input is unavailable.",
+            "XDG RemoteDesktop portal is unavailable and /dev/uinput is missing.",
             permission=PermissionState.DENIED,
-            action="Install the udev rule or load the uinput module.",
+            action="Enable xdg-desktop-portal or install the optional uinput udev rule.",
         )
-    if not os.access(device, os.W_OK):
-        return bad(
-            Capability.POINTER.value,
-            "/dev/uinput exists but the current user cannot write to it.",
-            permission=PermissionState.DENIED,
-            action="Run the uinput setup script or install the packaged udev rule.",
-        )
-    return ok(Capability.POINTER.value, "/dev/uinput is writable.")
+    return bad(
+        Capability.POINTER.value,
+        "XDG RemoteDesktop portal is unavailable and /dev/uinput is not writable.",
+        permission=PermissionState.DENIED,
+        action="Start xdg-desktop-portal or run `sudo ./scripts/setup_uinput_udev.sh`.",
+    )
 
 
 def probe_hotkeys(input_root: Path = Path("/dev/input")) -> CapabilityInfo:

@@ -28,7 +28,11 @@ class _BrokenSoundDevice:
         raise RuntimeError("PortAudio unavailable")
 
 
-def test_pointer_probe_reports_missing_device(tmp_path: Path) -> None:
+def test_pointer_probe_reports_missing_device(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(
+        "keyless.platform.linux.portal_pointer.portal_remote_desktop_available",
+        lambda: False,
+    )
     info = probe_pointer(tmp_path / "missing-uinput")
     assert info.status is CapabilityStatus.NEEDS_PERMISSION
     assert info.permission is PermissionState.DENIED
