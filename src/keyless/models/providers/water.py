@@ -253,10 +253,13 @@ class WaterProvider(BaseProvider):
             "model": self.model or DEFAULT_WATER_MODEL,
             "messages": messages,
             "temperature": 0.0,
+            "max_tokens": 512 if json else 1024,
             "stream": False,
         }
         if json:
             payload["response_format"] = {"type": "json_object"}
+            payload["reasoning_effort"] = "none"
+            payload["chat_template_kwargs"] = {"enable_thinking": False}
 
         thought = TAP.open(self.model or DEFAULT_WATER_MODEL)
         try:
